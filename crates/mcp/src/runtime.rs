@@ -55,13 +55,18 @@ fn write_line(out: &Out, v: &Value) {
 
 /// A `CallToolResult` built outside the worker (status answers and `busy`).
 fn tool_result(v: Value) -> Value {
-    let text = serde_json::to_string_pretty(&v).unwrap_or_default();
+    // (item 26 blind review: the fast path's answers — server_status — are held to the answer rule too, and their text is the compact
+    // JSON; pretty, a status with 700 recovered files was 183,311 characters)
+    let v = crate::answer_cap::cap(v, "server_status", None, "");
+    let text = serde_json::to_string(&v).unwrap_or_default();
     let sc = if v.is_object() { v } else { json!({"result": v}) };
     json!({"content": [{"type": "text", "text": text}], "structuredContent": sc, "isError": false})
 }
 
 fn tool_error(e: &ToolError) -> Value {
-    json!({"content": [{"type": "text", "text": e.text()}], "structuredContent": {"error": e.to_value()}, "isError": true})
+    let sc = crate::answer_cap::cap(json!({"error": e.to_value()}), "error", None, "");
+    let text = if sc.get("result_truncated").is_some() { serde_json::to_string(&sc).unwrap_or_default() } else { e.text() };
+    json!({"content": [{"type": "text", "text": text}], "structuredContent": sc, "isError": true})
 }
 
 /// What the signal handler needs: the server (if it can get it) and what to save otherwise.

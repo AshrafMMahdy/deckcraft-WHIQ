@@ -57,6 +57,7 @@ impl Remote {
                 Ok(s) => {
                     s.set_nodelay(true).ok();
                     // The app answers within 60 s (its own timeout); leave headroom.
+                    // AGREED LIMIT (owner, 2026-11-28): 90 s — the --connect bridge waits this long for the app to answer a call, then says it did not — why: item 26 rule 5, "Timers, memory, and safety - agreed" — arbitrary by agreement.
                     s.set_read_timeout(Some(Duration::from_secs(90))).ok();
                     let read = s.try_clone()?;
                     self.conn = Some((BufReader::new(read), s));

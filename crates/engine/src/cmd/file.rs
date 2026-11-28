@@ -378,6 +378,10 @@ pub fn pdf_options(p: &Value, count: usize) -> Result<deckcraft_pdf::PdfOptions>
         }
         _ => deckcraft_pdf::PageLayout::Slides,
     };
+    // (item 26 blind review: a dpi of another type — "300" — was read as the default)
+    if let Some(v) = p.get("dpi").filter(|v| !v.is_null() && !v.is_number()) {
+        return Err(bad("file.export", format!("`dpi` takes a number from 36 to 600, and {v} was sent")));
+    }
     let dpi = f64_or(p, "dpi", o.dpi);
     if !(36.0..=600.0).contains(&dpi) {
         return Err(bad("file.export", format!("`dpi` {dpi} is outside 36–600 (the resolution of the pictures in the PDF; {} is the default)", o.dpi)));
@@ -659,6 +663,7 @@ pub fn render_png(doc: &Presentation, index: usize, scale: f64, edit: bool) -> (
 
 fn picture_bytes(img: &deckcraft_render::Image, format: &str, scale: f64) -> Vec<u8> {
     let dpi = deckcraft_render::dpi_for_scale(scale);
+    // AGREED LIMIT (owner, 2026-11-28): JPEG quality 92 — why: item 26 rule 5 — arbitrary by agreement (B4).
     if format == "png" { img.to_png_at(dpi) } else { img.to_jpeg_at(92, Some(dpi)) }
 }
 
@@ -700,7 +705,14 @@ fn color_at(s: &mut Session, p: &Value) -> Result<Value> {
 
 fn export(s: &mut Session, p: &Value) -> Result<Value> {
     let path = str_param(p, "path").ok_or_else(|| bad("file.export", "missing `path`"))?.to_string();
-    let format = str_param(p, "format").unwrap_or(format_for_path(&path)).to_string();
+    let format = match str_param(p, "format") {
+        Some(f) => f.to_string(),
+        // (item 26, B12: an extension that names no format DeckCraft writes — .svg, .bmp, none — wrote a .deckcraft zip under that
+        // name without a word)
+        None => writable_format_for_path(&path)
+            .ok_or_else(|| bad("file.export", &format!("`{path}` names no format DeckCraft writes ({}): give `format` or one of those extensions", WRITABLE_EXTENSIONS.join(", "))))?
+            .to_string(),
+    };
     let st = s.doc()?;
     let scale = scale_arg(p, "file.export", 2.0)?;
     match format.as_str() {
@@ -747,12 +759,21 @@ fn export(s: &mut Session, p: &Value) -> Result<Value> {
             if scale < asked {
                 return Ok(json!({"files": written, "scale": scale, "note": format!("scale {asked} was lowered to {scale:.3}: the slide's longest side fits the largest picture the renderer draws ({} pixels)", deckcraft_render::MAX_SIDE)}));
             }
-            Ok(json!({"files": written}))
+            // (item 26, rule 4: the scale used is said; 2 pixels a point when none is given)
+            Ok(json!({"files": written, "scale": scale, "scale_default_used": p.get("scale").is_none_or(Value::is_null)}))
         }
         "pdf" => {
             let bytes = pdf_bytes(&st.doc, p)?;
             write_whole(&path, &bytes)?;
-            Ok(json!({"path": path, "bytes": bytes.len()}))
+            // (item 26, rule 4: the settings the PDF was made with, the defaults among them, are said — letter paper, 200 dpi, 6 a page)
+            let o = pdf_options(p, st.doc.slides.len())?;
+            let layout = match o.layout {
+                deckcraft_pdf::PageLayout::Slides => json!("slides"),
+                deckcraft_pdf::PageLayout::Notes => json!("notes"),
+                deckcraft_pdf::PageLayout::Handouts { per_page } => json!(format!("handouts, {per_page} a page")),
+            };
+            let defaults: Vec<&str> = ["layout", "paper", "dpi", "perPage"].into_iter().filter(|k| p.get(*k).is_none_or(Value::is_null)).collect();
+            Ok(json!({"path": path, "bytes": bytes.len(), "layout": layout, "paper_pt": [o.paper.0, o.paper.1], "dpi": o.dpi, "defaults_used": defaults}))
         }
         "gif" => {
             // `slides` may be a range, as for PDF ("1-3,5").
@@ -847,7 +868,11 @@ fn next_window(s: &mut Session, p: &Value) -> Result<Value> {
         return ok();
     }
     let i = usize_param(p, "index").unwrap_or_else(|| (s.active_index().unwrap_or(0) + 1) % n);
-    s.set_active(i.min(n - 1));
+    // (item 26, C12: an index past the last presentation is refused; it activated the last one)
+    if i >= n {
+        return Err(bad("window.next", format!("`index` {i} names no open presentation (there are {n}, from 0)")));
+    }
+    s.set_active(i);
     ok()
 }
 

@@ -339,7 +339,7 @@ pub fn tool_definitions() -> Vec<Value> {
         tool(
             "find_text",
             "Find text",
-            "Find text across every slide, its shapes, table cells and speaker notes: each match's slide index, shape id (null: the notes), table cell, paragraph and character range, with the shape's name and the paragraph's text.",
+            "Find text across every slide, its shapes, table cells and speaker notes: each match's slide index, shape id (null: the notes), table cell, paragraph and character range, with the shape's name; each paragraph a match is in is listed once in `paragraphs`, and a match's `p` is its index there.",
             obj(json!({"text": string("Text to find"), "matchCase": boolean("Match case"), "wholeWords": boolean("Whole words only")}), &["text"]),
             true,
         ),
@@ -454,7 +454,7 @@ pub fn tool_definitions() -> Vec<Value> {
             "Add text box",
             "Insert a text box. Height grows to fit the text.",
             obj(
-                json!({"x": num("Left (pt)"), "y": num("Top (pt)"), "w": num("Width (pt)"), "h": num("Height (pt)"), "text": string("Text (one paragraph per line)"), "size": num("Font size (pt)"), "color": string("Text colour"), "align": string("left|center|right|justify")}),
+                json!({"x": num("Left (pt)"), "y": num("Top (pt)"), "w": num("Width (pt)"), "h": num("Height (pt; default 30)"), "text": string("Text (one paragraph per line)"), "size": num("Font size (pt)"), "color": string("Text colour"), "align": string("left|center|right|justify")}),
                 &["x", "y", "w", "text"],
             ),
             false,
@@ -699,34 +699,37 @@ fn edit_tool(b: &mut dyn Backend, name: &str, a: &Value) -> Result<Value, String
         "find_text" => {
             let found = exec(b, "text.find", pick(&["text", "matchCase", "wholeWords"]))?;
             let mut matches = found.as_array().cloned().unwrap_or_default();
-            // Each match with its shape's name and its paragraph's text, read from the slide.
+            // Each match with its shape's name; each paragraph a match is in is listed ONCE in `paragraphs` and the match names it
+            // (`p`, its index there). (item 26 blind review: every match carried its own copy of its paragraph — one 45,000-character
+            // paragraph searched for "ab" held 15,000 copies, 2.6 GB.)
             let mut slides: std::collections::HashMap<u64, Value> = std::collections::HashMap::new();
-            // (item 26, rule 3: a reading tool returns what is asked — past 2,000 matches had no shape name or paragraph)
+            let mut paragraphs: Vec<Value> = Vec::new();
+            let mut seen: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
             for m in matches.iter_mut() {
                 let Some(si) = m.get("slide").and_then(Value::as_u64) else { continue };
                 let sv = slides.entry(si).or_insert_with(|| exec(b, "slide.inspect", json!({"index": si})).unwrap_or(Value::Null));
                 let para = m.get("para").and_then(Value::as_u64).unwrap_or(0) as usize;
-                match m.get("shape").and_then(Value::as_u64) {
-                    Some(sid) => {
-                        if let Some(sh) = find_shape_json(sv.get("shapes"), sid) {
-                            m["name"] = sh.get("name").cloned().unwrap_or(Value::Null);
-                            let text = match m.get("cell").and_then(Value::as_array) {
-                                Some(rc) => cell_text(&sh, rc),
-                                None => sh.get("text").and_then(Value::as_str).map(String::from),
-                            };
-                            if let Some(t) = text {
-                                m["paragraph"] = json!(t.split('\n').nth(para).unwrap_or(""));
-                            }
+                let key = format!("{si}|{}|{}|{para}", m.get("shape").map(Value::to_string).unwrap_or_default(), m.get("cell").map(Value::to_string).unwrap_or_default());
+                let text = match m.get("shape").and_then(Value::as_u64) {
+                    Some(sid) => find_shape_json(sv.get("shapes"), sid).and_then(|sh| {
+                        m["name"] = sh.get("name").cloned().unwrap_or(Value::Null);
+                        match m.get("cell").and_then(Value::as_array) {
+                            Some(rc) => cell_text(&sh, rc),
+                            None => sh.get("text").and_then(Value::as_str).map(String::from),
                         }
-                    }
-                    None => {
-                        if let Some(t) = sv.get("notes").and_then(Value::as_str) {
-                            m["paragraph"] = json!(t.split('\n').nth(para).unwrap_or(""));
-                        }
-                    }
+                    }),
+                    None => sv.get("notes").and_then(Value::as_str).map(String::from),
+                };
+                if let Some(t) = text {
+                    let n = *seen.entry(key).or_insert_with(|| {
+                        paragraphs.push(json!(t.split('\n').nth(para).unwrap_or("")));
+                        paragraphs.len() - 1
+                    });
+                    m["p"] = json!(n);
                 }
             }
-            Ok(json!({"count": matches.len(), "matches": matches}))
+            Ok(json!({"count": matches.len(), "matches": matches, "paragraphs": paragraphs, "paragraphs_note": "each paragraph a match is in, once; a match's `p` is its index here"}))
+
         }
         "replace_text" => exec(b, "text.replace", pick(&["text", "with", "matchCase", "wholeWords"])),
         "delete_shapes" => {
@@ -770,6 +773,10 @@ fn edit_tool(b: &mut dyn Backend, name: &str, a: &Value) -> Result<Value, String
             }
             let sid = id.as_u64().unwrap_or(0);
             let before = current_shape(b, sid);
+            // (item 26 blind review: an id that is no shape of the slide answered ok and changed nothing)
+            if before.is_none() {
+                return Err(format!("invalid `id`: {id} is no shape of this slide (inspect_slide lists the shapes and their ids); nothing was changed"));
+            }
             let picture = before.as_ref().and_then(|v| v.get("kind")).and_then(Value::as_str) == Some("picture");
             let unlock = a.get("unlock_aspect").and_then(Value::as_bool).unwrap_or(false);
             if picture && !unlock {
@@ -992,7 +999,23 @@ fn run_tool(b: &mut dyn Backend, name: &str, a: &Value) -> ToolResult {
         })),
         "run_command" => {
             let Some(c) = a.get("command").and_then(Value::as_str) else { return ToolResult::error("missing `command`") };
-            wrap(exec(b, c, a.get("params").cloned().unwrap_or(json!({}))))
+            let params = a.get("params").cloned().unwrap_or(json!({}));
+            // (item 26, rule 1: the params against the command's own doc — an unknown one is said, a typed one sent as another type
+            // refused; nothing runs then)
+            let said = match deckcraft_engine::cmd::check_params(c, &params) {
+                Ok(w) => w,
+                Err(e) => return ToolResult::error(format!("{e} (nothing was done; list_commands has the command's params)")),
+            };
+            match exec(b, c, params) {
+                Ok(mut v) if !said.is_empty() => {
+                    if !v.is_object() {
+                        v = json!({"result": v});
+                    }
+                    v["warnings"] = json!(said);
+                    ToolResult::json(&v)
+                }
+                r => wrap(r),
+            }
         }
         "batch" => {
             let keep = a.get("keepGoing").and_then(Value::as_bool).unwrap_or(false);
@@ -1017,6 +1040,14 @@ fn run_tool(b: &mut dyn Backend, name: &str, a: &Value) -> ToolResult {
                     Some(sl) => exec(b, "slide.go", json!({"index": sl})).map(|_| Value::Null),
                     None => Ok(Value::Null),
                 };
+                // (item 26, rule 1: each command's params against its own doc, as run_command)
+                let mut said = vec![];
+                if r.is_ok() && tool_name.is_none() {
+                    match deckcraft_engine::cmd::check_params(id, c.get("params").unwrap_or(&Value::Null)) {
+                        Ok(w) => said = w,
+                        Err(e) => r = Err(format!("{e} (this step did nothing; list_commands has the command's params)")),
+                    }
+                }
                 if r.is_ok() {
                     r = match tool_name {
                         Some(t) => batch_tool(b, t, c.get("args").or_else(|| c.get("params")).cloned().unwrap_or(json!({}))),
@@ -1024,6 +1055,7 @@ fn run_tool(b: &mut dyn Backend, name: &str, a: &Value) -> ToolResult {
                     };
                 }
                 match r {
+                    Ok(v) if !said.is_empty() => out.push(json!({"command": id, "ok": true, "result": v, "warnings": said})),
                     Ok(v) => out.push(json!({"command": id, "ok": true, "result": v})),
                     // A cancel that reached a safe point inside the step undoes the whole batch too.
                     Err(e) if deckcraft_engine::task::check().is_err() => {
@@ -1088,7 +1120,11 @@ fn run_tool(b: &mut dyn Backend, name: &str, a: &Value) -> ToolResult {
         "add_text_box" => {
             let r =
                 exec(b, "insert.textBox", json!({"rect": [f(&a, "x"), f(&a, "y"), f(&a, "w"), f(&a, "h").unwrap_or(30.0)], "text": a.get("text")}));
-            let Ok(v) = r else { return wrap(r) };
+            let Ok(mut v) = r else { return wrap(r) };
+            // (item 26, rule 4: the default height is said in the answer and the description)
+            if f(&a, "h").is_none() && v.is_object() {
+                v["defaults_used"] = json!({"h": 30.0});
+            }
             let id = v.get("id").cloned().unwrap_or_default();
             let _ = exec(b, "text.exit", json!({}));
             // A size, colour or alignment that cannot be applied fails the call (and the box goes too).

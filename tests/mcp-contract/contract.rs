@@ -266,19 +266,45 @@ fn one_answer_size_reading_tools_page_and_editing_tools_list_25() {
     assert_eq!(whole["result"].as_array().unwrap().len(), 30);
     assert!(r.get("continue_from").is_none(), "a changing tool is never called again for the rest");
     // a reading tool: every slide, page after page, each answer within the size
-    let (mut from, mut seen) = (0u64, 0usize);
+    let (mut from, mut seen) = (0u64, std::collections::BTreeSet::new());
     loop {
         let r = m.call("inspect_document", json!({"continue_from": from}));
-        assert!(r["content"][0]["text"].as_str().unwrap().encode_utf16().count() <= 131_072 + 4096, "an answer within the size");
+        assert!(r["structuredContent"].to_string().encode_utf16().count() <= 131_072, "an answer within the rule");
         let sc = &r["structuredContent"];
-        seen += sc["slides"].as_array().unwrap().len();
+        for s in sc["slides"].as_array().unwrap() {
+            let t = s.to_string();
+            let k = t.split("Slide ").nth(1).and_then(|x| x.split('"').next()).unwrap_or_default().to_string();
+            assert!(seen.insert(k.clone()), "slide {k} came twice");
+        }
         if sc["truncated"] != true {
             break;
         }
         assert!(sc["next_step"].as_str().unwrap().contains("continue_from"), "{}", sc["next_step"]);
         from = sc["continue_from"].as_u64().unwrap();
     }
-    assert_eq!(seen, 1500);
+    assert_eq!(seen.len(), 1500, "every slide once");
+    // a changing tool takes no continue_from: it is an unknown argument there, said and not used
+    let r = m.ok("add_slide", json!({"layout": "titleAndContent", "title": "x", "continue_from": 5}));
+    assert!(r.to_string().contains("unknown argument `continue_from`"), "{r}");
+    // rule 1: a negative index, a value outside an enum, a flag as text — refused in words, nothing done
+    let e = m.err("render_slide", json!({"slide": -1}));
+    assert!(e["reason"].as_str().unwrap().contains("must be 0 or more"), "{e}");
+    let e = m.err("export", json!({"path": "h.pdf", "layout": "handouts", "perPage": 7}));
+    assert!(e["reason"].as_str().unwrap().contains("must be one of"), "{e}");
+    let e = m.err("render_preview", json!({"out": "p.html", "overwrite": "yes"}));
+    assert!(e["reason"].as_str().unwrap().contains("takes boolean"), "{e}");
+    let e = m.err("export", json!({"path": "x.bmp"}));
+    assert!(e.to_string().contains("names no format DeckCraft writes"), "{e}");
+    // a command's params against its own doc: an unknown one said, a typed one sent as another type refused
+    let r = m.ok("run_command", json!({"command": "slide.go", "params": {"index": 0, "junk": 1}}));
+    assert!(r.to_string().contains("unknown param `junk` ignored"), "{r}");
+    let e = m.err("run_command", json!({"command": "transition.set", "params": {"kind": "fade", "duration": 90000}}));
+    assert!(e.to_string().contains("0 to 59000"), "{e}");
+    // one item larger than a page is answered (cut by structure, whole in a file) and the pages move on
+    m.ok("build_deck", json!({"title": "One", "titleSlide": false, "slides": [{"layout": "bullets", "title": "x".repeat(200_000)}, {"layout": "bullets", "title": "after"}]}));
+    let r = m.call("inspect_document", json!({}));
+    assert!(r["structuredContent"].to_string().encode_utf16().count() <= 131_072, "within the rule");
+    assert!(r["structuredContent"].to_string().contains("result_truncated") || r["structuredContent"]["continue_from"].as_u64() != Some(0), "{}", r.to_string().chars().take(400).collect::<String>());
     let next = m.ok("list_commands", json!({"offset": 3, "limit": 5}));
     assert_eq!(next["result"].as_array().unwrap().len(), 5);
     // the old size argument is not one this tool takes

@@ -41,7 +41,7 @@ Legend: **WC** WordCraft, **GC** GridCraft, **DC** DeckCraft. "was → now" wher
 | `server_status` | `document`, `busy`, `recovered` → shared | `document`, `busy`, `checkpoint` → shared | `rss_mb`, `limit_mb`, `checkpoints.files` → shared | `{server, version, protocol, pid, uptime_ms, backend, author, memory, fonts, roots {read, write}, documents [{name, path, dirty, active, …domain counts}], current_call, jobs, recovered_files, evicted, checkpoints {every_edits, every_secs, pending_edits, writes, files [{path, document, …}]}, idle_ms, calls, busy_replies, limits {max_result_bytes, max_memory_mb, busy_after_ms, job_after_ms, open_job_bytes, idle_evict_secs, …domain}}` |
 | `memory` | `{rss_bytes, rss_source, document_bytes, limit_bytes}` → shared | `{rss_bytes}` → shared | `{rss_bytes, rss_mb, committed_bytes, limit_mb, measured, source}` → shared | `{rss_bytes, committed_bytes, limit_bytes, measured, source}` from the OS (`memory-stats`: Windows `GetProcessMemoryInfo`, macOS `task_info`, Linux `/proc/self`), the same `source` words in every app |
 | `fonts` | none → added | `{faces, families, default}` → shared | none → added | `{source: "craft-fonts", faces, families, default, arabic}` |
-| Trimmed results | = `truncated`, `continue_from`, `total`, `next_step`; resume with `continue_from` | resume with `offset` → `continue_from` too | resume with `offset` → `continue_from` too | over `--max-result-bytes` (or the call's `max_bytes`) the largest list is cut: `truncated: true`, `continue_from`, `total`, `next_step`; pass `continue_from` back to any tool (`offset` still works on list tools) |
+| Trimmed results | = `truncated`, `continue_from`, `total`, `next_step`; resume with `continue_from` | resume with `offset` → `continue_from` too | resume with `offset` → `continue_from` too | WHIQ item 26: over 131,072 characters a reading tool's answer pages (`truncated`, `continue_from`, `total`); any other answer is cut by structure and saved whole (`result_truncated`); `continue_from` is a reading tool's argument only |
 | Common arguments | `caller`, `background`, `overwrite`, `continue_from`, `max_bytes` → `async` added | `caller`, `async`, `overwrite` → `continue_from`, `max_bytes` added | `caller` (+`async` on two tools) → all added | every tool takes `caller`, `async`, `continue_from`, `max_bytes`; tools that write files take `overwrite` |
 | Forgiving inputs | names in any spelling, aliases, coercion → argument synonyms (`file`→`path`…), enum values in any case, lists given as text | = (largest synonym table) | names, aliases, coercion → enum values in any case, lists given as text; non-object arguments refused | tool names, command ids and argument names in any case or spelling (`renderSlide`, `render-slide`), short aliases (`open`, `save`, `status`, `jobs`, `stop`), synonyms (`file`→`path`, `job`→`job_id`, `offset`↔`continue_from`), numbers and booleans given as strings, enum values in any case, a list given as `"a, b"`; unknown arguments → `warnings` on a successful call; arguments that are not an object → `invalid_argument` |
 | OLD_ rename | `OLD_<name>`, `OLD_2_<name>`; `kept_previous` → shared | `OLD_<stem>-2.<ext>`, own earlier saves replaced silently, `saved[].previous_renamed_to` → shared | = `OLD_<name>`, `OLD_2_<name>`, `previous_files_renamed`, `notice` (+ warning added) | a save or export over an existing file renames it `OLD_<name>` (then `OLD_2_<name>`, `OLD_3_<name>`…, the server's own earlier saves too) unless `overwrite: true`; the answer has `previous_files_renamed: [{path, previous}]`, a `notice` and a warning; saves are temp + fsync + rename |
@@ -68,7 +68,7 @@ Legend: **WC** WordCraft, **GC** GridCraft, **DC** DeckCraft. "was → now" wher
 | `--open-job-mb N` (decimals) | 20 | — | `--job-open-mb` 20 | = 24 |
 | `--idle-evict-secs N` | off | — | `--evict-idle-secs` | = |
 | `--max-memory-mb N` | off | = | = | = (floored at 16) |
-| `--max-result-bytes N` | WC 100000, GC/DC 262144 | = | `--max-result-kb` | = |
+| `--max-result-bytes N` | gone in WC, GC and DC (WHIQ item 26: one answer size, 131,072 characters) | = | gone | = |
 | `--checkpoint-edits N` / `--checkpoint-secs N` | 20 / 60 | = | = | = 10 / 30 |
 | `--automation-no-old-copies` | off (OLD_ copies kept) | — (added 2026-10-20) | — (not yet) | — (added 2026-10-20) |
 | domain | | | `--job-cells`, `--max-read-cells` | `--export-job-slides`, `--sample` |
@@ -85,7 +85,7 @@ are still read.
 - All three hold several documents per process (`documents` lists them, one `active`), named by
   `document` handles (2026-10-20; WC held one before). DC opens and exports on job threads, so its document tools answer `busy` (with the
   `job_id`) while a presentation is still opening.
-- `--max-result-bytes` defaults: WC 100000, GC and DC 262144 (WC's answers carry rendered
+- `--max-result-bytes` is gone (WHIQ item 26); its former defaults were: WC 100000, GC and DC 262144 (WC's answers carry rendered
   pages separately, capped at 16 MB of PNG).
 - How the waiting call waits: WC and DC keep it in a queue, GC's reader waits for the running
   call; all three answer `busy` after `--busy-after-ms`.

@@ -798,7 +798,8 @@ fn an_agent_reads_creates_edits_deletes_and_searches_a_real_deck() {
     assert!(f["count"].as_u64().unwrap() >= 2, "{f}");
     let hits: Vec<(u64, bool)> = f["matches"].as_array().unwrap().iter().map(|h| (h["slide"].as_u64().unwrap(), h["shape"].is_u64())).collect();
     assert!(hits.contains(&(1, true)) && hits.contains(&(2, true)), "{f}");
-    assert!(f["matches"].as_array().unwrap().iter().any(|h| h["paragraph"] == "Crane"), "{f}");
+    // each paragraph a match is in, once, and each match names it (item 26 blind review: a copy per match)
+    assert!(f["matches"].as_array().unwrap().iter().any(|h| h["p"].as_u64().is_some_and(|p| f["paragraphs"][p as usize] == "Crane")), "{f}");
     let notes_hit = m.ok("find_text", json!({"text": "created notes"}));
     assert_eq!(notes_hit["matches"][0]["slide"], 5);
     assert!(notes_hit["matches"][0]["shape"].is_null(), "a notes match has no shape");

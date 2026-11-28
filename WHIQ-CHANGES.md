@@ -490,7 +490,7 @@ Tool schemas (every tool also takes `caller`, `async`, `continue_from`, `max_byt
 - `render_preview {path?, slide_start?, slide_count?, out?, notes?}` → `{format: "html", html | out, bytes, slide_count, slide_size: {width_pt, height_pt, width_in, height_in, width_emu, height_emu}, slide_start, slides_rendered, next_slide_start (null at the end), complete, slides: [{index, number, title, hidden, notes}], pictures: {embedded, original, reencoded, bytes}, source?, next_step?, warnings?}`. `_meta["whiq/files"] = {read: ["path"], opens: false}`; not read-only (it may write `out`), not destructive, idempotent.
 - `export_markdown {path?, slide_start?, slide_count?, out?}` → `{format: "markdown", markdown | out, bytes, slide_count, slide_size, slide_start, slides_exported, next_slide_start, complete, source?, next_step?, warnings?}`; the same `_meta` and hints.
 - `batch {commands: [{command?, params?, tool?, args?, slide?}], keepGoing?}` (was `[{command, params}]`).
-- `find_text {text, matchCase?, wholeWords?}` → `{count, matches: [{slide, shape (null: notes), cell?, para, start, end, name, paragraph}]}` (read-only).
+- `find_text {text, matchCase?, wholeWords?}` → `{count, matches: [{slide, shape (null: notes), cell?, para, start, end, name, p}], paragraphs}` (read-only; each paragraph a match is in is listed once, `p` is its index — item 26).
 - `replace_text {text, with, matchCase?, wholeWords?}` → `{replaced}`.
 - `delete_shapes {ids, slide?}` → `{deleted}`; `delete_slides {indices}` → `{deleted}`; `set_notes {text, slide?}`.
 - `set_bounds {id, x?, y?, w?, h?, rot?, slide?}` → `{id}`; `format_shape {id, fill?, line?, lineWidth?, dash?, head?, tail?, bold?, italic?, size?, color?, align?, slide?}` → `{id}`; `edit_chart {id, type?, categories?, series?, title?, slide?}` → `{id}`.
@@ -686,3 +686,25 @@ answer or the tool's description, marked `AGREED LIMIT (owner, 2026-11-28)` with
   `alsa-sys`). Everything the headless binary uses is green.
 - `cargo check --target x86_64-pc-windows-gnu -p deckcraft-cli` passes (the Windows memory and
   checkpoint code type-checks); it was not run on Windows or macOS.
+
+### Item 26, after the blind review (2026-11-28)
+
+- Every answer is held to the rules, whatever adds to it: the warnings, the renamed files and the recovered files go in before the
+  list rule and the answer rule (a batch's 4,000 warnings, 700 recovered files took answers past them); a job's result, the
+  fast path's server_status (now compact) and every error (a message can echo what was sent) are held to them too.
+- A reading tool's page whose first item is larger than the page keeps that item (cut by structure, saved whole) and moves on;
+  it kept none and named the same offset for ever.
+- find_text lists each paragraph a match is in once (`paragraphs`, a match's `p`); every match carried its own copy (one
+  45,000-character paragraph searched for "ab": 15,000 copies, 2.6 GB), and it pages by its matches.
+- `continue_from` is no common argument: a tool that changes the deck takes it as an unknown argument, said and not used. The
+  common arguments are typed (`overwrite: "yes"` was read as false). Enum values and a schema's minimum / maximum are checked
+  (a slide of -1 was read as the default, perPage 7 drawn as 9).
+- run_command and batch check each command's params against its own doc: an unknown one is said, one the doc types (bool, index,
+  a list of values) sent as another type is refused; a transition's duration past 59,000 ms (PowerPoint's longest) and a dpi of
+  another type are refused (they were cut and read as the default); window.next past the last presentation is refused.
+- export of a name whose extension DeckCraft does not write (.svg, .bmp) is refused (it wrote a .deckcraft zip under that name);
+  set_bounds of an id that is no shape is refused (it answered ok).
+- Said: a kpi slide's cards past 4, a table chart's columns past 4, an image slide's full-width pictures past 2 and overlays past
+  2,000 (warnings); a PDF's layout, paper, dpi and the defaults used; the image export's scale; add_text_box's default height.
+  slideCount 0 is refused (it gave one slide). `--busy-after-ms` has no upper bound (600,000 was a cap nobody agreed); the help no
+  longer names `--max-result-bytes`.

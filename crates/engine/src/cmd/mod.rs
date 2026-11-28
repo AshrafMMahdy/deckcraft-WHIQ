@@ -202,6 +202,51 @@ pub fn find_command(id: &str) -> Option<&'static CommandSpec> {
     command_specs().iter().find(|c| c.id == id)
 }
 
+/// WHIQ (item 26, rule 1, blind review: a command's params were taken as sent — an unknown one dropped without a word, a "yes" for a
+/// flag or "-1" for an index read as absent): `p` against the command's params doc. Returns the warnings (an unknown param, ignored,
+/// naming the ones the command takes) or the refusal of a param the doc types (`bool`, `index`, a list of values `a|b|c`) sent as
+/// something else. A command whose doc names no params, or one not found, is not checked here.
+pub fn check_params(id: &str, p: &serde_json::Value) -> std::result::Result<Vec<String>, String> {
+    let Some(spec) = find_command(id) else { return Ok(vec![]) };
+    let Ok(params) = parse_params(spec.params) else { return Ok(vec![]) };
+    let Some(obj) = p.as_object() else { return Ok(vec![]) };
+    let mut warnings = vec![];
+    for (k, v) in obj {
+        let Some(d) = params.iter().find(|d| d.name == k) else {
+            let names: Vec<&str> = params.iter().map(|d| d.name).collect();
+            warnings.push(if names.is_empty() {
+                format!("{id}: unknown param `{k}` ignored (the command takes none)")
+            } else {
+                format!("{id}: unknown param `{k}` ignored (the command takes: {})", names.join(", "))
+            });
+            continue;
+        };
+        if v.is_null() {
+            continue;
+        }
+        let about = d.about.split(['(', ';']).next().unwrap_or_default().trim();
+        let first = about.split_whitespace().next().unwrap_or_default();
+        if first == "bool" && !v.is_boolean() {
+            return Err(format!("{id}: `{k}` takes true or false, and {v} was sent"));
+        }
+        if first == "index" && !(v.is_u64() || v.is_array() || v.is_string()) {
+            return Err(format!("{id}: `{k}` takes an index from 0, and {v} was sent"));
+        }
+        if about.contains('|') && !about.contains(' ') && !about.contains('[') {
+            let choices: Vec<&str> = about.split('|').collect();
+            let sent = match v {
+                serde_json::Value::String(t) => Some(t.to_string()),
+                serde_json::Value::Number(n) => Some(n.to_string()),
+                _ => None,
+            };
+            if sent.as_deref().is_some_and(|t| !choices.iter().any(|c| c.eq_ignore_ascii_case(t))) || sent.is_none() {
+                return Err(format!("{id}: `{k}` takes one of {}, and {v} was sent", choices.join(", ")));
+            }
+        }
+    }
+    Ok(warnings)
+}
+
 pub(crate) fn param_keys(doc: &str) -> std::result::Result<Vec<&str>, String> {
     let mut keys = vec![];
     for p in parse_params(doc)? {

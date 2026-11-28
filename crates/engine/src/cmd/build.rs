@@ -379,6 +379,7 @@ impl Builder {
                 props.align = Some(Align::Right);
             }
         }
+        // AGREED LIMIT (owner, 2026-11-28): bullet levels past 8 are drawn at 8 — why: item 26 rule 6, "Necessary limits - agreed" — necessary because PowerPoint has 9 levels (0–8).
         Paragraph { level: p.level.min(8), props, runs, end_props: self.run_props(st, false, false, false), ..Default::default() }
     }
     fn body(&self, paras: &[Para], st: &TextStyle) -> TextBody {
@@ -689,8 +690,7 @@ fn chart_from_rows(rows: &[Vec<String>]) -> Option<(Vec<String>, Vec<(String, Ve
             series.push((head.get(c).map(|h| md_plain(h)).unwrap_or_else(|| format!("Series {c}")), v));
         }
     }
-    // AGREED LIMIT (owner, 2026-11-28): a chart built from a table shows its first 4 numeric columns (a pie its first) — why: item 26 rule 7, "Analysis thresholds - agreed as long as it is visible" — arbitrary by agreement (what a chart slide reads), said in build_deck's description.
-    (!series.is_empty()).then(|| (labels, series.into_iter().take(4).collect()))
+    (!series.is_empty()).then_some((labels, series))
 }
 
 /// KPI cards: `{label, value}` objects, `"Label: Value"` strings (bullets), at most four.
@@ -719,12 +719,16 @@ fn kpis(slide: &Value) -> Vec<(String, String)> {
     if out.len() < 2 && slide.get("kpis").is_none() {
         return vec![];
     }
-    // AGREED LIMIT (owner, 2026-11-28): a kpi slide holds 4 cards — why: item 26 rule 7, "Analysis thresholds - agreed as long as it is visible" — arbitrary by agreement (the layout's), said in build_deck's description.
-    out.truncate(4);
     out
 }
 
+// AGREED LIMIT (owner, 2026-11-28): a kpi slide holds 4 cards, and the answer's warnings say how many were left out — why: item 26 rule 7,
+// "Analysis thresholds - agreed as long as it is visible" — arbitrary by agreement (the layout's), said in build_deck's description.
+const KPI_CARDS: usize = 4;
+
 fn split_kpi(s: &str) -> Option<(String, String)> {
+    // AGREED LIMIT (owner, 2026-11-28): a KPI's label is the text before a ':' or '—' within its first 40 characters (a longer text is a bullet,
+    // not a card) — why: item 26 rule 7 — arbitrary by agreement.
     let i = s.char_indices().take(41).find(|(_, c)| matches!(c, ':' | '—')).map(|(i, _)| i)?;
     let (l, v) = (s.get(..i)?.trim(), s.get(i..)?.trim_start_matches([':', '—']).trim());
     (!l.is_empty() && !v.is_empty()).then(|| (l.to_string(), v.to_string()))
@@ -909,6 +913,11 @@ pub fn parse_overlays(v: &Value, warnings: &mut Vec<String>) -> Vec<Overlay> {
     let col = |name: &str, fallback: usize| header.as_ref().and_then(|h| h.iter().position(|c| c == name)).unwrap_or(fallback);
     let (points_col, style_col) = (col("points", 7), col("style", 8));
     let mut out = vec![];
+    // AGREED LIMIT (owner, 2026-11-28): 2,000 overlays a picture, the rest said in the warnings — why: item 26 rule 5, "Timers, memory, and
+    // safety - agreed" — arbitrary by agreement (B33).
+    if items.len() > 2000 {
+        warnings.push(format!("{} overlays given; the first 2000 were drawn and {} left out", items.len(), items.len() - 2000));
+    }
     for (i, item) in items.iter().enumerate().take(2000) {
         let (kind_raw, x, y, w, h, color, label, points, style, dashed, arrow, filled, relative_to) = match item {
             Value::Array(r) => {
@@ -1159,14 +1168,18 @@ fn table_slides(b: &mut Builder, spec: &Value, title: &str, rows: &[Vec<String>]
     // WHIQ (item 26, rule 1): a table's font size 6–40 pt and 1–500 rows a slide, refused outside in words (they were clamped)
     let size = match spec.get("fontSize").filter(|v| !v.is_null()) {
         None => 12.0,
-        Some(v) => v.as_f64().filter(|s| s.is_finite() && (6.0..=40.0).contains(s)).ok_or_else(|| bad("deck.build", format!("a table's `fontSize` {v} is outside 6–40 points (12 is the default)")))?,
+        Some(v) => v.as_f64().filter(|s| s.is_finite() && (6.0..=40.0).contains(s)).ok_or_else(|| {
+            bad("deck.build", if v.is_number() { format!("a table's `fontSize` {v} is outside 6–40 points (12 is the default)") } else { format!("a table's `fontSize` takes a number of points from 6 to 40, and {v} was sent") })
+        })?,
     };
     let top = 1.7 * 72.0 * b.sy;
     let avail = (GH - 1.7 - 0.6) * 72.0 * b.sy;
     let head_h = row_height(head, &widths, size);
     let fixed = match spec.get("rowsPerSlide").filter(|v| !v.is_null()) {
         None => None,
-        Some(v) => Some(v.as_u64().filter(|n| (1..=500).contains(n)).ok_or_else(|| bad("deck.build", format!("a table's `rowsPerSlide` {v} is outside 1–500 (without it, the rows that fit a slide)")))? as usize),
+        Some(v) => Some(v.as_u64().filter(|n| (1..=500).contains(n)).ok_or_else(|| {
+            bad("deck.build", if v.is_number() { format!("a table's `rowsPerSlide` {v} is outside 1–500 (without it, the rows that fit a slide)") } else { format!("a table's `rowsPerSlide` takes a whole number from 1 to 500, and {v} was sent") })
+        })? as usize),
     };
     // Pages of body rows: by the height they need, or a fixed count.
     let body: Vec<&Vec<String>> = rows.iter().skip(1).collect();
@@ -1272,7 +1285,16 @@ fn chart_slide(b: &mut Builder, title: &str, spec: &Value, notes: Option<&str>) 
                 .collect(),
         ),
         None => match chart_from_rows(&table_rows(spec.get("table").or_else(|| c.and_then(|c| c.get("table"))))) {
-            Some(d) => d,
+            // AGREED LIMIT (owner, 2026-11-28): a chart built from a table shows its first 4 numeric columns, and the warnings say how many were
+            // left out — why: item 26 rule 7, "Analysis thresholds - agreed as long as it is visible" — arbitrary by agreement (what a chart
+            // slide reads), said in build_deck's description.
+            Some((labels, mut series)) => {
+                if series.len() > 4 {
+                    b.warnings.push(format!("chart slide `{title}`: a chart from a table shows its first 4 numeric columns; {} more were left out", series.len() - 4));
+                    series.truncate(4);
+                }
+                (labels, series)
+            }
             None => {
                 b.warnings
                     .push(format!("chart slide `{title}`: no numeric data (give chart.series or a table with numeric columns); drawn as bullets"));
@@ -1445,6 +1467,12 @@ fn build_slide(b: &mut Builder, i: usize, spec: &Value) -> Result<Vec<Slide>> {
             body_x = if im.pos == "left" { 0.9 + half } else { 0.6 };
             body_w = half;
         } else {
+            // AGREED LIMIT (owner, 2026-11-28): an image slide places 2 full-width pictures side by side, the rest said in the warnings — why:
+            // item 26 rule 7 — arbitrary by agreement (the layout's) (B34).
+            let fulls = placed.iter().filter(|(im, _)| im.pos == "full").count();
+            if fulls > 2 {
+                b.warnings.push(format!("slide {i}: an image slide places 2 full-width pictures; {} more were left out", fulls - 2));
+            }
             let full: Vec<&(ImageSpec, deckcraft_model::MediaId)> = placed.iter().filter(|(im, _)| im.pos == "full").take(2).collect();
             let n = full.len().max(1) as f64;
             let gw = (GW - 1.2 - 0.3 * (n - 1.0)) / n;
@@ -1482,7 +1510,11 @@ fn build_slide(b: &mut Builder, i: usize, spec: &Value) -> Result<Vec<Slide>> {
         }
 
         let base = TextStyle::body(th.text, 16.0);
-        let kp = if layout == "kpi" { kpis(spec) } else { vec![] };
+        let mut kp = if layout == "kpi" { kpis(spec) } else { vec![] };
+        if kp.len() > KPI_CARDS {
+            b.warnings.push(format!("slide {i}: a kpi slide holds {KPI_CARDS} cards; {} more were left out ({} given)", kp.len() - KPI_CARDS, kp.len()));
+            kp.truncate(KPI_CARDS);
+        }
         if layout == "kpi" && kp.is_empty() {
             b.warnings.push(format!("slide {i}: a kpi slide needs at least two `Label: Value` items; drawn as bullets"));
         }

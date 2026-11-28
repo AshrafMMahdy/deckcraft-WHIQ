@@ -41,12 +41,13 @@ fn param<'a>(p: &'a Value, snake: &str, camel: &str) -> Option<&'a Value> {
 fn count_param(p: &Value, snake: &str, camel: &str) -> Result<Option<usize>> {
     match param(p, snake, camel) {
         None => Ok(None),
+        // (item 26 blind review, rule 1: a whole number only — text, a fraction and, for a count, 0 were taken: 0 gave one slide)
         Some(v) => v
             .as_u64()
-            .or_else(|| v.as_f64().filter(|f| f.is_finite() && *f >= 0.0).map(|f| f as u64))
-            .or_else(|| v.as_str().and_then(|s| s.trim().parse().ok()))
+            .or_else(|| v.as_f64().filter(|f| f.is_finite() && *f >= 0.0 && f.fract() == 0.0).map(|f| f as u64))
+            .filter(|n| *n > 0 || snake != "slide_count")
             .map(|n| Some(n as usize))
-            .ok_or_else(|| bad("file.renderPreview", format!("`{snake}` must be a whole number of slides"))),
+            .ok_or_else(|| bad("file.renderPreview", format!("`{snake}` must be a whole number of slides{} ({v} was sent)", if snake == "slide_count" { " from 1" } else { "" }))),
     }
 }
 
@@ -78,6 +79,7 @@ fn write_out(path: &str, bytes: &[u8]) -> Result<String> {
 fn render_preview(s: &mut Session, p: &Value) -> Result<Value> {
     let (doc, name, mut warnings, src) = source(s, p)?;
     let out = str_param(p, "out").filter(|x| !x.trim().is_empty()).map(String::from);
+    // AGREED LIMIT (owner, 2026-11-28): a preview page holds at least 16 KiB — why: item 26 rule 5 — necessary because one slide must fit a page.
     let max_bytes = if out.is_some() { None } else { count_param(p, "max_bytes", "maxBytes")?.map(|m| m.max(16 << 10)) };
     let o = PreviewOptions { window: window(p)?, name, notes: bool_or(p, "notes", true), max_bytes, ..Default::default() };
     let page = preview::preview(&doc, &o)?;
@@ -124,6 +126,7 @@ fn render_preview(s: &mut Session, p: &Value) -> Result<Value> {
 fn export_markdown(s: &mut Session, p: &Value) -> Result<Value> {
     let (doc, name, mut warnings, src) = source(s, p)?;
     let out = str_param(p, "out").filter(|x| !x.trim().is_empty()).map(String::from);
+    // AGREED LIMIT (owner, 2026-11-28): a preview page holds at least 16 KiB — why: item 26 rule 5 — necessary because one slide must fit a page.
     let max_bytes = if out.is_some() { None } else { count_param(p, "max_bytes", "maxBytes")?.map(|m| m.max(16 << 10)) };
     let md = preview::markdown(&doc, window(p)?, &name, max_bytes)?;
     warnings.extend(md.warnings.iter().cloned());

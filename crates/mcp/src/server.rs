@@ -39,7 +39,7 @@ const CONTRACT: &str = "Contract: no call is a dead stop. Every error has `code`
 any call past --job-after-ms, or async: true) returns a `job_id`: poll job_status (status, progress, stage; the result \
 is kept; cancel stops it). Unsaved work is auto-saved to `<name>.recovered-<stamp>.<ext>` in the write root \
 when the server must close it (idle, memory, SIGTERM, a crash, evict) and the next answer names the file (`recovered_files`). \
-Big answers come back `truncated` with `continue_from`: pass it back. Saving never silently replaces a \
+One answer holds at most 131,072 characters: a reading tool's answer over it comes `truncated` with `continue_from` (pass it back for the rest); any other answer over it is cut by structure and saved whole to the file `result_truncated` names — a tool that changes the presentation is never called again for the rest. Saving never silently replaces a \
 file: the old one becomes OLD_<name> unless `overwrite: true`. Unknown arguments are ignored with a `warnings` entry. \
 Every tool takes `caller` (your name, put on comments and the saved file). build_deck makes a whole deck in one call.";
 
@@ -831,6 +831,7 @@ impl Server {
                 // WHIQ: an answer that is returned stops at the answer size (the page or text as JSON string bytes, with 12 KiB for the
                 // rest of the answer: its stats, its next_step), never trimmed; with `out` it is written whole.
                 let mut a = args.clone();
+                // AGREED LIMIT (owner, 2026-11-28): a preview page is sized to the answer rule less 12 KiB for the fields around it — why: item 26 rule 2, "Answer Size - Agreed, unify it" — necessary because the page rides inside one answer.
                 a["max_bytes"] = json!(crate::answer_cap::MAX_ANSWER_CHARS - (12 << 10));
                 self.tool(name, &a)
             }
@@ -1285,7 +1286,8 @@ impl Server {
                         total = contract::page(&mut v, &ptr, offset, limit);
                     }
                     // (bytes of JSON, which are never fewer than the characters the rule counts; 4 KiB for the paging words)
-                    trimmed = contract::trim(&mut v, max - 4096);
+                    // AGREED LIMIT (owner, 2026-11-28): a page is sized to the answer rule less 4,096 characters for the paging words — why: item 26 rule 2 — necessary because they ride in the same answer.
+                    trimmed = contract::trim_list(&mut v, max - 4096, (name == "find_text").then_some("/matches"));
                 }
                 let mut sc = if v.is_object() { v } else { json!({"result": v}) };
                 if let Some(t) = &trimmed {
@@ -1299,11 +1301,8 @@ impl Server {
                     sc["total"] = json!(t);
                     sc["offset"] = json!(offset);
                 }
-                if !read_only {
-                    sc = crate::answer_cap::listed(sc, name, dir.as_deref());
-                }
-                // (a page that still does not fit — one item larger than the answer — is cut by structure too, the whole in a file)
-                sc = crate::answer_cap::cap(sc, name, dir.as_deref(), "");
+                // (item 26 blind review: the warnings, the renamed files and the recovered files go in BEFORE the list rule and the answer
+                // rule — added after them, a batch's 4,000 warnings or 700 recovered files took the answer past the rule)
                 if !warnings.is_empty() {
                     let mut all: Vec<Value> = sc.get("warnings").and_then(Value::as_array).cloned().unwrap_or_default();
                     all.extend(warnings.iter().map(|w| json!(w)));
@@ -1322,12 +1321,32 @@ impl Server {
                     sc["previous_files_renamed"] = Value::Array(renamed.clone());
                     sc["notice"] = json!(format!(
                         "an existing file was kept: {} (pass overwrite: true to replace instead)",
-                        renamed.iter().filter_map(|r| r.get("previous").and_then(Value::as_str)).collect::<Vec<_>>().join(", ")
+                        renamed.iter().filter_map(|r| r.get("previous").and_then(Value::as_str)).take(crate::answer_cap::LISTED).collect::<Vec<_>>().join(", ")
                     ));
                 }
                 if !recovered.is_empty() {
                     sc["recovered_files"] = Value::Array(recovered);
                 }
+                // the list rule for a tool that changes the deck, and for every answer the lists the server adds (25 with the total and
+                // the file); then the answer rule (a page that still does not fit — one item larger than the answer — is cut by
+                // structure too, the whole in a file)
+                if !read_only {
+                    sc = crate::answer_cap::listed(sc, name, dir.as_deref());
+                } else {
+                    for k in ["warnings", "previous_files_renamed", "recovered_files"] {
+                        if sc.get(k).and_then(Value::as_array).is_some_and(|a| a.len() > crate::answer_cap::LISTED) {
+                            let mut extra = serde_json::Map::new();
+                            extra.insert(k.to_string(), sc[k].take());
+                            let cut = crate::answer_cap::listed(Value::Object(extra), name, dir.as_deref());
+                            if let Value::Object(o) = cut {
+                                for (kk, vv) in o {
+                                    sc[kk] = vv;
+                                }
+                            }
+                        }
+                    }
+                }
+                sc = crate::answer_cap::cap(sc, name, dir.as_deref(), "");
                 // the text block is the compact JSON (pretty, it was larger than what the rule measures)
                 let shown = match sc.as_object() {
                     Some(o) if o.len() == 1 && o.contains_key("result") => &sc["result"],
@@ -1349,10 +1368,17 @@ impl Server {
                 if !recovered.is_empty() {
                     sc["recovered_files"] = Value::Array(recovered);
                 }
-                let mut text = e.text();
-                if !warnings.is_empty() {
-                    text.push_str(&format!("\nwarnings: {}", warnings.join("; ")));
-                }
+                // (item 26 blind review: an error is held to the rules too — a message can echo what the caller sent)
+                let sc = crate::answer_cap::cap(crate::answer_cap::listed(sc, name, dir.as_deref()), name, dir.as_deref(), "");
+                let text = if serde_json::to_string(&sc).is_ok_and(|t| t.contains("result_truncated") || t.contains("_note")) {
+                    serde_json::to_string(&sc).unwrap_or_default()
+                } else {
+                    let mut text = e.text();
+                    if !warnings.is_empty() {
+                        text.push_str(&format!("\nwarnings: {}", warnings.join("; ")));
+                    }
+                    text
+                };
                 json!({"content": [{"type": "text", "text": text}], "structuredContent": sc, "isError": true})
             }
         }

@@ -337,6 +337,10 @@ impl Shared {
         lock(&self.jobs).get_mut(id).map(f)
     }
     pub fn job_done(&self, id: &str, result: Value) {
+        // (item 26 blind review: a job's result is held to the list rule and the answer rule like any answer — an export of 30
+        // slides as a job listed all 30 files)
+        let dir = self.config.write_root.clone();
+        let result = crate::answer_cap::cap(crate::answer_cap::listed(result, "job", dir.as_deref()), "job", dir.as_deref(), "");
         self.with_job(id, |j| {
             j.state = JobState::Done;
             j.progress = 1.0;

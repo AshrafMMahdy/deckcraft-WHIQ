@@ -665,7 +665,7 @@ fn mcp(args: &[String]) -> Result<(), String> {
             "--sample" => sample = true,
             "--author" => config.author = value("a name")?,
             // (0: a call that finds another running is answered busy at once)
-            "--busy-after-ms" => config.busy_after_ms = within(number(value("milliseconds")?)?, 0, 600_000, "milliseconds")?,
+            "--busy-after-ms" => config.busy_after_ms = number(value("milliseconds")?)?, // (no upper bound: 600,000 was a cap nobody agreed — item 26 blind review)
             // WHIQ parity pass: a call running past this becomes a job (0: never).
             "--job-after-ms" => config.job_after_ms = number(value("milliseconds (0: never)")?)?,
             // (0: never, as WordCraft's)

@@ -121,7 +121,13 @@ pub fn spawn_export(
 fn export(doc: &Presentation, current: usize, p: &Value) -> Result<Value, String> {
     use deckcraft_engine::cmd::file as f;
     let path = p.get("path").and_then(Value::as_str).ok_or("export: missing `path`")?.to_string();
-    let format = p.get("format").and_then(Value::as_str).unwrap_or_else(|| f::format_for_path(&path)).to_string();
+    let format = match p.get("format").and_then(Value::as_str) {
+        Some(x) => x.to_string(),
+        // (item 26, B12: as file.export — an extension that names no format DeckCraft writes is refused)
+        None => f::writable_format_for_path(&path)
+            .ok_or_else(|| format!("export: `{path}` names no format DeckCraft writes ({}): give `format` or one of those extensions", f::WRITABLE_EXTENSIONS.join(", ")))?
+            .to_string(),
+    };
     // (item 26, rule 1: outside 0.01–16 refused in words — it was clamped)
     let scale = f::scale_arg(p, "file.export", 2.0).map_err(|e| e.to_string())?;
     let n = doc.slides.len();
@@ -150,6 +156,7 @@ fn export(doc: &Presentation, current: usize, p: &Value) -> Result<Value, String
                 deckcraft_engine::task::step(k, slides.len()).map_err(|e| format!("{e}; written so far: {}", written.join(", ")))?;
                 let img = deckcraft_render::render_slide(doc, *i, &deckcraft_render::RenderOpts { scale, ..Default::default() });
                 let dpi = deckcraft_render::dpi_for_scale(scale);
+                // AGREED LIMIT (owner, 2026-11-28): JPEG quality 92 — why: item 26 rule 5, "Timers, memory, and safety - agreed" — arbitrary by agreement (B4).
                 let bytes = if format == "png" { img.to_png_at(dpi) } else { img.to_jpeg_at(92, Some(dpi)) };
                 let out = if slides.len() == 1 {
                     path.clone()

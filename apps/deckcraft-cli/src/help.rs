@@ -154,7 +154,7 @@ and prints its answer as JSON. COMMAND [PARAMS] runs a command, as run --cmd doe
     },
     Subcommand {
         name: "mcp",
-        usage: "mcp [--connect PORT] [--sample] [--automation-read-root DIR] [--automation-write-root DIR] [--author NAME] [--busy-after-ms MS] [--job-after-ms MS] [--idle-evict-secs S] [--max-memory-mb MB] [--max-result-bytes N] [--open-job-mb MB] [--export-job-slides N] [--checkpoint-edits N] [--checkpoint-secs S] [--automation-no-old-copies]",
+        usage: "mcp [--connect PORT] [--sample] [--automation-read-root DIR] [--automation-write-root DIR] [--author NAME] [--busy-after-ms MS] [--job-after-ms MS] [--idle-evict-secs S] [--max-memory-mb MB] [--open-job-mb MB] [--export-job-slides N] [--checkpoint-edits N] [--checkpoint-secs S] [--automation-no-old-copies]",
         summary: "serve the commands to an agent over MCP on stdio",
         details: "Runs a Model Context Protocol server on stdin and stdout. It works on its own presentation without a
 window, or with --connect PORT (or host:port) on the DeckCraft app started with --control PORT.
@@ -168,8 +168,8 @@ app is not confined by them). Relative paths are resolved inside the write root.
 No call is a dead stop: errors carry code, reason and next_step; a call that waited --busy-after-ms (300)
 behind another is answered busy with retry_after_ms; a call still running after --job-after-ms (15000),
 opening a file of --open-job-mb (20) or more and exporting every slide of a deck of --export-job-slides
-(24) or more run as jobs (job_status); answers over
---max-result-bytes (262144) are trimmed with continue_from. Unsaved work is written to
+(24) or more run as jobs (job_status); one answer holds at most 131,072 characters (a reading tool's answer
+over it pages with continue_from; any other is cut by structure and saved whole to the file it names). Unsaved work is written to
 <name>.recovered-<stamp>.<ext> in the write root on SIGTERM, at the end of input, after --idle-evict-secs
 without a call, above --max-memory-mb, or after an internal error, and the next answer names the file.
 Against a hard kill, unsaved work is also checkpointed to its recovered file after --checkpoint-edits

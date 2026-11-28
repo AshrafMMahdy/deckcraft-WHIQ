@@ -50,7 +50,17 @@ pub mod code {
 }
 
 /// Arguments every tool takes besides its own: the same in every craft app (CONTRACT-PARITY.md).
-pub const COMMON_ARGS: &[&str] = &["caller", "async", "overwrite", "continue_from"];
+// (item 26 blind review: continue_from is a reading tool's own argument — in its schema — never a common one: a tool that changes the
+// presentation took it untyped and ran again)
+pub const COMMON_ARGS: &[&str] = &["caller", "async", "overwrite"];
+
+/// The types of the common arguments (they were accepted untyped: overwrite "yes" was read as false).
+fn common_type(k: &str) -> Value {
+    match k {
+        "caller" => json!("string"),
+        _ => json!("boolean"),
+    }
+}
 
 /// A structured tool error.
 #[derive(Clone, Debug, PartialEq)]
@@ -407,9 +417,16 @@ pub fn normalize_args(tool: &str, schema: &Value, args: &Value) -> Normalized {
                 if v.is_null() {
                     continue;
                 }
-                let ty = props.get(&c).and_then(|p| p.get("type")).cloned().unwrap_or(Value::Null);
+                let ty = props.get(&c).and_then(|p| p.get("type")).cloned().unwrap_or_else(|| {
+                    if COMMON_ARGS.contains(&c.as_str()) { common_type(&c) } else { Value::Null }
+                });
                 if !type_fits(&v, &ty) {
                     return Normalized { args: Value::Object(out), warnings, error: Some(type_error(&c, &v, &ty)) };
+                }
+                // (item 26 blind review, rule 1: an enum value that is not one, and a number outside the schema's minimum / maximum —
+                // a slide of -1 was read as the default, perPage 7 drawn as 9 — are refused in words)
+                if let Some(e) = props.get(&c).and_then(|p| bound_error(&c, &v, p)) {
+                    return Normalized { args: Value::Object(out), warnings, error: Some(e) };
                 }
                 out.insert(c, v);
             }
@@ -443,6 +460,36 @@ pub fn normalize_args(tool: &str, schema: &Value, args: &Value) -> Normalized {
         return Normalized { args: Value::Object(out), warnings, error: Some(e) };
     }
     Normalized { args: Value::Object(out), warnings, error: None }
+}
+
+/// `v` outside what the schema `p` allows (its enum, its minimum / maximum; an array's items the same), in words.
+fn bound_error(key: &str, v: &Value, p: &Value) -> Option<ToolError> {
+    let bad = |why: String| Some(ToolError::new(code::INVALID_ARGUMENT, format!("`{key}` {why}"), "tools/list has the tool's schema"));
+    if let Some(allowed) = p.get("enum").and_then(Value::as_array)
+        && !allowed.iter().any(|a| a == v || (a.as_f64().is_some() && a.as_f64() == v.as_f64()))
+    {
+        return bad(format!("must be one of {} ({} was sent)", Value::Array(allowed.clone()), short(v)));
+    }
+    if let Some(n) = v.as_f64() {
+        if let Some(m) = p.get("minimum").and_then(Value::as_f64)
+            && n < m
+        {
+            return bad(format!("must be {m} or more ({} was sent)", short(v)));
+        }
+        if let Some(m) = p.get("maximum").and_then(Value::as_f64)
+            && n > m
+        {
+            return bad(format!("must be {m} or less ({} was sent)", short(v)));
+        }
+    }
+    if let (Some(items), Some(each)) = (v.as_array(), p.get("items").filter(|i| i.is_object())) {
+        for (i, x) in items.iter().enumerate() {
+            if let Some(e) = bound_error(&format!("{key}[{i}]"), x, each) {
+                return Some(e);
+            }
+        }
+    }
+    None
 }
 
 fn kind(v: &Value) -> &'static str {
@@ -531,6 +578,12 @@ pub struct Trimmed {
 /// `truncated` / `continue_from`). What still does not fit (one item larger than the answer) is cut by the answer rule
 /// (answer_cap: by structure, the whole answer in a file) — WHIQ item 26: long strings were shortened here with no way to the rest.
 pub fn trim(v: &mut Value, cap: usize) -> Option<Trimmed> {
+    trim_list(v, cap, None)
+}
+
+/// [`trim`] cutting the list at `prefer` (a JSON pointer) first: a list other lists refer into is the one paged (find_text's
+/// matches, never the paragraphs they name).
+pub fn trim_list(v: &mut Value, cap: usize, prefer: Option<&str>) -> Option<Trimmed> {
     let len = |v: &Value| serde_json::to_string(v).map(|s| s.len()).unwrap_or(0);
     if len(v) <= cap {
         return None;
@@ -541,7 +594,8 @@ pub fn trim(v: &mut Value, cap: usize) -> Option<Trimmed> {
         if total_len <= cap {
             break;
         }
-        let Some((path, arr_len)) = largest_array(v, "", 0) else { break };
+        let preferred = prefer.and_then(|p| v.pointer(p).filter(|a| a.as_array().is_some_and(|a| !a.is_empty())).map(|a| (p.to_string(), len(a))));
+        let Some((path, arr_len)) = preferred.or_else(|| largest_array(v, "", 0)) else { break };
         let Some(arr) = v.pointer_mut(&path).and_then(Value::as_array_mut) else { break };
         let total = arr.len();
         // Bytes the rest of the document takes, then keep as many items as fit.
@@ -560,6 +614,9 @@ pub fn trim(v: &mut Value, cap: usize) -> Option<Trimmed> {
         if kept >= total {
             break;
         }
+        // (item 26 blind review: one item larger than the page is kept, so continue_from moves on; the answer rule then cuts it by
+        // structure and saves it whole — with 0 kept, continue_from named the same offset for ever and the file held no item)
+        let kept = kept.max(1);
         arr.truncate(kept);
         if first.is_none() {
             first = Some(Trimmed { path: path.clone(), kept, total });

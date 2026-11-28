@@ -326,6 +326,7 @@ static BUDGET: AtomicU64 = AtomicU64::new(0);
 /// Every in-memory limit of the readers is a share of it, so it moves with the machine.
 pub fn memory_budget() -> u64 {
     match BUDGET.load(Ordering::Relaxed) {
+        // AGREED LIMIT (owner, 2026-11-28): without --max-memory-mb the readers' memory budget is half the machine (4 GiB where it cannot be read), never under 256 MiB; server_status says it — why: item 26 rule 5 — arbitrary by agreement (C1).
         0 => machine_memory().map(|m| m / 2).unwrap_or(4 << 30).max(256 << 20),
         b => b,
     }

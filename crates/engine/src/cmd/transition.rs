@@ -58,7 +58,7 @@ fn set(s: &mut Session, p: &Value) -> Result<Value> {
     let info =
         TRANSITIONS.iter().find(|t| t.0.eq_ignore_ascii_case(kind)).ok_or_else(|| bad("transition.set", format!("unknown transition `{kind}`")))?;
     let option = str_param(p, "option").map(String::from).or_else(|| info.4.first().map(|o| o.to_string())).unwrap_or_default();
-    let duration = p.get("duration").and_then(Value::as_u64).map(|v| v.min(59_000) as u32);
+    let duration = duration_param(p, "transition.set")?;
     let list = slide_indices(s, p)?;
     s.edit(|doc, _| {
         for i in list {
@@ -98,13 +98,14 @@ fn options(s: &mut Session, p: &Value) -> Result<Value> {
 }
 
 fn timing(s: &mut Session, p: &Value) -> Result<Value> {
+    let duration = duration_param(p, "transition.timing")?;
     let list = slide_indices(s, p)?;
     s.edit(|doc, _| {
         for i in list {
             if let Some(sl) = doc.slides.get_mut(i) {
                 let t = Arc::make_mut(sl).transition.get_or_insert_with(Transition::default);
-                if let Some(d) = p.get("duration").and_then(Value::as_u64) {
-                    t.duration_ms = d.min(59_000) as u32;
+                if let Some(d) = duration {
+                    t.duration_ms = d;
                 }
                 if let Some(c) = bool_param(p, "onClick") {
                     t.advance_on_click = c;
@@ -210,4 +211,16 @@ fn apply_all(s: &mut Session, _p: &Value) -> Result<Value> {
 
 fn list(_s: &mut Session, _p: &Value) -> Result<Value> {
     Ok(Value::Array(TRANSITIONS.iter().map(|t| json!({"id": t.0, "label": t.1, "category": t.2, "duration": t.3, "options": t.4})).collect()))
+}
+
+// AGREED LIMIT (owner, 2026-11-28): a transition lasts at most 59,000 ms, refused in words past it (it was cut to 59,000; text was ignored) —
+// why: item 26 rule 6, "Necessary limits - agreed" — necessary because PowerPoint's transition duration stops at 59.00 s.
+fn duration_param(p: &Value, cmd: &str) -> Result<Option<u32>> {
+    match p.get("duration") {
+        None | Some(Value::Null) => Ok(None),
+        Some(v) => match v.as_u64().filter(|d| *d <= 59_000) {
+            Some(d) => Ok(Some(d as u32)),
+            None => Err(bad(cmd, format!("`duration` takes milliseconds from 0 to 59000 (PowerPoint's longest transition), and {v} was sent"))),
+        },
+    }
 }

@@ -134,7 +134,7 @@ pub fn save_snapshots(shared: &Shared, roots: Option<&Arc<AutomationRoots>>, doc
         .collect()
 }
 
-/// Recovered files a previous run left in `dir` (newest first, at most 50).
+/// Recovered files a previous run left in `dir` (newest first, every one).
 pub fn scan(dir: &Path) -> Vec<Recovered> {
     let Ok(rd) = std::fs::read_dir(dir) else { return vec![] };
     let mut found: Vec<(std::time::SystemTime, Recovered)> = rd
