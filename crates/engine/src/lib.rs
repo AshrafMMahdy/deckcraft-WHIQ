@@ -391,6 +391,7 @@ impl Prefs {
 }
 
 /// The most undo steps [`Prefs::undo_limit`] can keep.
+// AGREED LIMIT (owner, 2026-11-28): 500 undo steps by default, at most 10,000, within 256 MB — the oldest go first — why: item 26 rule 5, "Timers, memory, and safety - agreed" — arbitrary by agreement (the app's Undo setting sets the count).
 pub const MAX_UNDO_LIMIT: usize = 10_000;
 
 /// Things a command or tool asks the UI to do (open a dialog, show a pane, start the show…).

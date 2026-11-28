@@ -6,7 +6,6 @@
 #![allow(clippy::unwrap_used)]
 
 use std::sync::Arc;
-use std::time::Duration;
 
 use deckcraft_model::MediaItem;
 use deckcraft_model::spill::{SpillFile, set_spill_base, spill_base, spill_dir, sweep_stale};
@@ -37,7 +36,7 @@ fn a_live_process_keeps_its_spill_files_and_a_dead_ones_go() {
     assert!(spill_dir().starts_with(&base) && spill_dir().ends_with(format!("pid-{}", std::process::id())));
     let item = MediaItem { name: "clip.mp4".into(), content_type: "video/mp4".into(), spill: Some(spill.clone()), ..Default::default() };
 
-    assert_eq!(sweep_stale(Duration::from_secs(0)), 1, "only the dead process's file");
+    assert_eq!(sweep_stale(), 1, "only the dead process's file");
     assert!(live.join("0.part").exists(), "a live process's media is never swept, whatever its age");
     assert!(!dead.exists());
     assert_eq!(item.try_shared_bytes().unwrap().as_slice(), data.as_slice(), "ours is untouched");

@@ -153,7 +153,7 @@ fn command_needs_no_document(id: &str) -> bool {
 /// The array a tool's `offset` / `limit` page through.
 fn page_pointer(name: &str) -> Option<&'static str> {
     match name {
-        "list_commands" | "batch" | "list_jobs" => Some(""),
+        "list_commands" | "list_jobs" => Some(""),
         "inspect_document" => Some("/slides"),
         "inspect_slide" => Some("/shapes"),
         _ => None,
@@ -208,7 +208,7 @@ pub fn status_value(shared: &Shared) -> Value {
         "recovered_files": shared.recovered().iter().map(crate::state::Recovered::to_value).collect::<Vec<_>>(),
         "evicted": shared.evicted().iter().map(Evicted::to_value).collect::<Vec<_>>(),
         "limits": {
-            "max_result_bytes": c.max_result_bytes,
+            "max_answer_chars": crate::answer_cap::MAX_ANSWER_CHARS,
             "max_image_bytes": c.max_image_bytes,
             "max_memory_mb": c.max_memory_mb,
             "busy_after_ms": c.busy_after_ms,
@@ -333,9 +333,12 @@ impl Server {
                 let found = if recovered.is_empty() {
                     String::new()
                 } else {
+                    // (item 26, rule 3: the first 25 and how many there are — it showed 5 with no word of the rest)
                     format!(
-                        " Recovered files are waiting: {} (open_presentation on one to continue that work).",
-                        recovered.iter().take(5).map(|r| r.path.as_str()).collect::<Vec<_>>().join(", ")
+                        " {} recovered file(s) are waiting: {}{} (open_presentation on one to continue that work).",
+                        recovered.len(),
+                        recovered.iter().take(crate::answer_cap::LISTED).map(|r| r.path.as_str()).collect::<Vec<_>>().join(", "),
+                        if recovered.len() > crate::answer_cap::LISTED { "; server_status lists every one" } else { "" }
                     )
                 };
                 Ok(json!({
@@ -430,6 +433,9 @@ impl Server {
         let schema = tool_def(name).and_then(|d| d.get("inputSchema").cloned()).unwrap_or(json!({}));
         let norm = contract::normalize_args(name, &schema, raw_args);
         warnings.extend(norm.warnings);
+        if let Some(e) = norm.error {
+            return self.finish(name, &json!({}), Err(e), warnings, vec![]);
+        }
         let mut args = norm.args;
         let caller =
             args.as_object_mut().and_then(|o| o.remove("caller")).and_then(|v| v.as_str().map(str::to_string)).filter(|c| !c.trim().is_empty());
@@ -531,9 +537,11 @@ impl Server {
         }
 
         // Who is calling: comments and the saved file carry the name.
+        // (item 26: a call without `caller` and no --author kept the previous call's caller as the author; it is the default now,
+        // "Presenter", as the tool's description says)
         let author = caller.clone().or_else(|| Some(self.shared.config.author.clone()).filter(|a| !a.is_empty()));
-        if let (Some(a), Some(s)) = (&author, self.backend.session()) {
-            s.prefs.author = a.clone();
+        if let Some(s) = self.backend.session() {
+            s.prefs.author = author.clone().unwrap_or_else(|| deckcraft_engine::Prefs::default().author);
         }
 
         let crash = self.shared.config.test_hooks && raw_args.get("_panic").and_then(Value::as_bool) == Some(true);
@@ -820,12 +828,10 @@ impl Server {
             }
             "render_slide" => self.render(args),
             "render_preview" | "export_markdown" => {
-                // WHIQ: an answer that is returned stops at the result budget (the page or text
-                // as JSON string bytes, with room for the rest of the answer), never trimmed.
-                let cap =
-                    args.get("max_bytes").and_then(Value::as_u64).map_or(self.shared.config.max_result_bytes, |m| (m as usize).clamp(1024, 64 << 20));
+                // WHIQ: an answer that is returned stops at the answer size (the page or text as JSON string bytes, with 12 KiB for the
+                // rest of the answer: its stats, its next_step), never trimmed; with `out` it is written whole.
                 let mut a = args.clone();
-                a["max_bytes"] = json!(cap.saturating_sub(12 << 10).max(16 << 10));
+                a["max_bytes"] = json!(crate::answer_cap::MAX_ANSWER_CHARS - (12 << 10));
                 self.tool(name, &a)
             }
             "build_deck" | "new_presentation" => {
@@ -988,6 +994,7 @@ impl Server {
                     "status": "running",
                     "tool": "open_presentation",
                     "bytes": size,
+                    // AGREED LIMIT (owner, 2026-11-28): 500 ms — the retry_after_ms of an open or export started as a job — why: item 26 rule 5 — arbitrary by agreement.
                     "retry_after_ms": 500,
                     "next_step": format!("the file opens in the background; poll job_status {{job_id: \"{id}\"}} until status is not \"running\""),
                 })));
@@ -1025,6 +1032,7 @@ impl Server {
                     "status": "running",
                     "tool": "export",
                     "slides": n,
+                    // AGREED LIMIT (owner, 2026-11-28): 500 ms — the retry_after_ms of an open or export started as a job — why: item 26 rule 5 — arbitrary by agreement.
                     "retry_after_ms": 500,
                     "next_step": format!("the export runs in the background; poll job_status {{job_id: \"{id}\"}} until status is not \"running\""),
                 })));
@@ -1040,6 +1048,7 @@ impl Server {
         let mut o = self.tool("render_slide", &a)?;
         let mut tries = 0;
         while let Some(img) = &o.image {
+            // AGREED LIMIT (owner, 2026-11-28): 4 tries — a render_slide picture over 6 MiB is drawn smaller up to four times, then returned as it is; each step is said — why: item 26 rule 5 — arbitrary by agreement.
             if img.len() <= cap || tries >= 4 {
                 break;
             }
@@ -1254,45 +1263,47 @@ impl Server {
     /// The `CallToolResult`: content blocks, `structuredContent`, `isError`.
     fn finish(&mut self, name: &str, args: &Value, outcome: Result<Outcome, ToolError>, mut warnings: Vec<String>, renamed: Vec<Value>) -> Value {
         let recovered: Vec<Value> = self.shared.take_unannounced().iter().map(crate::state::Recovered::to_value).collect();
-        let cap = args.get("max_bytes").and_then(Value::as_u64).map_or(self.shared.config.max_result_bytes, |m| (m as usize).clamp(1024, 64 << 20));
+        // WHIQ (item 26, rule 2 — "Answer Size - Agreed, unify it"): one answer size, the platform's (answer_cap). A reading tool
+        // pages by size (`continue_from`, or `offset` / `limit` on the list tools); any other tool's lists over 25 are cut with
+        // their count (rule 3) and, over the size, its answer is cut by structure, the whole answer in a file. A tool that changes
+        // the presentation is never called again for the rest of its answer: that would repeat its changes.
+        let max = crate::answer_cap::MAX_ANSWER_CHARS;
+        let read_only = crate::tools::read_only(name);
+        let dir = self.shared.config.write_root.clone();
         match outcome {
             Ok(o) => {
                 warnings.extend(o.warnings);
                 let mut v = o.value;
-                // Paging: `offset` / `limit` on the list tools; `continue_from` (the shared
-                // continuation) on any tool, at its largest list.
-                let from = args.get("continue_from").and_then(Value::as_u64).unwrap_or(0) as usize;
-                let offset = args.get("offset").and_then(Value::as_u64).map_or(from, |o| o as usize);
-                let limit = args.get("limit").and_then(Value::as_u64).map(|l| l as usize);
-                let mut total = None;
-                if let Some(ptr) = page_pointer(name).map(str::to_string).or_else(|| (offset > 0).then(|| contract::bulk_pointer(&v)).flatten())
-                    && (offset > 0 || limit.is_some())
-                {
-                    total = contract::page(&mut v, &ptr, offset, limit);
+                let (mut trimmed, mut total, mut offset) = (None, None, 0usize);
+                if read_only {
+                    let from = args.get("continue_from").and_then(Value::as_u64).unwrap_or(0) as usize;
+                    offset = args.get("offset").and_then(Value::as_u64).map_or(from, |o| o as usize);
+                    let limit = args.get("limit").and_then(Value::as_u64).map(|l| l as usize);
+                    if let Some(ptr) = page_pointer(name).map(str::to_string).or_else(|| (offset > 0).then(|| contract::bulk_pointer(&v)).flatten())
+                        && (offset > 0 || limit.is_some())
+                    {
+                        total = contract::page(&mut v, &ptr, offset, limit);
+                    }
+                    // (bytes of JSON, which are never fewer than the characters the rule counts; 4 KiB for the paging words)
+                    trimmed = contract::trim(&mut v, max - 4096);
                 }
-                let trimmed = contract::trim(&mut v, cap.saturating_sub(4096).max(1024));
-                let mut sc = if v.is_object() { v.clone() } else { json!({"result": v.clone()}) };
+                let mut sc = if v.is_object() { v } else { json!({"result": v}) };
                 if let Some(t) = &trimmed {
                     let from = offset + t.kept;
                     sc["truncated"] = json!(true);
                     sc["continue_from"] = json!(from);
                     sc["total"] = json!(total.unwrap_or(offset + t.total));
                     sc["truncated_path"] = json!(t.path);
-                    sc["next_step"] = json!(if name == "batch" {
-                        // WHIQ: the commands all ran; calling the batch again would run them twice.
-                        format!(
-                            "every command of the batch ran; this answer lists the first {} results (inspect_slide reads back what was made). Do not run the batch again for the rest: that would repeat the edits",
-                            t.kept
-                        )
-                    } else if t.path.is_empty() {
-                        "the answer was cut to stay small; ask for less (one slide, a smaller range)".to_string()
-                    } else {
-                        format!("the answer was cut at {} items; call {name} again with continue_from: {from} for the rest", t.kept)
-                    });
+                    sc["next_step"] = json!(format!("the answer holds {} items; call {name} again with continue_from: {from} for the rest", t.kept));
                 } else if let Some(t) = total {
                     sc["total"] = json!(t);
                     sc["offset"] = json!(offset);
                 }
+                if !read_only {
+                    sc = crate::answer_cap::listed(sc, name, dir.as_deref());
+                }
+                // (a page that still does not fit — one item larger than the answer — is cut by structure too, the whole in a file)
+                sc = crate::answer_cap::cap(sc, name, dir.as_deref(), "");
                 if !warnings.is_empty() {
                     let mut all: Vec<Value> = sc.get("warnings").and_then(Value::as_array).cloned().unwrap_or_default();
                     all.extend(warnings.iter().map(|w| json!(w)));
@@ -1317,12 +1328,12 @@ impl Server {
                 if !recovered.is_empty() {
                     sc["recovered_files"] = Value::Array(recovered);
                 }
-                let shown = if v.is_object() || sc.as_object().is_some_and(|o| o.len() > 1) { &sc } else { &v };
-                let text = if serde_json::to_string(shown).map(|s| s.len()).unwrap_or(0) > cap / 2 {
-                    serde_json::to_string(shown).unwrap_or_default()
-                } else {
-                    serde_json::to_string_pretty(shown).unwrap_or_default()
+                // the text block is the compact JSON (pretty, it was larger than what the rule measures)
+                let shown = match sc.as_object() {
+                    Some(o) if o.len() == 1 && o.contains_key("result") => &sc["result"],
+                    _ => &sc,
                 };
+                let text = serde_json::to_string(shown).unwrap_or_default();
                 let mut content = vec![];
                 if let Some(img) = o.image {
                     content.push(json!({"type": "image", "data": img, "mimeType": "image/png"}));

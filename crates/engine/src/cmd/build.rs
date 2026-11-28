@@ -616,6 +616,7 @@ fn bullets(v: Option<&Value>) -> Vec<Para> {
         let t = s.trim_start();
         // One list marker (`- `, `* `, `• `) goes; `**bold**` at the start stays.
         let t = ["- ", "* ", "• "].iter().find_map(|m| t.strip_prefix(m)).unwrap_or(t).trim_start();
+        // AGREED LIMIT (owner, 2026-11-28): bullet levels 0–4 in a built deck (deeper is drawn at level 4) — why: item 26 rule 7, "Analysis thresholds - agreed as long as it is visible" — arbitrary by agreement, said in build_deck's description.
         Para { text: t.to_string(), level: (indent / 2).min(4) as u8, bullet: true }
     };
     match v {
@@ -688,6 +689,7 @@ fn chart_from_rows(rows: &[Vec<String>]) -> Option<(Vec<String>, Vec<(String, Ve
             series.push((head.get(c).map(|h| md_plain(h)).unwrap_or_else(|| format!("Series {c}")), v));
         }
     }
+    // AGREED LIMIT (owner, 2026-11-28): a chart built from a table shows its first 4 numeric columns (a pie its first) — why: item 26 rule 7, "Analysis thresholds - agreed as long as it is visible" — arbitrary by agreement (what a chart slide reads), said in build_deck's description.
     (!series.is_empty()).then(|| (labels, series.into_iter().take(4).collect()))
 }
 
@@ -717,6 +719,7 @@ fn kpis(slide: &Value) -> Vec<(String, String)> {
     if out.len() < 2 && slide.get("kpis").is_none() {
         return vec![];
     }
+    // AGREED LIMIT (owner, 2026-11-28): a kpi slide holds 4 cards — why: item 26 rule 7, "Analysis thresholds - agreed as long as it is visible" — arbitrary by agreement (the layout's), said in build_deck's description.
     out.truncate(4);
     out
 }
@@ -1153,11 +1156,18 @@ fn table_slides(b: &mut Builder, spec: &Value, title: &str, rows: &[Vec<String>]
     let cols = rows.iter().map(Vec::len).max().unwrap_or(1).max(1);
     let total_w = (GW - 1.2) * 72.0 * b.sx;
     let widths = column_widths(rows, total_w);
-    let size = spec.get("fontSize").and_then(Value::as_f64).filter(|s| s.is_finite()).unwrap_or(12.0).clamp(6.0, 40.0);
+    // WHIQ (item 26, rule 1): a table's font size 6–40 pt and 1–500 rows a slide, refused outside in words (they were clamped)
+    let size = match spec.get("fontSize").filter(|v| !v.is_null()) {
+        None => 12.0,
+        Some(v) => v.as_f64().filter(|s| s.is_finite() && (6.0..=40.0).contains(s)).ok_or_else(|| bad("deck.build", format!("a table's `fontSize` {v} is outside 6–40 points (12 is the default)")))?,
+    };
     let top = 1.7 * 72.0 * b.sy;
     let avail = (GH - 1.7 - 0.6) * 72.0 * b.sy;
     let head_h = row_height(head, &widths, size);
-    let fixed = spec.get("rowsPerSlide").and_then(Value::as_u64).map(|n| n.clamp(1, 500) as usize);
+    let fixed = match spec.get("rowsPerSlide").filter(|v| !v.is_null()) {
+        None => None,
+        Some(v) => Some(v.as_u64().filter(|n| (1..=500).contains(n)).ok_or_else(|| bad("deck.build", format!("a table's `rowsPerSlide` {v} is outside 1–500 (without it, the rows that fit a slide)")))? as usize),
+    };
     // Pages of body rows: by the height they need, or a fixed count.
     let body: Vec<&Vec<String>> = rows.iter().skip(1).collect();
     let mut pages: Vec<Vec<&Vec<String>>> = vec![];
@@ -1702,6 +1712,7 @@ fn build(s: &mut Session, p: &Value) -> Result<Value> {
         Some(other) if !other.is_null() => return Err(bad("deck.build", "`slides` must be an array of slide objects")),
         _ => vec![],
     };
+    // AGREED LIMIT (owner, 2026-11-28): 2,000 slide specs / 5,000 slides made / 200 slides of one table in one build_deck call — refused in words — why: item 26 rule 5, "Timers, memory, and safety - agreed" — arbitrary by agreement (one call's work and memory bounded; a larger deck is built in parts).
     if specs.len() > 2000 {
         return Err(bad("deck.build", format!("{} slides is too many for one call; build at most 2000 at once", specs.len())));
     }

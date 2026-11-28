@@ -86,6 +86,7 @@ fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
 
 /// Presentations reopened per start; the rest stay on disk for the next one, so a folder
 /// full of entries can't stall start-up.
+// AGREED LIMIT (owner, 2026-11-28): the desktop's crash recovery reopens at most 32 presentations, entries up to 2 GB — why: item 26 rule 8 (the desktop app) and rule 5 — arbitrary by agreement (harmless).
 pub const MAX_REOPEN: usize = 32;
 /// Largest entry read back.
 const MAX_ENTRY_BYTES: u64 = 2 << 30;

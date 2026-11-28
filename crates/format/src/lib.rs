@@ -22,6 +22,7 @@ pub const VERSION: u32 = 1;
 /// budget. WHIQ: the working limit is the process's memory budget when that is more
 /// ([`deckcraft_model::spill::memory_budget`]); large media is inflated to a spill file on disk
 /// instead and has no limit but the disk (and the zip-bomb ratio below).
+// AGREED LIMIT (owner, 2026-11-28): 2 GB an entry, 4 GB of media, 100,000 media items in a .deckcraft file — refused in words past them — why: item 26 rule 6, "Necessary limits - agreed" — necessary against hostile files.
 const MAX_ENTRY: u64 = 2 << 30;
 /// All embedded media inflated into memory together, at the smallest budget (#393); twice the
 /// memory budget when that is more.

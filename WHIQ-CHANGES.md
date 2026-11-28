@@ -640,6 +640,34 @@ Test: `crates/mcp/src/tests.rs` `desktop_only_tools_are_listed_only_with_the_app
 the test; screenshot answers that it needs the app, call_app still answers; with an attached app every tool, the two's
 annotations and `caller` checked) and `runtime.rs` `the_quick_tools_list_hides_desktop_only_tools_headless`.
 
+## Item 26: no limit of ours the caller is not told about (2026-11-28)
+
+The platform's ledger item 26 (the owner's nine rules for the limits inside the engines we own, 2026-11-28), as GridCraft's and
+WordCraft's. Every row of the inventory (`docs/item26-inventory/deckcraft.md` in the platform) is refused in words, said in the
+answer or the tool's description, marked `AGREED LIMIT (owner, 2026-11-28)` with its reason, or removed.
+
+- **One answer size** (rule 2) — `crates/mcp/src/answer_cap.rs` (the platform's rule, as WordCraft's): over 131,072 characters an
+  answer is cut by structure and saved whole in the write root (`result_truncated`). A reading tool pages by size with
+  `continue_from` (or `offset` / `limit` on the list tools); a tool that changes the presentation is never called again for the rest
+  (that repeated its changes: build_deck, replace_text, run_command…). `--max-result-bytes` and `max_bytes` are gone, and so is the
+  cutting of long strings with no way to the rest. render_preview / export_markdown fit one answer (12 KiB kept for the rest of it);
+  the text block is the compact JSON.
+- **Lists** (rule 3) — a tool that changes the presentation shows 25 of each list with `<list>_total` / `<list>_note` naming the
+  file; find_text gives every match its shape name and paragraph (past 2,000 they had none); the recovered files are all listed
+  (past 500 / 50 they were left out; the start-up message named 5 with no word of the rest).
+- **Wrong input refused in words** (rule 1) — an argument of another type ("0", "yes", "12pt", "a, b"), a required argument left
+  out, a render scale outside 0.05–8, an export scale outside 0.01–16, handout slides a page outside 1–9, a PDF dpi outside 36–600,
+  slides that are not slides of the deck, delete_slides entries that are not indices, a table's font size outside 6–40 pt or rows
+  a slide outside 1–500, and CLI values out of range (`--busy-after-ms` 0 means at once, `--idle-evict-secs` 0 never) are refused —
+  each was clamped, dropped or read as something else.
+- **Faults fixed** — finished jobs were let go by the key's text (job-10 before job-2); recovered file names and OLD_ copies stopped
+  at 999 / 9,999; an engine message past 600 characters was cut; a call without `caller` kept the previous call's author; the stale
+  spill sweep took an age it never used.
+- **Thresholds visible** (rule 7) — an image export whose scale was lowered to fit the renderer's largest picture (16,000 pixels)
+  says so; build_deck's description says what a layout holds (bullet levels 0–4, 4 KPI cards, a chart's 4 series, one call's 2,000
+  specs / 5,000 slides / 200 table slides).
+- **Timers, memory, necessary and desktop limits marked** (rules 5, 6, 8); server_status gives `max_answer_chars`.
+
 ## Not done / known limits
 
 - By design, not a gap: busy is per process — one worker serves calls in order (one process per

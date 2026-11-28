@@ -46,7 +46,8 @@ pub(crate) fn free_name(dir: &Path, stem: &str, fmt: &str) -> String {
     let base = format!("{stem}.recovered-{}", stamp());
     let mut name = format!("{base}.{fmt}");
     let mut n = 2;
-    while dir.join(&name).exists() && n < 1000 {
+    // (item 26: no count — after 999 clashes the last name was overwritten)
+    while dir.join(&name).exists() {
         name = format!("{base}-{n}.{fmt}");
         n += 1;
     }
@@ -153,5 +154,6 @@ pub fn scan(dir: &Path) -> Vec<Recovered> {
         })
         .collect();
     found.sort_by_key(|x| std::cmp::Reverse(x.0));
-    found.into_iter().take(50).map(|(_, r)| r).collect()
+    // (item 26: every one, newest first — past 50 they were left out)
+    found.into_iter().map(|(_, r)| r).collect()
 }

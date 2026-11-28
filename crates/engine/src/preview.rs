@@ -219,6 +219,7 @@ pub fn preview(doc: &Presentation, o: &PreviewOptions) -> Result<PreviewPage> {
                     // The first slide alone is over the budget: its pictures smaller, then off.
                     attempt += 1;
                     match attempt {
+                        // AGREED LIMIT (owner, 2026-11-28): 3 tries — a slide too large for one answer is drawn with its pictures smaller three times, then refused in words (`out` writes it whole) — why: item 26 rule 5, "Timers, memory, and safety - agreed" — arbitrary by agreement.
                         1..=3 => {
                             svg.limits.max_original = 0;
                             svg.limits.reduce = svg.limits.reduce.max(1) * 2;
@@ -226,7 +227,7 @@ pub fn preview(doc: &Presentation, o: &PreviewOptions) -> Result<PreviewPage> {
                         }
                         _ => {
                             return Err(EngineError::Other(format!(
-                                "slide {i} alone is too large for one answer as a preview ({} bytes, max_bytes {max}): pass `out` (an .html path) to write the page to a file, which has no size limit, or a larger max_bytes",
+                                "slide {i} alone is too large for one answer as a preview ({} bytes; one answer holds {max}): pass `out` (an .html path) to write the page to a file, which has no size limit",
                                 used + cost
                             )));
                         }
@@ -237,7 +238,7 @@ pub fn preview(doc: &Presentation, o: &PreviewOptions) -> Result<PreviewPage> {
         };
         let Some(card_html) = card_html else { break };
         if attempt > 0 {
-            warnings.push(format!("slide {i}: its pictures were made smaller (1/{} of their sides) to fit max_bytes", svg.limits.reduce));
+            warnings.push(format!("slide {i}: its pictures were made smaller (1/{} of their sides) to fit one answer", svg.limits.reduce));
         }
         used += cost;
         cards.push_str(&card_html);
@@ -328,8 +329,8 @@ pub fn markdown(doc: &Presentation, w: Window, name: &str, max_bytes: Option<usi
                 }
                 cut.push(ch);
             }
-            cut.push_str(&format!("\n\n_[slide {} cut here: it is longer than max_bytes; pass `out` to write it whole]_\n\n", i + 1));
-            warnings.push(format!("slide {i} was cut at max_bytes; pass `out` (a .md path) to write it whole"));
+            cut.push_str(&format!("\n\n_[slide {} cut here: it is longer than one answer holds; pass `out` to write it whole]_\n\n", i + 1));
+            warnings.push(format!("slide {i} was cut to fit one answer; pass `out` (a .md path) to write it whole"));
             one = cut;
         }
         used += json_len(&one);
@@ -381,6 +382,7 @@ fn cell(s: &str) -> String {
 }
 
 fn shape_markdown(ctx: Option<&deckcraft_model::resolve::Ctx>, sh: &Shape, out: &mut String, depth: usize) {
+    // AGREED LIMIT (owner, 2026-11-28): 32 levels of nested groups read for the preview — why: item 26 rule 6, "Necessary limits - agreed" — necessary against hostile files (a deeper file is not a real deck).
     if depth > 32 || sh.ph_type().is_some_and(|k| matches!(k, PhType::Date | PhType::Footer | PhType::SlideNum | PhType::Header)) {
         return;
     }

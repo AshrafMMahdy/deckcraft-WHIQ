@@ -19,6 +19,7 @@ use crate::xml::{self, A, W};
 
 /// Largest single part inflated into memory at the smallest budget (XML, small media); the
 /// working limit is a quarter of the memory budget when that is more ([`Limits::from_budget`]).
+// AGREED LIMIT (owner, 2026-11-28): 96 MB a part (or a quarter of the budget), 2 GB in all, 50,000 parts, 1,000:1 compression — a .pptx past them is refused in words — why: item 26 rule 6, "Necessary limits - agreed" — necessary against zip bombs.
 pub const MAX_PART: u64 = 96 * 1024 * 1024;
 /// Total bytes inflated into memory for one package at the smallest budget; twice the memory
 /// budget when that is more.

@@ -17,6 +17,7 @@ use deckcraft_fonts::{FontDb, FontFace};
 /// Faces larger than this are left out (egui keeps a copy of each face it is given). Large enough
 /// for the stock macOS CJK collections the font database picks: `AppleSDGothicNeo.ttc` (about
 /// 55 MB, the only Hangul face) and `PingFang.ttc` (about 78 MB, Simplified Chinese).
+// AGREED LIMIT (owner, 2026-11-28): font files of up to 128 MB are loaded — why: item 26 rule 8 (the desktop app) and rule 5 — arbitrary by agreement (harmless).
 const MAX_FACE_BYTES: usize = 128 << 20;
 
 fn accepts_face(byte_len: usize, color: bool) -> bool {

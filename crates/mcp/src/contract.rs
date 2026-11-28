@@ -50,7 +50,7 @@ pub mod code {
 }
 
 /// Arguments every tool takes besides its own: the same in every craft app (CONTRACT-PARITY.md).
-pub const COMMON_ARGS: &[&str] = &["caller", "async", "overwrite", "continue_from", "max_bytes"];
+pub const COMMON_ARGS: &[&str] = &["caller", "async", "overwrite", "continue_from"];
 
 /// A structured tool error.
 #[derive(Clone, Debug, PartialEq)]
@@ -87,11 +87,10 @@ impl ToolError {
     }
 }
 
-/// The reason on one line (an agent reads the first line).
+/// The reason on one line (an agent reads the first line), whole (item 26: past 600 characters it was cut, with no way to the
+/// rest; the answer rule bounds the answer as a whole).
 fn one_line(s: &str) -> String {
-    let s = s.trim();
-    let flat: String = s.split('\n').map(str::trim).filter(|l| !l.is_empty()).collect::<Vec<_>>().join(" | ");
-    if flat.chars().count() > 600 { format!("{}…", flat.chars().take(600).collect::<String>()) } else { flat }
+    s.trim().split('\n').map(str::trim).filter(|l| !l.is_empty()).collect::<Vec<_>>().join(" | ")
 }
 
 /// What the classifier knows about the call that failed.
@@ -364,10 +363,12 @@ const ARG_ALIASES: &[(&str, &str)] = &[
     ("offset", "continue_from"),
 ];
 
-/// Normalised arguments plus warnings about what was renamed, coerced or dropped.
+/// Normalised arguments plus warnings about what was renamed or dropped; `error`: the call is refused (an argument of another
+/// type, a required one missing — item 26, rule 1).
 pub struct Normalized {
     pub args: Value,
     pub warnings: Vec<String>,
+    pub error: Option<ToolError>,
 }
 
 /// Map `args` onto the tool's schema: keys matched case-insensitively and with either spelling,
@@ -378,7 +379,7 @@ pub fn normalize_args(tool: &str, schema: &Value, args: &Value) -> Normalized {
         if !args.is_null() {
             warnings.push(format!("{tool}: arguments must be an object; ignored {}", short(args)));
         }
-        return Normalized { args: json!({}), warnings };
+        return Normalized { args: json!({}), warnings, error: None };
     };
     let props = schema.get("properties").and_then(Value::as_object).cloned().unwrap_or_default();
     let mut out = Map::new();
@@ -401,6 +402,15 @@ pub fn normalize_args(tool: &str, schema: &Value, args: &Value) -> Normalized {
                     warnings.push(format!("{tool}: argument `{k}` read as `{c}`"));
                 }
                 let v = coerce(&c, v, props.get(&c), tool, &mut warnings);
+                // (item 26, rule 1: a value of another type is refused, saying what was sent — "2" was read as a number, "yes" /
+                // "on" / 1 as true, "a, b" as a list, "12pt" as 12; null is a value left out)
+                if v.is_null() {
+                    continue;
+                }
+                let ty = props.get(&c).and_then(|p| p.get("type")).cloned().unwrap_or(Value::Null);
+                if !type_fits(&v, &ty) {
+                    return Normalized { args: Value::Object(out), warnings, error: Some(type_error(&c, &v, &ty)) };
+                }
                 out.insert(c, v);
             }
             None => {
@@ -415,7 +425,71 @@ pub fn normalize_args(tool: &str, schema: &Value, args: &Value) -> Normalized {
             }
         }
     }
-    Normalized { args: Value::Object(out), warnings }
+    // (item 26, rule 1: a required argument left out is refused here — it reached the tool, which read it as absent)
+    let required: Vec<String> =
+        schema.get("required").and_then(Value::as_array).map(|r| r.iter().filter_map(Value::as_str).map(str::to_string).collect()).unwrap_or_default();
+    let missing: Vec<String> = required.iter().filter(|r| !out.contains_key(*r)).map(|m| format!("`{m}`")).collect();
+    if !missing.is_empty() {
+        let doc: Vec<String> = props
+            .iter()
+            .filter(|(k, _)| required.contains(k))
+            .map(|(k, p)| format!("{k}: {}", p.get("description").and_then(Value::as_str).or_else(|| p.get("type").and_then(Value::as_str)).unwrap_or("")))
+            .collect();
+        let e = ToolError::new(
+            code::INVALID_ARGUMENT,
+            format!("{tool}: missing required argument {}", missing.join(", ")),
+            format!("call again with {} ({})", missing.join(" and "), doc.join("; ")),
+        );
+        return Normalized { args: Value::Object(out), warnings, error: Some(e) };
+    }
+    Normalized { args: Value::Object(out), warnings, error: None }
+}
+
+fn kind(v: &Value) -> &'static str {
+    match v {
+        Value::Null => "null",
+        Value::Bool(_) => "a boolean",
+        Value::Number(_) => "a number",
+        Value::String(_) => "a string",
+        Value::Array(_) => "an array",
+        Value::Object(_) => "an object",
+    }
+}
+
+/// Whether `v` is of the schema type `ty` (a type name, or a list of them; no type: anything).
+fn type_fits(v: &Value, ty: &Value) -> bool {
+    let one = |t: &str| match t {
+        "string" => v.is_string(),
+        "number" => v.is_number(),
+        "integer" => v.is_i64() || v.is_u64(),
+        "boolean" => v.is_boolean(),
+        "array" => v.is_array(),
+        "object" => v.is_object(),
+        "null" => v.is_null(),
+        _ => true,
+    };
+    match ty {
+        Value::String(t) => one(t),
+        Value::Array(ts) => ts.iter().filter_map(Value::as_str).any(one),
+        _ => true,
+    }
+}
+
+/// The refusal of an argument of the wrong type: what was sent, what is taken (item 26, rule 1).
+fn type_error(key: &str, v: &Value, ty: &Value) -> ToolError {
+    let want = match ty {
+        Value::Array(ts) => ts.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(" or "),
+        t => t.as_str().unwrap_or("").to_string(),
+    };
+    let quoted = v.as_str().is_some_and(|s| {
+        let t = s.trim();
+        t.parse::<f64>().is_ok() || matches!(t.to_ascii_lowercase().as_str(), "true" | "false")
+    });
+    ToolError::new(
+        code::INVALID_ARGUMENT,
+        format!("`{key}` takes {want}, and {} was sent ({})", kind(v), short(v)),
+        if quoted { format!("send `{key}` as {want}, without quotes") } else { format!("send `{key}` as {want} (tools/list has the tool's schema)") },
+    )
 }
 
 fn short(v: &Value) -> String {
@@ -423,7 +497,8 @@ fn short(v: &Value) -> String {
     if s.len() > 80 { format!("{}…", s.chars().take(80).collect::<String>()) } else { s }
 }
 
-/// Coerce a value to the schema type where that is safe.
+/// An enumerated value in any case or spelling; a whole number written 2.0 for an integer. Anything else is taken as sent
+/// and checked against the type (item 26: strings were read as numbers and booleans).
 fn coerce(key: &str, v: &Value, schema: Option<&Value>, tool: &str, warnings: &mut Vec<String>) -> Value {
     // Enumerated values in any case or spelling.
     if let (Some(allowed), Some(given)) = (schema.and_then(|s| s.get("enum")).and_then(Value::as_array), v.as_str())
@@ -433,40 +508,12 @@ fn coerce(key: &str, v: &Value, schema: Option<&Value>, tool: &str, warnings: &m
         warnings.push(format!("{tool}: `{key}`: `{given}` read as `{hit}`"));
         return json!(hit);
     }
-    let Some(ty) = schema.and_then(|s| s.get("type")).and_then(Value::as_str) else { return v.clone() };
-    match (ty, v) {
-        ("integer", Value::String(s)) => match s.trim().parse::<i64>() {
-            Ok(n) => {
-                warnings.push(format!("{tool}: `{key}` given as a string; read as {n}"));
-                json!(n)
-            }
-            Err(_) => v.clone(),
-        },
-        ("integer", Value::Number(n)) if n.as_i64().is_none() && n.as_u64().is_none() => match n.as_f64() {
+    // a whole number written 2.0 for an integer is the only reading kept: nothing can be misread there
+    match (schema.and_then(|s| s.get("type")).and_then(Value::as_str), v) {
+        (Some("integer"), Value::Number(n)) if n.as_i64().is_none() && n.as_u64().is_none() => match n.as_f64() {
             Some(f) if f.is_finite() && f.fract() == 0.0 && f.abs() < 9.0e15 => json!(f as i64),
             _ => v.clone(),
         },
-        ("number", Value::String(s)) => match s.trim().trim_end_matches("pt").trim().parse::<f64>() {
-            Ok(n) if n.is_finite() => {
-                warnings.push(format!("{tool}: `{key}` given as a string; read as {n}"));
-                json!(n)
-            }
-            _ => v.clone(),
-        },
-        ("boolean", Value::String(s)) => match s.trim().to_ascii_lowercase().as_str() {
-            "true" | "yes" | "1" | "on" => json!(true),
-            "false" | "no" | "0" | "off" => json!(false),
-            _ => v.clone(),
-        },
-        ("boolean", Value::Number(n)) => json!(n.as_f64().is_some_and(|f| f != 0.0)),
-        ("array", Value::String(s)) if schema.and_then(|s| s.pointer("/items/type")).and_then(Value::as_str) == Some("integer") => {
-            let parsed: Vec<i64> = s.split([',', ' ']).filter(|p| !p.trim().is_empty()).filter_map(|p| p.trim().parse().ok()).collect();
-            if parsed.is_empty() { v.clone() } else { json!(parsed) }
-        }
-        ("array", Value::String(s)) if schema.and_then(|s| s.pointer("/items/type")).and_then(Value::as_str).is_none_or(|t| t == "string") => {
-            json!(s.split(',').map(str::trim).filter(|p| !p.is_empty()).collect::<Vec<_>>())
-        }
-        ("array", Value::Number(_)) => json!([v]),
         _ => v.clone(),
     }
 }
@@ -481,7 +528,8 @@ pub struct Trimmed {
 }
 
 /// Cut `v` so its JSON is at most `cap` bytes: the largest array loses its tail (the caller adds
-/// `truncated` / `continue_from`), and very long strings are shortened. Never floods the caller.
+/// `truncated` / `continue_from`). What still does not fit (one item larger than the answer) is cut by the answer rule
+/// (answer_cap: by structure, the whole answer in a file) — WHIQ item 26: long strings were shortened here with no way to the rest.
 pub fn trim(v: &mut Value, cap: usize) -> Option<Trimmed> {
     let len = |v: &Value| serde_json::to_string(v).map(|s| s.len()).unwrap_or(0);
     if len(v) <= cap {
@@ -517,12 +565,6 @@ pub fn trim(v: &mut Value, cap: usize) -> Option<Trimmed> {
             first = Some(Trimmed { path: path.clone(), kept, total });
         }
     }
-    if len(v) > cap {
-        shorten_strings(v, (cap / 8).max(256), 0);
-        if first.is_none() {
-            first = Some(Trimmed { path: String::new(), kept: 0, total: 0 });
-        }
-    }
     first
 }
 
@@ -553,22 +595,6 @@ fn largest_array(v: &Value, path: &str, depth: usize) -> Option<(String, usize)>
         }
     }
     best
-}
-
-fn shorten_strings(v: &mut Value, max: usize, depth: usize) {
-    if depth > 16 {
-        return;
-    }
-    match v {
-        Value::String(s) if s.len() > max => {
-            let n = s.chars().count();
-            let keep: String = s.chars().take(max).collect();
-            *s = format!("{keep}…[truncated {} of {n} characters]", n.saturating_sub(max));
-        }
-        Value::Array(a) => a.iter_mut().for_each(|c| shorten_strings(c, max, depth + 1)),
-        Value::Object(o) => o.values_mut().for_each(|c| shorten_strings(c, max, depth + 1)),
-        _ => {}
-    }
 }
 
 /// The largest array of `v` (where [`trim`] would cut): its JSON pointer.
@@ -610,9 +636,17 @@ mod tests {
     #[test]
     fn args_are_mapped_and_unknown_ones_warned() {
         let schema = json!({"properties": {"path": {"type": "string"}, "keepGoing": {"type": "boolean"}, "slide": {"type": "integer"}}});
-        let n = normalize_args("t", &schema, &json!({"File": "a.pptx", "keep_going": "true", "slide": "3", "bogus": 1}));
+        let n = normalize_args("t", &schema, &json!({"File": "a.pptx", "keep_going": true, "slide": 3.0, "bogus": 1}));
         assert_eq!(n.args, json!({"path": "a.pptx", "keepGoing": true, "slide": 3}));
         assert!(n.warnings.iter().any(|w| w.contains("bogus")), "{:?}", n.warnings);
+        assert!(n.error.is_none());
+        // item 26, rule 1: another type is refused in words (it was read: "3" as 3, "true" as true)
+        let e = normalize_args("t", &schema, &json!({"slide": "3"})).error.unwrap();
+        assert!(e.reason.contains("`slide` takes integer, and a string was sent") && e.next_step.contains("without quotes"), "{e:?}");
+        assert!(normalize_args("t", &schema, &json!({"keepGoing": "yes"})).error.is_some());
+        let req = json!({"properties": {"path": {"type": "string", "description": "the file"}}, "required": ["path"]});
+        let e = normalize_args("t", &req, &json!({})).error.unwrap();
+        assert!(e.reason.contains("missing required argument `path`"), "{e:?}");
     }
 
     #[test]

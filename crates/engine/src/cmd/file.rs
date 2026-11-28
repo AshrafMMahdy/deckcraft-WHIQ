@@ -352,16 +352,45 @@ pub use deckcraft_pdf::{PAPERS, paper_size};
 /// PDF options from command params: `{layout: slides|notes|handouts, perPage, dpi, slides,
 /// includeHidden, textLayer, frame, paper: letter|a4|legal|a3, orientation: portrait|landscape}` for a presentation of `count` slides. `slides` is a list of
 /// 0-based indices or a range as typed in PowerPoint's Print page (`"1-3, 5"`, 1-based).
+/// WHIQ (item 26, rule 1): an export's `scale` (`default` when absent), refused outside 0.01–16 in words (it was clamped).
+pub fn scale_arg(p: &Value, cmd: &str, default: f64) -> Result<f64> {
+    match p.get("scale") {
+        None | Some(Value::Null) => Ok(default),
+        Some(v) => match v.as_f64() {
+            Some(s) if s.is_finite() && (0.01..=16.0).contains(&s) => Ok(s),
+            _ => Err(bad(cmd, format!("`scale` {v} is outside 0.01–16 (1 draws the slide at its size in points as pixels, {default} is the default)"))),
+        },
+    }
+}
+
 pub fn pdf_options(p: &Value, count: usize) -> Result<deckcraft_pdf::PdfOptions> {
     let mut o = deckcraft_pdf::PdfOptions { layout: deckcraft_pdf::PageLayout::Slides, ..Default::default() };
+    // WHIQ (item 26, rule 1): handout slides a page 1–9 and 36–600 dpi, refused outside in words (they were clamped); a slide list
+    // that names no slide of the deck, or an index that is not one, is refused (it was dropped)
     o.layout = match str_param(p, "layout").unwrap_or("slides") {
         "notes" => deckcraft_pdf::PageLayout::Notes,
-        "handouts" => deckcraft_pdf::PageLayout::Handouts { per_page: usize_param(p, "perPage").unwrap_or(6).clamp(1, 9) as u8 },
+        "handouts" => {
+            let n = usize_param(p, "perPage").unwrap_or(6);
+            if !(1..=9).contains(&n) {
+                return Err(bad("file.export", format!("`perPage` {n} is outside 1–9 (slides on a handout page; 6 is the default)")));
+            }
+            deckcraft_pdf::PageLayout::Handouts { per_page: n as u8 }
+        }
         _ => deckcraft_pdf::PageLayout::Slides,
     };
-    o.dpi = f64_or(p, "dpi", o.dpi).clamp(36.0, 600.0);
+    let dpi = f64_or(p, "dpi", o.dpi);
+    if !(36.0..=600.0).contains(&dpi) {
+        return Err(bad("file.export", format!("`dpi` {dpi} is outside 36–600 (the resolution of the pictures in the PDF; {} is the default)", o.dpi)));
+    }
+    o.dpi = dpi;
     o.slides = match p.get("slides") {
-        Some(Value::Array(a)) => Some(a.iter().filter_map(|v| v.as_u64().map(|x| x as usize)).filter(|i| *i < count).collect()),
+        Some(Value::Array(a)) => {
+            let bad_ones: Vec<String> = a.iter().filter(|v| v.as_u64().is_none_or(|x| x as usize >= count)).map(Value::to_string).collect();
+            if !bad_ones.is_empty() {
+                return Err(bad("file.export", format!("`slides` names {} — not slides of this deck (0–{})", bad_ones.join(", "), count.saturating_sub(1))));
+            }
+            Some(a.iter().filter_map(|v| v.as_u64().map(|x| x as usize)).collect())
+        }
         Some(Value::String(text)) if !text.trim().is_empty() => Some(parse_slide_range(text, count)?),
         _ => None,
     };
@@ -628,10 +657,6 @@ pub fn render_png(doc: &Presentation, index: usize, scale: f64, edit: bool) -> (
     (img.to_png_at(deckcraft_render::dpi_for_scale(scale)), img.width, img.height)
 }
 
-fn finite_scale(scale: f64) -> f64 {
-    if scale.is_finite() { scale.clamp(0.01, 16.0) } else { 1.0 }
-}
-
 fn picture_bytes(img: &deckcraft_render::Image, format: &str, scale: f64) -> Vec<u8> {
     let dpi = deckcraft_render::dpi_for_scale(scale);
     if format == "png" { img.to_png_at(dpi) } else { img.to_jpeg_at(92, Some(dpi)) }
@@ -677,7 +702,7 @@ fn export(s: &mut Session, p: &Value) -> Result<Value> {
     let path = str_param(p, "path").ok_or_else(|| bad("file.export", "missing `path`"))?.to_string();
     let format = str_param(p, "format").unwrap_or(format_for_path(&path)).to_string();
     let st = s.doc()?;
-    let scale = finite_scale(f64_or(p, "scale", 2.0));
+    let scale = scale_arg(p, "file.export", 2.0)?;
     match format.as_str() {
         "png" | "jpeg" | "jpg" => {
             let slides: Vec<usize> = match usize_param(p, "slide") {
@@ -689,6 +714,7 @@ fn export(s: &mut Session, p: &Value) -> Result<Value> {
             if let Some(i) = slides.iter().find(|i| **i >= st.doc.slides.len()) {
                 return Err(bad("file.export", format!("no slide {i}")));
             }
+            let asked = scale;
             let scale = image_scale(&st.doc, scale);
             let mut written = vec![];
             crate::task::phase("rendering slides", 0.0, 1.0);
@@ -716,6 +742,10 @@ fn export(s: &mut Session, p: &Value) -> Result<Value> {
                 if let Some(t) = crate::task::current() {
                     t.set(written.len() as u64, slides.len() as u64);
                 }
+            }
+            // WHIQ (item 26, rule 7): a scale lowered so the slide fits the renderer's largest picture is said
+            if scale < asked {
+                return Ok(json!({"files": written, "scale": scale, "note": format!("scale {asked} was lowered to {scale:.3}: the slide's longest side fits the largest picture the renderer draws ({} pixels)", deckcraft_render::MAX_SIDE)}));
             }
             Ok(json!({"files": written}))
         }

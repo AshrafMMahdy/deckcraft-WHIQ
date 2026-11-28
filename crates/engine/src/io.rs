@@ -186,7 +186,8 @@ pub fn old_name_for(path: &str) -> Option<String> {
     let p = std::path::Path::new(path);
     let name = p.file_name()?.to_string_lossy().to_string();
     let dir = p.parent().map(std::path::Path::to_path_buf).unwrap_or_default();
-    (1..10_000u32).find_map(|n| {
+    // WHIQ (item 26): no count of our own — past 9,999 copies the save was refused ("no free OLD_ name")
+    (1u32..).find_map(|n| {
         let candidate = if n == 1 { format!("OLD_{name}") } else { format!("OLD_{n}_{name}") };
         let full = dir.join(&candidate);
         (std::fs::symlink_metadata(&full).is_err()).then(|| full.to_string_lossy().to_string())

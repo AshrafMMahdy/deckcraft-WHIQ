@@ -14,6 +14,7 @@ use crate::UiState;
 pub const UI_FILE: &str = "ui.json";
 pub const PREFS_FILE: &str = "prefs.json";
 /// Larger settings files are not settings.
+// AGREED LIMIT (owner, 2026-11-28): a settings file of up to 4 MB is read — why: item 26 rule 8 (the desktop app) and rule 5 — arbitrary by agreement (harmless).
 pub const MAX_BYTES: u64 = 4 << 20;
 
 /// The JSON in `path`, when it is a regular file of a sane size that holds a `T`.

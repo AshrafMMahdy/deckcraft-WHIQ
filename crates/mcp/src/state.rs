@@ -17,8 +17,6 @@ pub struct Config {
     pub author: String,
     pub read_root: Option<PathBuf>,
     pub write_root: Option<PathBuf>,
-    /// Results above this many bytes of JSON are trimmed with `truncated` / `continue_from`.
-    pub max_result_bytes: usize,
     /// Rendered images above this many bytes are re-rendered smaller.
     pub max_image_bytes: usize,
     /// Opening a file at least this big runs as a job.
@@ -51,14 +49,19 @@ impl Default for Config {
             author: String::new(),
             read_root: None,
             write_root: None,
-            max_result_bytes: 256 * 1024,
+            // AGREED LIMIT (owner, 2026-11-28): 6 MiB — a render_slide picture larger is drawn again smaller (four tries; each step said in a warning) — why: item 26 rule 5, "Timers, memory, and safety - agreed" — arbitrary by agreement.
             max_image_bytes: 6 * 1024 * 1024,
+            // AGREED LIMIT (owner, 2026-11-28): 20 MB — opening a file this large is a job from the start (job_id, retry_after_ms) — why: item 26 rule 5 — arbitrary by agreement (--open-job-mb sets it).
             open_job_bytes: 20 * 1024 * 1024,
+            // AGREED LIMIT (owner, 2026-11-28): 24 slides — exporting every slide of a deck this large is a job — why: item 26 rule 5 — arbitrary by agreement (--export-job-slides sets it).
             export_job_slides: 24,
+            // AGREED LIMIT (owner, 2026-11-28): 300 ms — a call arriving while another runs waits this long, then is answered busy with retry_after_ms — why: item 26 rule 5 — arbitrary by agreement (--busy-after-ms sets it; 0: at once).
             busy_after_ms: 300,
+            // AGREED LIMIT (owner, 2026-11-28): 15 s — a call still running then answers with a job_id and goes on (job_status gives it) — why: item 26 rule 5, "Timers, memory, and safety - agreed" — arbitrary by agreement (--job-after-ms sets it; 0: never).
             job_after_ms: 15_000,
             idle_evict_secs: None,
             max_memory_mb: None,
+            // AGREED LIMIT (owner, 2026-11-28): 20 edits / 60 s — unsaved work is checkpointed to the recovered file this often — why: item 26 rule 5 — arbitrary by agreement (--checkpoint-edits / --checkpoint-secs set them; 0: never).
             checkpoint_edits: 20,
             checkpoint_secs: 60,
             keep_old: true,
@@ -226,6 +229,7 @@ impl Job {
     }
 }
 
+// AGREED LIMIT (owner, 2026-11-28): 250 ms to 5 s, half the time a job is still expected to take — the retry_after_ms a running job gives — why: item 26 rule 5, "Timers, memory, and safety - agreed" — arbitrary by agreement.
 /// How long to wait before asking again: a fraction of the time still expected.
 pub fn retry_hint(elapsed_ms: u64, progress: f64) -> u64 {
     let left = if progress > 0.02 && progress < 1.0 { (elapsed_ms as f64 * (1.0 - progress) / progress) as u64 } else { elapsed_ms };
@@ -318,9 +322,12 @@ impl Shared {
             task,
         };
         let mut jobs = lock(&self.jobs);
-        // Keep the table bounded: drop the oldest finished jobs past 200.
+        // Keep the table bounded: the oldest finished job goes first, by its number (item 26: the first in key order went, and
+        // job-10 sorts before job-2)
+        // AGREED LIMIT (owner, 2026-11-28): 200 jobs — once 200 are kept, the oldest finished one is let go to make room — why: item 26 rule 5, "Timers, memory, and safety - agreed" — arbitrary by agreement (a bound on the server's memory).
         while jobs.len() >= 200 {
-            let Some(old) = jobs.iter().find(|(_, j)| j.state != JobState::Running).map(|(k, _)| k.clone()) else { break };
+            let number = |k: &str| k.rsplit('-').next().and_then(|n| n.parse::<u64>().ok()).unwrap_or(u64::MAX);
+            let Some(old) = jobs.iter().filter(|(_, j)| j.state != JobState::Running).min_by_key(|(k, _)| number(k)).map(|(k, _)| k.clone()) else { break };
             jobs.remove(&old);
         }
         jobs.insert(id.clone(), job);
@@ -446,12 +453,8 @@ impl Shared {
     // Recovery and eviction.
     pub fn add_recovered(&self, r: Recovered) {
         lock(&self.unannounced).push(r.clone());
-        let mut all = lock(&self.recovered);
-        all.push(r);
-        let n = all.len();
-        if n > 500 {
-            all.drain(..n - 500);
-        }
+        // (item 26: every one is kept and listed — past 500 the first were left out of server_status)
+        lock(&self.recovered).push(r);
     }
     pub fn recovered(&self) -> Vec<Recovered> {
         lock(&self.recovered).clone()

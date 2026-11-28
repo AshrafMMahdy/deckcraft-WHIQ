@@ -6,6 +6,7 @@
 use deckcraft_anim::{EffectTiming, Sequence};
 
 /// Drags snap to this step (milliseconds), like PowerPoint's 0.05 s granularity.
+// AGREED LIMIT (owner, 2026-11-28): the animation timeline snaps to 50 ms, 50 ms to 600 s an effect, zoom to 120 px a second — why: item 26 rule 8 (the desktop app) and rule 5 — arbitrary by agreement (harmless).
 pub const SNAP_MS: u32 = 50;
 /// Shortest duration a drag can produce (milliseconds).
 pub const MIN_DURATION_MS: u32 = 50;

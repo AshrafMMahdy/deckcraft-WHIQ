@@ -353,6 +353,7 @@ impl UiState {
 }
 
 /// How many recent files File › Open and Home list.
+// AGREED LIMIT (owner, 2026-11-28): 12 recent files on the File menu — why: item 26 rule 8 (the desktop app) and rule 5 — arbitrary by agreement (harmless).
 pub const RECENT_MAX: usize = 12;
 
 /// UI-only commands (id, label, shortcut, params).

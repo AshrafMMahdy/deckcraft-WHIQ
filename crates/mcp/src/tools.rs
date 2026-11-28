@@ -63,19 +63,18 @@ fn tool(name: &str, title: &str, desc: &str, schema: Value, read_only: bool) -> 
     // WHIQ: every tool takes the caller's name (comments and document properties carry it), and
     // the arguments every craft app's tools take (CONTRACT-PARITY.md).
     if let Some(props) = schema.get_mut("properties").and_then(Value::as_object_mut) {
-        props.insert("caller".into(), json!({"type": "string", "description": "Who is making this call (author of comments and of the saved file); default: the server's --author"}));
+        props.insert("caller".into(), json!({"type": "string", "description": "Who is making this call (author of comments and of the saved file); default: the server's --author, else \"Presenter\""}));
         if !matches!(name, "server_status" | "job_status" | "list_jobs" | "cancel") {
             props
                 .entry("async")
                 .or_insert(json!({"type": "boolean", "description": "Run as a job: answer at once with a job_id and poll job_status"}));
-            if !props.contains_key("offset") {
+            // WHIQ (item 26, rule 2): a reading tool pages by size (`continue_from`); a tool that changes the presentation is never
+            // called again for the rest of its answer (that would repeat its changes): its answer is cut by structure, whole in a file
+            if read_only && !props.contains_key("offset") {
                 props
                     .entry("continue_from")
-                    .or_insert(json!({"type": "integer", "minimum": 0, "description": "Where to resume a trimmed result (its continue_from)"}));
+                    .or_insert(json!({"type": "integer", "minimum": 0, "description": "Where to resume an answer cut to the answer size (its continue_from)"}));
             }
-            props.entry("max_bytes").or_insert(
-                json!({"type": "integer", "minimum": 0, "description": "Largest result to return before trimming (default --max-result-bytes)"}),
-            );
         }
     }
     // WHIQ: every tool that acts on a presentation takes `document` (its handle); opening tools answer with it.
@@ -165,6 +164,19 @@ pub const DESKTOP_ONLY: [&str; 2] = ["screenshot", "call_app"];
 /// WHIQ: what `tools/list` shows: every tool with the desktop app, all but [`DESKTOP_ONLY`] without it.
 pub fn listed_tools(has_ui: bool) -> Vec<Value> {
     tool_definitions().into_iter().filter(|t| has_ui || !DESKTOP_ONLY.iter().any(|n| t["name"].as_str() == Some(*n))).collect()
+}
+
+/// WHIQ: whether `name` only reads (its readOnlyHint): a reading tool pages its answer by size, any other has its lists cut to 25.
+pub fn read_only(name: &str) -> bool {
+    static RO: std::sync::OnceLock<std::collections::HashSet<String>> = std::sync::OnceLock::new();
+    RO.get_or_init(|| {
+        tool_definitions()
+            .into_iter()
+            .filter(|t| t["annotations"]["readOnlyHint"] == true)
+            .filter_map(|t| t["name"].as_str().map(str::to_string))
+            .collect()
+    })
+    .contains(name)
 }
 
 pub fn tool_definitions() -> Vec<Value> {
@@ -296,12 +308,12 @@ pub fn tool_definitions() -> Vec<Value> {
         tool(
             "render_preview",
             "Preview page",
-            "The presentation drawn by DeckCraft as one self-contained HTML page for a preview pane (nothing fetched: pictures are data URIs): a card per slide in order, each slide vector SVG drawn by the renderer itself (layout and master background, text as formatted, RTL included, preset shapes, lines, connectors and arrows, freeforms, tables, native charts, pictures, slide numbers), its speaker notes under it, hidden slides marked. Reads `path` (a .pptx/.potx/.ppsx/.deckcraft; not opened, the open presentations are untouched) or else the open presentation (`document`). Any size of deck: a window of slides (slide_start is 0-based, slide_count); without `out` the page comes back in `html` and stops before the slide that would pass max_bytes (next_slide_start says where to go on); with `out` the page is written to that .html file. The answer gives slide_count and slide_size.",
+            "The presentation drawn by DeckCraft as one self-contained HTML page for a preview pane (nothing fetched: pictures are data URIs): a card per slide in order, each slide vector SVG drawn by the renderer itself (layout and master background, text as formatted, RTL included, preset shapes, lines, connectors and arrows, freeforms, tables, native charts, pictures, slide numbers), its speaker notes under it, hidden slides marked. Reads `path` (a .pptx/.potx/.ppsx/.deckcraft; not opened, the open presentations are untouched) or else the open presentation (`document`). Any size of deck: a window of slides (slide_start is 0-based, slide_count); without `out` the page comes back in `html` and stops before the slide that would pass one answer (next_slide_start says where to go on); with `out` the page is written to that .html file. The answer gives slide_count and slide_size.",
             obj(
                 json!({
                     "path": string("Presentation file to read (default: the open presentation)"),
                     "slide_start": int("First slide, 0-based (default 0)"),
-                    "slide_count": int("Slides on the page (default: all, or as many as max_bytes holds)"),
+                    "slide_count": int("Slides on the page (default: all, or as many as one answer holds)"),
                     "out": string("Write the page to this .html file instead of returning it (no size limit)"),
                     "notes": boolean("Speaker notes under each slide (default true)")
                 }),
@@ -312,12 +324,12 @@ pub fn tool_definitions() -> Vec<Value> {
         tool(
             "export_markdown",
             "Export markdown",
-            "The presentation as markdown to read: per slide `## Slide N: title`, its text (bullet levels, numbering, bold and italic), tables (as markdown tables), chart data (categories × series), pictures' descriptions and speaker notes. Reads `path` (not opened) or else the open presentation. Any size: a window of slides (slide_start 0-based, slide_count); without `out` the text comes back in `markdown` and stops before the slide that would pass max_bytes (next_slide_start says where to go on); with `out` it is written to that .md file.",
+            "The presentation as markdown to read: per slide `## Slide N: title`, its text (bullet levels, numbering, bold and italic), tables (as markdown tables), chart data (categories × series), pictures' descriptions and speaker notes. Reads `path` (not opened) or else the open presentation. Any size: a window of slides (slide_start 0-based, slide_count); without `out` the text comes back in `markdown` and stops before the slide that would pass one answer (next_slide_start says where to go on); with `out` it is written to that .md file.",
             obj(
                 json!({
                     "path": string("Presentation file to read (default: the open presentation)"),
                     "slide_start": int("First slide, 0-based (default 0)"),
-                    "slide_count": int("Slides to export (default: all, or as many as max_bytes holds)"),
+                    "slide_count": int("Slides to export (default: all, or as many as one answer holds)"),
                     "out": string("Write the markdown to this .md file instead of returning it")
                 }),
                 &[],
@@ -451,7 +463,8 @@ pub fn tool_definitions() -> Vec<Value> {
             "set_text",
             "Set text",
             "Replace a shape's text (keeps its first run's formatting). Leading tabs set bullet levels.",
-            obj(json!({"id": int("Shape id (from inspect_slide)"), "text": string("New text")}), &["id", "text"]),
+            // (item 26: `id` left out is the selected shape, as the tool does — the schema called it required)
+            obj(json!({"id": int("Shape id (from inspect_slide); default: the selected shape"), "text": string("New text")}), &["text"]),
             false,
         ),
         tool(
@@ -526,7 +539,7 @@ pub fn tool_definitions() -> Vec<Value> {
         tool(
             "build_deck",
             "Build deck",
-            "Build a whole deck from a JSON spec in one call, in the platform's nine layouts: bullets, two-column (left/right or bullets split), table (auto-paged over slides, header repeated), callout, kpi (2-4 {label, value} cards or `Label: Value` bullets), section, quote, chart (chart: {kind: bar|line|pie|…, categories, series:[{name, values}]} or a numeric table), image (image: {path, position: full|left|right|logo, caption}). Every slide takes `notes` (speaker notes) and inline **bold** / *italic* / `code`. An image slide takes `overlays` drawn over the picture in percent of the visible picture (a letterboxed drawing's own area): [{kind: rect|ellipse|line|text|path, x, y, w, h, color, label, points: \"5,50 12,48\", dashed, arrow: end|both, filled, relativeTo?}] (a line's w/h are its end point); relativeTo: box on the slide, its image or one mark measures the picture's slot instead. theme: corporate|slate|warm|mono or {bg, text, heading, muted, accent, accent2, tableHeadBg, tableHeadText, bandBg, bandText, fontHead, fontBody}; template: a company .pptx/.potx whose theme, masters and layouts the deck uses. Saves to `path` when given (.pptx, .potx template, .deckcraft); an existing file is renamed OLD_<name> unless overwrite.",
+            "Build a whole deck from a JSON spec in one call, in the platform's nine layouts: bullets, two-column (left/right or bullets split), table (auto-paged over slides, header repeated), callout, kpi (2-4 {label, value} cards or `Label: Value` bullets), section, quote, chart (chart: {kind: bar|line|pie|…, categories, series:[{name, values}]} or a numeric table), image (image: {path, position: full|left|right|logo, caption}). Every slide takes `notes` (speaker notes) and inline **bold** / *italic* / `code`. An image slide takes `overlays` drawn over the picture in percent of the visible picture (a letterboxed drawing's own area): [{kind: rect|ellipse|line|text|path, x, y, w, h, color, label, points: \"5,50 12,48\", dashed, arrow: end|both, filled, relativeTo?}] (a line's w/h are its end point); relativeTo: box on the slide, its image or one mark measures the picture's slot instead. theme: corporate|slate|warm|mono or {bg, text, heading, muted, accent, accent2, tableHeadBg, tableHeadText, bandBg, bandText, fontHead, fontBody}; template: a company .pptx/.potx whose theme, masters and layouts the deck uses. Saves to `path` when given (.pptx, .potx template, .deckcraft); an existing file is renamed OLD_<name> unless overwrite. What a layout holds: bullets nest 5 levels (0–4; deeper is drawn at 4), a kpi slide 4 cards, a chart from a table its first 4 numeric columns (a pie 1); a table is 6–40 pt (default 12); one call builds at most 2,000 slide specs, 5,000 slides, a table of 200 slides.",
             obj(
                 json!({
                     "slides": {"type": "array", "description": "Slide specs in order: {layout, title, notes, bullets, paragraphs, left, right, table, kpis, quote, attribution, text, chart, image, images, overlays, relativeTo}", "items": {"type": "object"}},
@@ -688,7 +701,8 @@ fn edit_tool(b: &mut dyn Backend, name: &str, a: &Value) -> Result<Value, String
             let mut matches = found.as_array().cloned().unwrap_or_default();
             // Each match with its shape's name and its paragraph's text, read from the slide.
             let mut slides: std::collections::HashMap<u64, Value> = std::collections::HashMap::new();
-            for m in matches.iter_mut().take(2000) {
+            // (item 26, rule 3: a reading tool returns what is asked — past 2,000 matches had no shape name or paragraph)
+            for m in matches.iter_mut() {
                 let Some(si) = m.get("slide").and_then(Value::as_u64) else { continue };
                 let sv = slides.entry(si).or_insert_with(|| exec(b, "slide.inspect", json!({"index": si})).unwrap_or(Value::Null));
                 let para = m.get("para").and_then(Value::as_u64).unwrap_or(0) as usize;
@@ -724,8 +738,13 @@ fn edit_tool(b: &mut dyn Backend, name: &str, a: &Value) -> Result<Value, String
             Ok(json!({"deleted": ids}))
         }
         "delete_slides" => {
-            let mut idx: Vec<u64> =
-                a.get("indices").and_then(Value::as_array).map(|v| v.iter().filter_map(Value::as_u64).collect()).unwrap_or_default();
+            // (item 26, rule 1: an entry that is not a slide index is refused — it was dropped, and the rest deleted)
+            let list = a.get("indices").and_then(Value::as_array).cloned().unwrap_or_default();
+            let wrong: Vec<String> = list.iter().filter(|v| v.as_u64().is_none()).map(Value::to_string).collect();
+            if !wrong.is_empty() {
+                return Err(format!("invalid `indices`: {} — each is a slide index from 0 (inspect_document lists them); nothing was deleted", wrong.join(", ")));
+            }
+            let mut idx: Vec<u64> = list.iter().filter_map(Value::as_u64).collect();
             if idx.is_empty() {
                 return Err("invalid `indices`: name the slides to delete (0-based)".into());
             }

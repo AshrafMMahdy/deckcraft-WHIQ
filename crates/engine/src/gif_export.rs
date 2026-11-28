@@ -21,6 +21,7 @@ const CMD: &str = "file.export";
 pub const SIZE_PRESETS: [(&str, u32); 4] = [("small", 640), ("medium", 960), ("large", 1280), ("extraLarge", 1920)];
 /// Frame width when none is given (the `medium` preset).
 pub const DEFAULT_WIDTH: u32 = 960;
+// AGREED LIMIT (owner, 2026-11-28): a GIF frame 16–3,840 pixels wide (longest side 3,840), 0.1–600 s a slide — refused outside in words — why: item 26 rule 5, "Timers, memory, and safety - agreed" — arbitrary by agreement (0.1 s: viewers draw shorter delays as 0.1 s).
 pub const MIN_WIDTH: u32 = 16;
 pub const MAX_WIDTH: u32 = 3840;
 /// Longest frame side: a very tall slide is scaled down to fit.
@@ -31,6 +32,7 @@ pub const MIN_SECONDS: f64 = 0.1;
 pub const MAX_SECONDS: f64 = 600.0;
 /// WHIQ: a `slides` list longer than this is not a request but hostile input. Frame counts are
 /// otherwise not limited: an export to a file streams frame by frame (one frame in memory).
+// AGREED LIMIT (owner, 2026-11-28): 100,000 frames; 200,000,000 pixels (or half the memory budget) for a GIF built in memory — refused in words — why: item 26 rule 5, "Timers, memory, and safety - agreed" — necessary against hostile input (a file streams frame by frame).
 pub const MAX_FRAMES: usize = 100_000;
 /// Floor of the in-memory cap below (≈ 96 Full HD frames or 480 frames at 960×540).
 pub const MAX_TOTAL_PIXELS: u64 = 200_000_000;

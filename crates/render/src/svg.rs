@@ -35,6 +35,7 @@ pub struct PictureLimits {
 
 impl Default for PictureLimits {
     fn default() -> Self {
+        // AGREED LIMIT (owner, 2026-11-28): a preview keeps a picture of up to 3 MB as it is, 24 MB of them in all; larger ones are drawn smaller, said in a warning — why: item 26 rule 5, "Timers, memory, and safety - agreed" — arbitrary by agreement.
         PictureLimits { max_original: 3 << 20, original_budget: 24 << 20, reduce: 1 }
     }
 }

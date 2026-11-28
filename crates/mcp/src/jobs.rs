@@ -122,7 +122,8 @@ fn export(doc: &Presentation, current: usize, p: &Value) -> Result<Value, String
     use deckcraft_engine::cmd::file as f;
     let path = p.get("path").and_then(Value::as_str).ok_or("export: missing `path`")?.to_string();
     let format = p.get("format").and_then(Value::as_str).unwrap_or_else(|| f::format_for_path(&path)).to_string();
-    let scale = p.get("scale").and_then(Value::as_f64).filter(|s| s.is_finite()).unwrap_or(2.0).clamp(0.01, 16.0);
+    // (item 26, rule 1: outside 0.01–16 refused in words — it was clamped)
+    let scale = f::scale_arg(p, "file.export", 2.0).map_err(|e| e.to_string())?;
     let n = doc.slides.len();
     let write = |out: &str, bytes: &[u8]| deckcraft_engine::io::write_file(out, bytes);
     // The last stage of every format but images: the file, with progress by bytes.
@@ -140,6 +141,7 @@ fn export(doc: &Presentation, current: usize, p: &Value) -> Result<Value, String
             if let Some(i) = slides.iter().find(|i| **i >= n) {
                 return Err(format!("file.export: no slide {i}"));
             }
+            let asked = scale;
             let scale = f::image_scale(doc, scale);
             let mut written: Vec<String> = vec![];
             deckcraft_engine::task::phase("rendering slides", 0.0, 1.0);
@@ -161,7 +163,13 @@ fn export(doc: &Presentation, current: usize, p: &Value) -> Result<Value, String
                 written.push(out);
                 deckcraft_engine::task::step(k + 1, slides.len()).map_err(|e| e.to_string())?;
             }
-            Ok(json!({"files": written, "slides": slides.len()}))
+            // (item 26, rule 7: a scale lowered so the slide fits the renderer's largest picture is said)
+            let mut out = json!({"files": written, "slides": slides.len()});
+            if scale < asked {
+                out["scale"] = json!(scale);
+                out["note"] = json!(format!("scale {asked} was lowered to {scale:.3}: the slide's longest side fits the largest picture the renderer draws ({} pixels)", deckcraft_render::MAX_SIDE));
+            }
+            Ok(out)
         }
         "pdf" => {
             let bytes = f::pdf_bytes(doc, p).map_err(|e| e.to_string())?;

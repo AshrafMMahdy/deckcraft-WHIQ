@@ -35,6 +35,7 @@ pub const LOG_DIR: &str = "logs";
 /// How many previous logs are kept (`deckcraft.1.log` … `deckcraft.<KEEP>.log`).
 pub const KEEP: usize = 2;
 /// The log file stops growing past this size (a runaway warning can't fill the disk).
+// AGREED LIMIT (owner, 2026-11-28): a 16 MB log file, 512 records held before it opens — later records go to standard error, said in the log — why: item 26 rule 8 (the desktop app) and rule 5 — arbitrary by agreement (harmless).
 pub const MAX_FILE_BYTES: u64 = 16 * 1024 * 1024;
 /// Records kept in memory until the log file is attached.
 pub const MAX_PENDING: usize = 512;

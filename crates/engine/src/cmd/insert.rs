@@ -463,6 +463,7 @@ fn picture(s: &mut Session, p: &Value) -> Result<Value> {
 fn album_max_total() -> usize {
     usize::try_from(deckcraft_model::spill::memory_budget() / 4).unwrap_or(usize::MAX).max(64 * 1024 * 1024)
 }
+// AGREED LIMIT (owner, 2026-11-28): a photo album takes a quarter of the memory budget in all and an eighth for one picture (at least 64 MB / 32 MB) — refused in words past them — why: item 26 rule 5, "Timers, memory, and safety - agreed" — necessary to bound memory.
 fn album_max_bytes() -> usize {
     (album_max_total() / 2).max(32 * 1024 * 1024)
 }

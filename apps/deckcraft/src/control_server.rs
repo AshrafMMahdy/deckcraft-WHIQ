@@ -41,6 +41,7 @@ impl Default for Limits {
             // Picture and media inserts carry base64 payloads: room for files of about 190 MB.
             max_line: 256 * 1024 * 1024,
             queue: 64,
+            // AGREED LIMIT (owner, 2026-11-28): 600 s idle, 30 s to write, 60 s to reply — the desktop app's control port for `--connect` — why: item 26 rule 8 (the desktop app) and rule 5 — arbitrary by agreement (harmless).
             idle_timeout: Duration::from_secs(600),
             write_timeout: Duration::from_secs(30),
             reply_timeout: Duration::from_secs(60),

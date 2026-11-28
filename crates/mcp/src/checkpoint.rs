@@ -142,6 +142,7 @@ pub fn tick(shared: &Shared, roots: Option<&Arc<AutomationRoots>>, now: Instant)
             }
             Err(e) => {
                 eprintln!("deckcraft-cli: checkpoint of {} failed: {e}", d.title);
+                // AGREED LIMIT (owner, 2026-11-28): 5 s to 60 s (the checkpoint interval, held within them) — a failed checkpoint is tried again after it — why: item 26 rule 5 — arbitrary by agreement.
                 c.retry_at = Some(now + Duration::from_secs(every_secs.clamp(5, 60)));
             }
         }

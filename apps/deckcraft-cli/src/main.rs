@@ -656,16 +656,21 @@ fn mcp(args: &[String]) -> Result<(), String> {
             }
         };
         let number = |v: String| -> Result<u64, String> { v.trim().parse::<u64>().map_err(|_| format!("{flag}: `{v}` is not a whole number")) };
+        // WHIQ (item 26, rule 1): a value outside what works is refused in words (it was raised to 1 without a word)
+        let within = |n: u64, lo: u64, hi: u64, what: &str| -> Result<u64, String> {
+            if (lo..=hi).contains(&n) { Ok(n) } else { Err(format!("{flag}: {n} is outside {lo}–{hi} ({what})")) }
+        };
         match flag {
             "--connect" => connect = Some(value("a port or host:port")?),
             "--sample" => sample = true,
             "--author" => config.author = value("a name")?,
-            "--busy-after-ms" => config.busy_after_ms = number(value("milliseconds")?)?.max(1),
+            // (0: a call that finds another running is answered busy at once)
+            "--busy-after-ms" => config.busy_after_ms = within(number(value("milliseconds")?)?, 0, 600_000, "milliseconds")?,
             // WHIQ parity pass: a call running past this becomes a job (0: never).
             "--job-after-ms" => config.job_after_ms = number(value("milliseconds (0: never)")?)?,
-            "--idle-evict-secs" => config.idle_evict_secs = Some(number(value("seconds")?)?.max(1)),
-            "--max-memory-mb" => config.max_memory_mb = Some(number(value("megabytes")?)?.max(1)),
-            "--max-result-bytes" => config.max_result_bytes = (number(value("bytes")?)?.clamp(4096, 64 * 1024 * 1024)) as usize,
+            // (0: never, as WordCraft's)
+            "--idle-evict-secs" => config.idle_evict_secs = Some(number(value("seconds (0: never)")?)?).filter(|s| *s > 0),
+            "--max-memory-mb" => config.max_memory_mb = Some(within(number(value("megabytes")?)?, 1, u64::MAX >> 20, "megabytes")?),
             "--open-job-mb" => {
                 let v = value("megabytes")?;
                 let mb: f64 =
@@ -674,7 +679,7 @@ fn mcp(args: &[String]) -> Result<(), String> {
             }
             "--checkpoint-edits" => config.checkpoint_edits = number(value("an edit count (0: never)")?)?,
             "--checkpoint-secs" => config.checkpoint_secs = number(value("seconds (0: never)")?)?,
-            "--export-job-slides" => config.export_job_slides = number(value("a slide count")?)?.max(1) as usize,
+            "--export-job-slides" => config.export_job_slides = within(number(value("a slide count")?)?, 1, u64::from(u32::MAX), "slides")? as usize,
             // WHIQ: the supervisor keeps the backups; saves replace files without OLD_ copies.
             "--automation-no-old-copies" => config.keep_old = false,
             "--help" | "-h" => {
@@ -723,7 +728,8 @@ so drop --connect (or use --connect without the roots)"
         deckcraft_engine::media::set_decode_memory_budget(mb.saturating_mul(1 << 20));
     }
     // Folders of killed processes (their lock is free); never a live process's, whatever its age.
-    let swept = deckcraft_engine::model::spill::sweep_stale(std::time::Duration::from_secs(24 * 3600));
+    // (item 26: it took an age of 24 h it never used)
+    let swept = deckcraft_engine::model::spill::sweep_stale();
     if swept > 0 {
         eprintln!("deckcraft-cli: removed {swept} stale spill file(s) from {}", deckcraft_engine::model::spill::spill_dir().display());
     }

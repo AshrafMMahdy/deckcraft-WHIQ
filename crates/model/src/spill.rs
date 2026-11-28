@@ -19,6 +19,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 /// Bytes of a media part from which it is kept on disk rather than in memory: sound, video and
 /// other binary parts from 8 MiB.
+// AGREED LIMIT (owner, 2026-11-28): 8 MB (64 MB for a picture) — media larger than this goes to a spill file instead of memory — why: item 26 rule 5, "Timers, memory, and safety - agreed" — necessary to bound the process's memory.
 pub const SPILL_MIN: u64 = 8 << 20;
 /// Pictures stay in memory (they are decoded to draw) up to 64 MiB; a larger one is kept on disk
 /// too and read in only while it is drawn.
@@ -90,6 +91,7 @@ static CLAIM: std::sync::OnceLock<Option<(PathBuf, std::fs::File)>> = std::sync:
 
 /// Waits between tries to take the lock of `pid-<pid>` when someone else holds it for a moment (a
 /// sweeper looking at the folder of a dead process that had our PID).
+// AGREED LIMIT (owner, 2026-11-28): 10 ms doubling to 640 ms, seven tries — claiming a spill folder a sweeper holds for a moment — why: item 26 rule 5, "Timers, memory, and safety - agreed" — arbitrary by agreement.
 const CLAIM_WAITS_MS: [u64; 7] = [10, 20, 40, 80, 160, 320, 640];
 
 /// Claim a spill folder for process `pid` under `base`: `pid-<pid>` when its lock can be taken
@@ -266,7 +268,7 @@ impl Drop for SpillFile {
 /// folder of a live process (its lock is held) is never touched, whatever its age; one with no lock
 /// file yet is left for a minute (it is being made). Files of the old layout (`<pid>-<n>.part` in the
 /// base folder) go when the system tells their process is gone (Linux). Returns how many files.
-pub fn sweep_stale(_age: std::time::Duration) -> usize {
+pub fn sweep_stale() -> usize {
     let base = spill_base();
     let Ok(rd) = std::fs::read_dir(&base) else { return 0 };
     let mine = spill_dir();
@@ -293,6 +295,7 @@ pub fn sweep_stale(_age: std::time::Duration) -> usize {
                     .ok()
                     .and_then(|m| m.modified().ok())
                     .and_then(|t| t.elapsed().ok())
+                    // AGREED LIMIT (owner, 2026-11-28): 60 s — a spill folder with no lock file yet is left this long (it is being made) — why: item 26 rule 5, "Timers, memory, and safety - agreed" — arbitrary by agreement.
                     .is_none_or(|d| d < std::time::Duration::from_secs(60)),
             };
             if free {
@@ -413,7 +416,7 @@ mod tests {
         std::fs::create_dir_all(&orphan).unwrap();
         std::fs::write(orphan.join("lock"), b"").unwrap();
         std::fs::write(orphan.join("0.part"), b"left by a killed process").unwrap();
-        assert!(sweep_stale(std::time::Duration::from_secs(24 * 3600)) >= 1);
+        assert!(sweep_stale() >= 1);
         assert!(!orphan.exists());
         assert!(mine.path().exists(), "this process's files stay");
     }

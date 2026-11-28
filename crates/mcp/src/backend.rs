@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 
 // Includes the newline, matching the control server's request budget. In particular a peer
 // must not be able to grow a reply indefinitely by withholding its newline.
+// AGREED LIMIT (owner, 2026-11-28): 16 MB a reply and 800 ms to connect, for `--connect` to a running desktop app (the platform does not use it) — why: item 26 rule 8 (the desktop app) and rule 5 — arbitrary by agreement (harmless).
 const MAX_REPLY_BYTES: u64 = 16 * 1024 * 1024;
 
 /// Something that answers control-channel methods (`engine.execute`, `document.inspect`,

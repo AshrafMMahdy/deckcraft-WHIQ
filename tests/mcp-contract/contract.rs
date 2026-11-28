@@ -88,7 +88,10 @@ fn inputs_are_forgiving() {
     assert!(w.contains("read as `new_presentation`") && w.contains("colour_scheme"), "{r}");
     let r = m.ok("add-slide", json!({"layout": "titleAndContent", "title": "Two"}));
     assert!(r["warnings"].to_string().contains("add_slide"), "{r}");
-    m.ok("go_to_slide", json!({"index": "0"}));
+    // (item 26, rule 1: a number sent as text is refused in words — it was read as the number)
+    let e = m.err("go_to_slide", json!({"index": "0"}));
+    assert!(e["reason"].as_str().unwrap().contains("`index` takes integer, and a string was sent") && e["next_step"].as_str().unwrap().contains("without quotes"), "{e}");
+    m.ok("go_to_slide", json!({"index": 0}));
     let r = m.ok("run_command", json!({"cmd": "Slide.New", "params": {"title": "Three"}}));
     assert!(r["warnings"].to_string().contains("slide.new"), "{r}");
     let doc = m.ok("inspect_document", json!({}));
@@ -241,26 +244,57 @@ fn a_long_call_becomes_a_job_whose_result_survives() {
     assert_eq!(j["status"], "done", "{j}");
 }
 
-// §4 ─ oversized results are trimmed with truncated / continue_from, and offset continues.
+// §4 ─ item 26, rule 2: one answer size, the platform's (131,072 characters). A reading tool pages by size with continue_from; a
+// tool that changes the presentation shows 25 of each list with its total and the file holding all of it, and is never called again
+// for the rest. The old size flag and argument are gone.
 #[test]
-fn oversized_results_are_trimmed_and_continue() {
+fn one_answer_size_reading_tools_page_and_editing_tools_list_25() {
     let dir = scratch("trim");
-    let mut m = start(&dir, &["--max-result-bytes", "8192"], &[]);
-    let r = m.call("list_commands", json!({}));
-    let sc = &r["structuredContent"];
-    assert_eq!(sc["truncated"], true, "{}", sc.to_string().len());
-    let from = sc["continue_from"].as_u64().unwrap();
-    let total = sc["total"].as_u64().unwrap();
-    assert!(from > 0 && from < total, "{from} of {total}");
-    assert!(r.to_string().len() < 20_000, "never floods: {}", r.to_string().len());
-    let next = m.ok("list_commands", json!({"offset": from, "limit": 5}));
-    assert_eq!(next["result"].as_array().unwrap().len(), 5);
-    assert_eq!(next["total"].as_u64(), Some(total));
-    let st = m.ok("server_status", json!({}));
-    for k in ["version", "memory", "documents", "jobs", "roots", "limits"] {
-        assert!(st.get(k).is_some(), "server_status has {k}: {st}");
+    let mut m = start(&dir, &[], &[]);
+    // 1,500 slides with a long paragraph each: their outline is larger than one answer
+    let slides: Vec<Value> = (0..1500).map(|i| json!({"layout": "bullets", "title": format!("Slide {i}"), "bullets": [format!("{i} {}", "word ".repeat(40))]})).collect();
+    let built = m.ok("build_deck", json!({"title": "Big", "titleSlide": false, "slides": slides}));
+    assert_eq!(built["slides"], 1500);
+    // a changing tool's list (a batch's results, one a command) shows 25, with the total and the file holding all of them
+    let cmds: Vec<Value> = (0..30).map(|i| json!({"command": "slide.go", "params": {"index": i}})).collect();
+    let r = m.ok("batch", json!({"commands": cmds}));
+    assert_eq!(r["result"].as_array().unwrap().len(), 25, "{}", r.to_string().chars().take(300).collect::<String>());
+    assert_eq!(r["result_total"], 30);
+    let note = r["result_note"].as_str().unwrap();
+    let file = note.rsplit_once(" in ").unwrap().1.trim_end_matches('.');
+    let whole: Value = serde_json::from_str(&std::fs::read_to_string(file).unwrap()).unwrap();
+    assert_eq!(whole["result"].as_array().unwrap().len(), 30);
+    assert!(r.get("continue_from").is_none(), "a changing tool is never called again for the rest");
+    // a reading tool: every slide, page after page, each answer within the size
+    let (mut from, mut seen) = (0u64, 0usize);
+    loop {
+        let r = m.call("inspect_document", json!({"continue_from": from}));
+        assert!(r["content"][0]["text"].as_str().unwrap().encode_utf16().count() <= 131_072 + 4096, "an answer within the size");
+        let sc = &r["structuredContent"];
+        seen += sc["slides"].as_array().unwrap().len();
+        if sc["truncated"] != true {
+            break;
+        }
+        assert!(sc["next_step"].as_str().unwrap().contains("continue_from"), "{}", sc["next_step"]);
+        from = sc["continue_from"].as_u64().unwrap();
     }
-    assert_eq!(st["roots"]["write"], json!(dir.to_str().unwrap()));
+    assert_eq!(seen, 1500);
+    let next = m.ok("list_commands", json!({"offset": 3, "limit": 5}));
+    assert_eq!(next["result"].as_array().unwrap().len(), 5);
+    // the old size argument is not one this tool takes
+    let r = m.ok("server_status", json!({}));
+    assert_eq!(r["limits"]["max_answer_chars"], 131_072);
+    for k in ["version", "memory", "documents", "jobs", "roots", "limits"] {
+        assert!(r.get(k).is_some(), "server_status has {k}: {r}");
+    }
+    assert_eq!(r["roots"]["write"], json!(dir.to_str().unwrap()));
+    // item 26, rule 1: a render scale outside 0.05–8 is refused in words (it was clamped)
+    let e = m.err("render_slide", json!({"slide": 0, "scale": 20}));
+    assert!(e["reason"].as_str().unwrap().contains("outside 0.05–8"), "{e}");
+    drop(m);
+    // the old flag is not one the server takes
+    let out = std::process::Command::new(common::bin()).args(["mcp", "--max-result-bytes", "8192"]).output().unwrap();
+    assert!(!out.status.success() && String::from_utf8_lossy(&out.stderr).contains("--max-result-bytes"), "{}", String::from_utf8_lossy(&out.stderr));
 }
 
 // §3 ─ an idle eviction auto-saves the work; the next call names the file; it reopens.

@@ -1453,8 +1453,11 @@ fn slide_ranges_parse_like_powerpoints_print_box() {
     let both = cmd::file::pdf_bytes(&doc, &json!({"slides": "1-2"})).unwrap();
     assert!(one.len() < both.len());
     assert!(cmd::file::pdf_bytes(&doc, &json!({"slides": "5"})).is_err());
-    let opts = cmd::file::pdf_options(&json!({"slides": [0, 7, 1]}), 2).unwrap();
-    assert_eq!(opts.slides, Some(vec![0, 1]), "indices past the end are dropped");
+    // WHIQ (item 26, rule 1): an index past the end is refused in words (it was dropped, and the rest exported)
+    let e = cmd::file::pdf_options(&json!({"slides": [0, 7, 1]}), 2).unwrap_err().to_string();
+    assert!(e.contains("`slides` names 7") && e.contains("0–1"), "{e}");
+    assert_eq!(cmd::file::pdf_options(&json!({"slides": [0, 1]}), 2).unwrap().slides, Some(vec![0, 1]));
+    assert!(cmd::file::pdf_options(&json!({"dpi": 1200}), 2).is_err() && cmd::file::pdf_options(&json!({"layout": "handouts", "perPage": 12}), 2).is_err());
 }
 
 /// #725: a layout with a small body placeholder ahead of its content placeholder (as Keynote

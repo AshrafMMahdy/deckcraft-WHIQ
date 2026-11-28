@@ -84,6 +84,7 @@ fn install_signal_handler() {
             };
             eprintln!("deckcraft-cli: stopping on a signal; saving unsaved work");
             // The worker finishes its call first, for a few seconds at most; else save what it last saw.
+            // AGREED LIMIT (owner, 2026-11-28): 5 s — on a stop signal the running call gets this long to finish before the unsaved work it last saw is saved — why: item 26 rule 5 — arbitrary by agreement.
             let deadline = Instant::now() + Duration::from_secs(5);
             let mut saved = false;
             if let Some(server) = server {
@@ -170,6 +171,7 @@ fn fast_answer(msg: &Value, shared: &Arc<Shared>, server: &Arc<Mutex<Server>>, h
                         let job = lock(&shared.current_request).as_ref().and_then(|(_, j)| j.clone());
                         match shared.cancel_current() {
                             Some((tool, ms)) => {
+                                // AGREED LIMIT (owner, 2026-11-28): 500 ms — the retry_after_ms of a job being cancelled — why: item 26 rule 5 — arbitrary by agreement.
                                 answer = json!({"cancelled": true, "status": "cancelling", "tool": tool, "job_id": job, "elapsed_ms": ms, "retry_after_ms": 500,
                                     "next_step": "it stops at its next safe point; its answer (or job_status) then says `cancelled`"})
                             }
@@ -253,6 +255,7 @@ fn id_of(msg: &Value) -> Value {
 fn busy_reply(p: &Pending, shared: &Shared) -> Option<Value> {
     let id = p.id.clone()?;
     let (running, elapsed) = shared.current().unwrap_or_else(|| ("a previous call".into(), 0));
+    // AGREED LIMIT (owner, 2026-11-28): 250 ms to 5 s, a quarter of the time the call has run — the retry_after_ms a busy answer gives — why: item 26 rule 5, "Timers, memory, and safety - agreed" — arbitrary by agreement.
     let retry = (elapsed / 4).clamp(250, 5_000);
     shared.busy_replies.fetch_add(1, Ordering::Relaxed);
     let mut e = ToolError::new(
@@ -282,6 +285,7 @@ fn progress_notification(shared: &Shared) -> Option<Value> {
     let (done, total) = task.progress();
     let now = Instant::now();
     let counted = total > 0 && (done as f64) > *sent;
+    // AGREED LIMIT (owner, 2026-11-28): 1 s — a call with a progressToken gets a progress notification at least this often — why: item 26 rule 5 — arbitrary by agreement.
     let beat = sent_at.is_none_or(|t| now.duration_since(t) >= Duration::from_secs(1));
     if !counted && !beat {
         return None;
@@ -321,6 +325,7 @@ fn hand_off(shared: &Arc<Shared>, out: &Out, quiet: Option<()>) {
             "job_id": jid,
             "status": "running",
             "tool": tool,
+            // AGREED LIMIT (owner, 2026-11-28): 1 s — the retry_after_ms of a call that has become a job (it ran past --job-after-ms) — why: item 26 rule 5 — arbitrary by agreement.
             "retry_after_ms": 1000,
             "next_step": format!("poll job_status {{job_id: \"{jid}\"}} until status is not \"running\"; the result is kept for you"),
         });
@@ -398,7 +403,7 @@ pub fn serve(server: Server, input: impl BufRead + Send + 'static, output: impl 
     let dog = {
         let (queue, server, out, shared, stop) = (Arc::clone(&queue), Arc::clone(&server), Arc::clone(&out), Arc::clone(&shared), Arc::clone(&stop));
         std::thread::Builder::new().name("deckcraft-mcp-watchdog".into()).spawn(move || {
-            let busy_after = Duration::from_millis(shared.config.busy_after_ms.max(1));
+            let busy_after = Duration::from_millis(shared.config.busy_after_ms);
             let job_after = shared.config.job_after_ms;
             let mut last_memory_evict: Option<Instant> = None;
             while !stop.load(Ordering::SeqCst) {
@@ -453,6 +458,7 @@ pub fn serve(server: Server, input: impl BufRead + Send + 'static, output: impl 
                     && has_docs
                     && quiet
                     && shared.running_jobs() == 0
+                    // AGREED LIMIT (owner, 2026-11-28): 10 s between two memory evictions (--max-memory-mb) — why: item 26 rule 5 — arbitrary by agreement (caches released and re-measured first).
                     && last_memory_evict.is_none_or(|t| t.elapsed() > Duration::from_secs(10))
                     && let Ok(mut s) = server.try_lock()
                 {
