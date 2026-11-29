@@ -708,3 +708,9 @@ answer or the tool's description, marked `AGREED LIMIT (owner, 2026-11-28)` with
   2,000 (warnings); a PDF's layout, paper, dpi and the defaults used; the image export's scale; add_text_box's default height.
   slideCount 0 is refused (it gave one slide). `--busy-after-ms` has no upper bound (600,000 was a cap nobody agreed); the help no
   longer names `--max-result-bytes`.
+
+### Item 29.3 (2026-11-29)
+
+A cut answer is saved whole in the write root, as written above: the whole copy of server_status and of an error the server answers itself (an unknown job, busy, a cancelled call) went to the system's temp folder, where
+neither the platform (it reads a cut answer from the engine's write root only) nor an agent could reach it. Contract test:
+`a_cut_answer_is_saved_whole_in_the_write_root`.

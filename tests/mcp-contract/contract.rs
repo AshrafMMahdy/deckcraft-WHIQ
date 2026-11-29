@@ -910,3 +910,24 @@ fn a_call_with_a_progress_token_gets_progress_notifications() {
     assert!(values.windows(2).all(|w| w[1] > w[0]), "progress only grows: {values:?}");
     assert!(notes[0]["params"]["message"].as_str().unwrap().contains(" s)"), "{:?}", notes[0]);
 }
+
+// (item 29.3) A cut answer is saved whole in the write root, where the platform reads it — not in the system's temp folder.
+#[test]
+fn a_cut_answer_is_saved_whole_in_the_write_root() {
+    let dir = scratch("cut-root");
+    let mut m = start(&dir, &[], &[]);
+    let root = dir.to_string_lossy().to_string();
+    // a tool's error (answered by the worker) and a server error (answered at once: an unknown job)
+    for (tool, args) in [
+        ("open_presentation", json!({"path": format!("{}.pptx", "x".repeat(300_000))})),
+        ("job_status", json!({"job_id": "x".repeat(300_000)})),
+    ] {
+        let r = m.call(tool, args);
+        let path = r["structuredContent"]["result_truncated"]["full_result_path"].as_str().unwrap_or("").to_string();
+        assert!(
+            path.starts_with(&root) && std::path::Path::new(&path).is_file(),
+            "{tool}: the cut error is saved whole in the write root: {}",
+            r.to_string().chars().take(400).collect::<String>()
+        );
+    }
+}

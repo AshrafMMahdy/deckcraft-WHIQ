@@ -53,18 +53,24 @@ fn write_line(out: &Out, v: &Value) {
     }
 }
 
+/// The folder a cut answer's whole copy is saved in: the write root (item 29.3 — it went to the system's temp folder, where neither
+/// the platform, which reads a cut answer from the engine's write root, nor an agent could reach it).
+fn answer_root() -> Option<std::path::PathBuf> {
+    deckcraft_engine::file_access::current().and_then(|r| r.write_root().map(std::path::Path::to_path_buf))
+}
+
 /// A `CallToolResult` built outside the worker (status answers and `busy`).
 fn tool_result(v: Value) -> Value {
     // (item 26 blind review: the fast path's answers — server_status — are held to the answer rule too, and their text is the compact
     // JSON; pretty, a status with 700 recovered files was 183,311 characters)
-    let v = crate::answer_cap::cap(v, "server_status", None, "");
+    let v = crate::answer_cap::cap(v, "server_status", answer_root().as_deref(), "");
     let text = serde_json::to_string(&v).unwrap_or_default();
     let sc = if v.is_object() { v } else { json!({"result": v}) };
     json!({"content": [{"type": "text", "text": text}], "structuredContent": sc, "isError": false})
 }
 
 fn tool_error(e: &ToolError) -> Value {
-    let sc = crate::answer_cap::cap(json!({"error": e.to_value()}), "error", None, "");
+    let sc = crate::answer_cap::cap(json!({"error": e.to_value()}), "error", answer_root().as_deref(), "");
     let text = if sc.get("result_truncated").is_some() { serde_json::to_string(&sc).unwrap_or_default() } else { e.text() };
     json!({"content": [{"type": "text", "text": text}], "structuredContent": sc, "isError": true})
 }
