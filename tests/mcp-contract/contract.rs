@@ -931,3 +931,23 @@ fn a_cut_answer_is_saved_whole_in_the_write_root() {
         );
     }
 }
+
+// (item 29.3) A call answered at once gets no progress note sent with its answer: the client reads notes after the answer, and
+// took each for a call it no longer knew ("Received a progress notification for an unknown token").
+#[test]
+fn a_quick_call_gets_no_progress_with_its_answer() {
+    let dir = scratch("quick-progress");
+    let mut m = start(&dir, &[], &[]);
+    m.ok("new_presentation", json!({}));
+    for i in 0..5 {
+        let id = m.send("tools/call", json!({"name": "inspect_document", "arguments": {}, "_meta": {"progressToken": format!("quick-{i}")}}));
+        let r = m.recv(id, Duration::from_secs(10));
+        assert_eq!(r["result"]["isError"], false, "{r}");
+    }
+    let notes: Vec<&Value> = m
+        .seen
+        .iter()
+        .filter(|n| n["method"] == "notifications/progress" && n["params"]["progressToken"].as_str().is_some_and(|t| t.starts_with("quick-")))
+        .collect();
+    assert!(notes.is_empty(), "{notes:?}");
+}

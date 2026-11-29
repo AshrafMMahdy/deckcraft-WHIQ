@@ -384,8 +384,13 @@ pub fn serve(server: Server, input: impl BufRead + Send + 'static, output: impl 
                     .map(|t| contract::resolve_tool(t, &crate::server::tool_names()).map(str::to_string).unwrap_or_else(|_| t.to_string()));
                 shared.set_current(Some(tool_name.as_deref().unwrap_or_else(|| p.msg.get("method").and_then(Value::as_str).unwrap_or("request"))));
                 *lock(&shared.current_request) = p.id.clone().filter(|_| p.tool.is_some()).map(|id| (id, None));
-                *lock(&shared.current_token) =
-                    p.msg.pointer("/params/_meta/progressToken").filter(|t| t.is_string() || t.is_number()).map(|t| (t.clone(), 0.0, None));
+                // (item 29.3: the first beat a second after the call began, not at once — a note at 0 s could go out with a quick
+                // call's answer, and the client, reading notes after answers, took it for a call it no longer knew)
+                *lock(&shared.current_token) = p
+                    .msg
+                    .pointer("/params/_meta/progressToken")
+                    .filter(|t| t.is_string() || t.is_number())
+                    .map(|t| (t.clone(), 0.0, Some(Instant::now())));
                 // `async: true` on a tool with no job of its own: a job from the start.
                 let wants_job = p.msg.pointer("/params/arguments/async").is_some_and(|a| a == true || a == "true")
                     && !matches!(tool_name.as_deref(), Some("open_presentation" | "export"));
