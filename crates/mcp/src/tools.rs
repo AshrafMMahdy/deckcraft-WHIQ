@@ -97,6 +97,13 @@ fn tool(name: &str, title: &str, desc: &str, schema: Value, read_only: bool) -> 
     if let Some(files) = files_meta(name) {
         def["_meta"] = json!({"whiq/files": files});
     }
+    // (item 29.8) `_meta["whiq/reads_when"]`: the values of an argument with which a call only reads (every value at the path one
+    // of them); the platform lets a planning chat and its read-only advisor make such a call
+    match name {
+        "execute" => def["_meta"]["whiq/reads_when"] = json!({"command": crate::commands::READ_COMMANDS}),
+        "batch" => def["_meta"]["whiq/reads_when"] = json!({"commands[].command": crate::commands::READ_COMMANDS}),
+        _ => {}
+    }
     // WHIQ (item 29.8): the platform's own tools (its preview pane, its supervisor's memory release) say so; a supervisor keeps them
     // off an agent's list, and they answer any client that calls them.
     if PLATFORM_TOOLS.contains(&name) {
@@ -123,7 +130,8 @@ fn files_meta(name: &str) -> Option<Value> {
         return Some(json!({"read": [], "opens": false, "commands": {
             "insert.picture": ["path"], "insert.audio": ["path"], "insert.video": ["path"], "picture.change": ["path"],
             "slide.reuse": ["path"], "review.compare": ["path"], "design.adoptTemplate": ["path"], "design.browseTheme": ["path"],
-            "insert.photoAlbum": ["pictures[].path"]
+            "insert.photoAlbum": ["pictures[].path"], "insert.photoAlbumEdit": ["pictures[].path"], "smartArt.picture": ["path"],
+            "transition.sound": ["path"], "file.renderPreview": ["path"], "file.exportMarkdown": ["path"]
         }}));
     }
     let (read, opens): (&[&str], bool) = match name {
@@ -373,7 +381,7 @@ pub fn tool_definitions() -> Vec<Value> {
         tool(
             "job_status",
             "Job status",
-            "Progress and result of a job (a large open, a copy of many slides, any call past --job-after-ms or with async: true): status (running, done, failed, cancelled), progress 0..1, stage, steps and the stages passed, then its result or error. Results stay available after the client timed out. Without job_id: every job of this server (newest 200).",
+            "Progress and result of a job (a large open, a copy of many slides, any call past --job-after-ms): status (running, done, failed, cancelled), progress 0..1, stage, steps and the stages passed, then its result or error. Results stay available after the client timed out. Without job_id: every job of this server (newest 200).",
             obj(json!({"job_id": string("The job_id a call returned")}), &[]),
             true,
         ),

@@ -600,7 +600,8 @@ fn annotations_tell_reads_from_writes() {
     // stages those files; `pictures[].path`: each picture's); each is a command
     let cmds = json!({"read": [], "opens": false, "commands": {
         "insert.picture": ["path"], "insert.audio": ["path"], "insert.video": ["path"], "picture.change": ["path"], "slide.reuse": ["path"],
-        "review.compare": ["path"], "design.adoptTemplate": ["path"], "design.browseTheme": ["path"], "insert.photoAlbum": ["pictures[].path"]}});
+        "review.compare": ["path"], "design.adoptTemplate": ["path"], "design.browseTheme": ["path"], "insert.photoAlbum": ["pictures[].path"],
+        "insert.photoAlbumEdit": ["pictures[].path"], "smartArt.picture": ["path"], "transition.sound": ["path"], "file.renderPreview": ["path"], "file.exportMarkdown": ["path"]}});
     assert_eq!(files("execute"), cmds);
     assert_eq!(files("batch"), cmds);
     for id in cmds["commands"].as_object().unwrap().keys() {

@@ -306,7 +306,6 @@ const TOOL_ALIASES: &[(&str, &str)] = &[
     ("status", "server_status"),
     ("build", "build_deck"),
     ("job", "job_status"),
-    ("jobs", "job_status"),
     ("stop", "cancel"),
     ("commands", "list_commands"),
     ("run", "execute"),

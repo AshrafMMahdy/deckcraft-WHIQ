@@ -379,7 +379,7 @@ fn every_answer_names_the_presentations_it_touched() {
     let mut s = Server::new(Box::new(Headless::new()));
     let v = answer(&mut s, "new", json!({}));
     let h = v["document"].as_str().unwrap().to_string();
-    assert_eq!(v["documents_touched"], json!({"opened": [{"document": h, "path": null}]}), "a new presentation has no file: {v}");
+    assert_eq!(v["documents_touched"], json!({"opened": [{"document": h, "path": null}], "active": h}), "a new presentation has no file: {v}");
     let v = answer(&mut s, "execute", json!({"command": "slide.new", "params": {"title": "Two"}}));
     assert_eq!(v["documents_touched"], json!({"changed": [h]}), "{v}");
     for (name, args) in [
@@ -402,12 +402,15 @@ fn every_answer_names_the_presentations_it_touched() {
     let v = answer(&mut s, "open", json!({"path": pptx.to_string_lossy()}));
     let h2 = v["document"].as_str().unwrap().to_string();
     assert_ne!(h2, h);
-    assert_eq!(v["documents_touched"], json!({"opened": [{"document": h2, "path": pptx.to_string_lossy()}]}), "an opened one, its file: {v}");
+    assert_eq!(v["documents_touched"], json!({"opened": [{"document": h2, "path": pptx.to_string_lossy()}], "active": h2}), "an opened one, its file: {v}");
     assert!(v.get("would_drop").is_none() && v.get("save_check").is_none(), "{v}");
     let v = answer(&mut s, "close", json!({"document": h2}));
-    assert_eq!(v["documents_touched"], json!({"closed": [h2]}), "{v}");
+    assert_eq!(v["documents_touched"]["closed"], json!([h2]), "{v}");
+    assert_eq!(v["documents_touched"]["active"], json!(h), "the one left is active again: {v}");
+    // a call on the active presentation does not say `active` (it did not change)
+    assert!(answer(&mut s, "execute", json!({"command": "slide.new", "params": {}}))["documents_touched"].get("active").is_none());
     // the lifecycle commands are their tools, in execute and in a batch (where nothing of the batch runs)
-    for (cmd, tool) in [("file.save", "save"), ("file.open", "open"), ("file.close", "close"), ("deck.build", "build_deck"), ("file.new", "new")] {
+    for (cmd, tool) in [("file.save", "save"), ("file.open", "open"), ("file.close", "close"), ("deck.build", "build_deck"), ("file.new", "new"), ("file.adopt", "open")] {
         let e = refused(&mut s, "execute", json!({"command": cmd, "params": {}}));
         assert!(e["reason"].as_str().unwrap().contains(&format!("is the tool `{tool}`")), "{e}");
     }
@@ -565,4 +568,32 @@ fn a_command_that_only_reads_pages_like_a_read() {
         assert_eq!(rest["continue_from"], seen, "{}", rest["continue_from"]);
     }
     assert_eq!(seen, 4000, "every match, page by page");
+}
+
+/// (item 29.8, blind review) A batch that fails part-way keeps the steps before the failure: its error says the presentation changed,
+/// so the platform knows there is work to save.
+#[test]
+fn a_failed_batch_says_what_it_changed() {
+    let mut s = Server::new(Box::new(Headless::new()));
+    let h = answer(&mut s, "new", json!({}))["document"].as_str().unwrap().to_string();
+    let r = call(
+        &mut s,
+        9,
+        "tools/call",
+        json!({"name": "batch", "arguments": {"commands": [{"command": "slide.new", "params": {}}, {"command": "slide.delete", "params": {"index": 99}}]}}),
+    );
+    assert_eq!(r["result"]["isError"], true, "{r}");
+    assert_eq!(r["result"]["structuredContent"]["documents_touched"], json!({"changed": [h]}), "{r}");
+}
+
+/// (item 29.8, blind review) The calls that only read are declared for the platform (its Plan mode and read-only advisor): the
+/// command the read-only tool it replaced ran.
+#[test]
+fn the_calls_that_only_read_are_declared() {
+    let mut s = Server::new(Box::new(Headless::new()));
+    let tools = call(&mut s, 2, "tools/list", json!({}));
+    let def = |n: &str| tools["result"]["tools"].as_array().unwrap().iter().find(|t| t["name"] == n).cloned().unwrap();
+    assert_eq!(def("execute")["_meta"]["whiq/reads_when"], json!({"command": ["text.find"]}));
+    assert_eq!(def("batch")["_meta"]["whiq/reads_when"], json!({"commands[].command": ["text.find"]}));
+    assert!(def("save")["_meta"].get("whiq/reads_when").is_none());
 }

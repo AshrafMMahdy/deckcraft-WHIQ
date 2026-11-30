@@ -17,6 +17,7 @@ use crate::rollback::Before;
 const LIFECYCLE: &[(&str, &str)] = &[
     ("file.new", "new"),
     ("file.open", "open"),
+    ("file.adopt", "open"),
     ("file.openBytes", "open"),
     ("file.save", "save"),
     ("file.saveAs", "save"),
@@ -182,10 +183,15 @@ pub fn run(b: &mut dyn Backend, id: &str, params: Value) -> Result<Value, String
     Ok(v)
 }
 
-/// Whether command `id` only reads (a query: it changes no presentation), so its answer pages like a read tool's.
+/// Whether command `id` only reads, so its answer pages like a read tool's (calling it again changes nothing).
 pub fn reads_only(id: &str) -> bool {
-    deckcraft_engine::command_specs().iter().any(|c| c.id.eq_ignore_ascii_case(id) && !c.journal && !c.undoable)
+    READ_COMMANDS.iter().any(|c| c.eq_ignore_ascii_case(id))
 }
+
+/// (item 29.8) The commands that only read: the one the read-only tool it replaced ran (find_text). The engine's own flags (no
+/// journal, no undo) are not this: they are also on text.compose, which changes the text, and file.render, which writes a file.
+/// The platform lets a planning chat and its read-only advisor run these (`whiq/reads_when`).
+pub const READ_COMMANDS: &[&str] = &["text.find"];
 
 /// The types the tools these commands replaced checked (their schemas), under the commands' own parameter names: a number sent as
 /// text, a flag as a word, an index below 0 are refused in words as the tools refused them (item 26, rule 1) — the command's own

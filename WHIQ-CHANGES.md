@@ -772,6 +772,18 @@ app only: headless nobody sees them, and the commands do the same work.
   `DocState::saves`). The open job's result carries it too. The platform tracks presentations from it.
   An opened presentation carries its file (`{document, path}`: none for a new or template-built one, the saved file for one built
   with `path`; also on an open run as a job), so a supervisor knows which file a document is on from the answer.
+- **Found by the blind review of item 29.8, fixed:**
+  - `documents_touched.active`: the presentation active after the call, when the call changed which one is (also on an open run
+    as a job).
+  - An error answer carries `documents_touched` too: a batch that stops at a failure keeps the steps before it, and says so.
+  - `_meta["whiq/reads_when"]` on execute and batch: text.find, the command of find_text (`commands::READ_COMMANDS`). The platform
+    lets a planning chat and its read-only advisor run it. A command's answer pages by size only for these: the engine's flags (no
+    journal, no undo) are also on text.compose, which changes the text, and file.render, which writes a file.
+  - The `commands` file map lists the files more commands read: insert.photoAlbumEdit (`pictures[].path`), smartArt.picture,
+    transition.sound, file.renderPreview, file.exportMarkdown.
+  - file.adopt is the tool `open` (refused in execute and batch, as the other lifecycle commands are).
+  - The `jobs` alias of job_status is gone; the contract and descriptions no longer offer `caller` or `async` (the platform sets one
+    and hides both).
 - **`would_drop`** (owner, D2 A): `open` of a .pptx, .potx or .ppsx says what a save would drop and how to proceed; nothing when
   nothing would (an open that runs as a job checks on its own thread, and the job's result says it). The check reads as not lost what
   a save leaves out that means nothing: a notes page with nothing on it (with its relationships), a relationships part (its

@@ -47,12 +47,12 @@ names in `documents_touched` the presentations the call opened, closed, saved or
 
 const CONTRACT: &str = "Contract: no call is a dead stop. Every error has `code`, `reason` and `next_step` \
 (structuredContent.error). `busy` comes with `retry_after_ms`; long work (a very large open, a copy of many slides, \
-any call past --job-after-ms, or async: true) returns a `job_id`: poll job_status (status, progress, stage; the result \
+any call past --job-after-ms) returns a `job_id`: poll job_status (status, progress, stage; the result \
 is kept; cancel stops it). Unsaved work is auto-saved to `<name>.recovered-<stamp>.<ext>` in the write root \
 when the server must close it (idle, memory, SIGTERM, a crash, evict) and the next answer names the file (`recovered_files`). \
 One answer holds at most 131,072 characters: a reading tool's answer over it comes `truncated` with `continue_from` (pass it back for the rest); any other answer over it is cut by structure and saved whole to the file `result_truncated` names — a tool that changes the presentation is never called again for the rest. Saving never silently replaces a \
 file: the old one becomes OLD_<name> unless `overwrite: true`. Unknown arguments are ignored with a `warnings` entry. \
-Every tool takes `caller` (your name, put on comments and the saved file). `document` names the presentation a call acts on \
+`document` names the presentation a call acts on \
 (the handle new, open and build_deck return; default the active one).";
 
 /// Resource URIs.
@@ -657,6 +657,8 @@ impl Server {
 
         // WHIQ: `document` names the presentation a call acts on; the active one comes back after it.
         let target = args.get("document").and_then(|v| v.as_str().map(str::to_string).or_else(|| v.as_u64().map(handle_of)));
+        // (item 29.8) the active presentation before the call, for the answer's `active` when the call leaves another active
+        let active_before = self.active_handle();
         let mut restore = None;
         if let Some(h) = target.filter(|_| !OPENS_DOCUMENT.contains(&name)) {
             let before = self.active_handle();
@@ -796,8 +798,24 @@ impl Server {
         // (item 29.8) which presentations the call opened, closed, saved or changed: a supervisor tracks them from this, not from a
         // tool's name
         let marks_after = self.doc_marks();
+        // `active`: the presentation active after the call when it is another than before (a call without `document` acts on it next)
+        // (a presentation opened in the place of the one before it under the same handle is a change of it too)
+        let touched_raw = touched(&marks_before, &marks_after);
+        let opened = |a: &str| touched_raw.as_ref().and_then(|t| t["opened"].as_array()).is_some_and(|o| o.iter().any(|d| d["document"] == a));
+        let active_after = self.active_handle().filter(|a| active_before.as_deref() != Some(a.as_str()) || opened(a));
+        let touched_now = touched_raw.clone().or_else(|| active_after.as_ref().map(|_| json!({}))).map(|mut t| {
+            if let Some(a) = &active_after {
+                t["active"] = json!(a);
+            }
+            t
+        });
+        // a failed call names what it did all the same: a batch stopped at a failure keeps the commands before it
+        let outcome = match (outcome, touched_now.clone()) {
+            (Err(e), Some(t)) => Err(e.with("documents_touched", t)),
+            (o, _) => o,
+        };
         let outcome = outcome.map(|mut o| {
-            if let Some(t) = touched(&marks_before, &marks_after) {
+            if let Some(t) = touched_now {
                 if !o.value.is_object() {
                     o.value = json!({"result": o.value.take()});
                 }
@@ -1357,7 +1375,7 @@ impl Server {
                             o.insert("index".into(), i);
                         }
                         o.insert("document".into(), json!(handle_of(d.uid)));
-                        o.insert("documents_touched".into(), json!({"opened": [{"document": handle_of(d.uid), "path": d.path.as_deref().map(absolute)}]}));
+                        o.insert("documents_touched".into(), json!({"opened": [{"document": handle_of(d.uid), "path": d.path.as_deref().map(absolute)}], "active": handle_of(d.uid)}));
                     }
                     if let (Some(Value::Object(extra)), Some(o)) = (check, v.as_object_mut()) {
                         o.extend(extra);
@@ -1506,7 +1524,13 @@ impl Server {
                 json!({"content": content, "structuredContent": sc, "isError": false})
             }
             Err(e) => {
-                let mut sc = json!({"error": e.to_value()});
+                // documents_touched beside the error, as on an answer
+                let mut ev = e.to_value();
+                let touched = ev.as_object_mut().and_then(|o| o.remove("documents_touched"));
+                let mut sc = json!({"error": ev});
+                if let Some(t) = touched {
+                    sc["documents_touched"] = t;
+                }
                 if !warnings.is_empty() {
                     sc["warnings"] = json!(warnings);
                 }
