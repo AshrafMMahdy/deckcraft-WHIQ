@@ -595,7 +595,18 @@ fn annotations_tell_reads_from_writes() {
     for n in ["render_preview", "export_markdown"] {
         assert_eq!(files(n), json!({"read": ["path"], "opens": false}), "{n}");
     }
-    assert!(files("save").is_null() && files("save").is_null(), "a save's path is written, not read");
+    assert!(files("save").is_null(), "a save's path is written, not read");
+    // (item 29.8) the commands execute and batch run that read a file the call names, and the params naming it (a supervisor
+    // stages those files; `pictures[].path`: each picture's); each is a command
+    let cmds = json!({"read": [], "opens": false, "commands": {
+        "insert.picture": ["path"], "insert.audio": ["path"], "insert.video": ["path"], "picture.change": ["path"], "slide.reuse": ["path"],
+        "review.compare": ["path"], "design.adoptTemplate": ["path"], "design.browseTheme": ["path"], "insert.photoAlbum": ["pictures[].path"]}});
+    assert_eq!(files("execute"), cmds);
+    assert_eq!(files("batch"), cmds);
+    for id in cmds["commands"].as_object().unwrap().keys() {
+        let l = m.ok("list_commands", json!({"filter": id}));
+        assert!(l.to_string().contains(&format!("\"{id}\"")), "{id} is a command: {l}");
+    }
     for t in &tools {
         for k in t["_meta"]["whiq/files"]["read"].as_array().into_iter().flatten() {
             assert!(t["inputSchema"]["properties"][k.as_str().unwrap()].is_object(), "{}: `{k}` is in its schema", t["name"]);

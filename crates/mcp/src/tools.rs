@@ -117,6 +117,15 @@ const NO_DOCUMENT: &[&str] =
 /// `opens` says the call opens or starts a presentation (it becomes the active one), which is the
 /// file of the first `read` argument when one is given. Tools that read no file have no entry.
 fn files_meta(name: &str) -> Option<Value> {
+    // (item 29.8) the commands `execute` and `batch` run that read a file the call names: their parameters naming it, for a
+    // supervisor that stages them (`commands`: command id → the params keys; `pictures[].path`: each picture's)
+    if matches!(name, "execute" | "batch") {
+        return Some(json!({"read": [], "opens": false, "commands": {
+            "insert.picture": ["path"], "insert.audio": ["path"], "insert.video": ["path"], "picture.change": ["path"],
+            "slide.reuse": ["path"], "review.compare": ["path"], "design.adoptTemplate": ["path"], "design.browseTheme": ["path"],
+            "insert.photoAlbum": ["pictures[].path"]
+        }}));
+    }
     let (read, opens): (&[&str], bool) = match name {
         "open" => (&["path"], true),
         "new" => (&[], true),

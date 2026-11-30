@@ -755,6 +755,10 @@ app only: headless nobody sees them, and the commands do the same work.
   `deck.build` are refused by `execute` and in a batch, naming the tool that does it.
 - **A command that only reads** (the engine's query commands: `text.find`, `slide.inspect`, `shape.inspect`…) pages a long answer by
   size (`continue_from`), as the read tools did, not the list rule of a call that changes something (25 shown, the rest in a file).
+- **The files a command reads**: `execute` and `batch` carry `_meta["whiq/files"].commands` — the commands that read a file the call
+  names and the params naming it (`insert.picture`, `insert.audio`, `insert.video`, `picture.change`, `slide.reuse`, `review.compare`,
+  `design.adoptTemplate`, `design.browseTheme`: `path`; `insert.photoAlbum`: `pictures[].path`), so a supervisor stages those files as
+  it stages a tool's `read` arguments. The contract test checks the list and that each is a command.
 - **`documents_touched`** on every answer that opened, closed, saved or changed a presentation: `{opened, closed, saved: [{document,
   path}], changed}`, from each presentation's content and save count before and after the call (the engine counts saves:
   `DocState::saves`). The open job's result carries it too. The platform tracks presentations from it.
