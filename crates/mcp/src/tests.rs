@@ -479,6 +479,15 @@ fn the_commands_do_what_the_tools_they_replaced_did() {
         json!({"command": "insert.textBox", "params": {"rect": [50, 300, 300, 40], "text": "Gamma", "size": 28, "align": "center"}}),
     );
     assert!(tb["id"].is_u64() && tb.get("warnings").is_none(), "{tb}");
+    // insert.chart takes the title the tool insert_chart took (the engine's command never read it: the title was dropped)
+    let ch = answer(
+        &mut s,
+        "execute",
+        json!({"command": "insert.chart", "params": {"type": "column", "title": "Package costs", "categories": ["a", "b"], "series": [{"name": "s", "values": [1, 2]}]}}),
+    );
+    assert!(ch["id"].is_u64() && ch.get("warnings").is_none(), "{ch}");
+    let chart = shape_on(&mut s, ch["id"].as_u64().unwrap());
+    assert!(chart.to_string().contains("Package costs"), "{chart}");
     let v = answer(&mut s, "execute", json!({"command": "format.shape", "params": {"ids": [id], "fill": "none", "bold": true, "size": 20}}));
     assert_eq!(v["ids"], json!([id]), "{v}");
     assert_eq!(shape_on(&mut s, id)["fill"], "none");

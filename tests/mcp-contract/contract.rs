@@ -607,6 +607,9 @@ fn annotations_tell_reads_from_writes() {
         let l = m.ok("list_commands", json!({"filter": id}));
         assert!(l.to_string().contains(&format!("\"{id}\"")), "{id} is a command: {l}");
     }
+    // a command shows the parameters its route reads (the tool it replaced read them): an agent finds them with the command
+    let l = m.ok("list_commands", json!({"filter": "insert.chart"}));
+    assert!(l.to_string().contains("title?: the chart's title"), "{l}");
     for t in &tools {
         for k in t["_meta"]["whiq/files"]["read"].as_array().into_iter().flatten() {
             assert!(t["inputSchema"]["properties"][k.as_str().unwrap()].is_object(), "{}: `{k}` is in its schema", t["name"]);

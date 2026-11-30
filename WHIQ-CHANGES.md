@@ -759,6 +759,9 @@ app only: headless nobody sees them, and the commands do the same work.
   names and the params naming it (`insert.picture`, `insert.audio`, `insert.video`, `picture.change`, `slide.reuse`, `review.compare`,
   `design.adoptTemplate`, `design.browseTheme`: `path`; `insert.photoAlbum`: `pictures[].path`), so a supervisor stages those files as
   it stages a tool's `read` arguments. The contract test checks the list and that each is a command.
+- **insert.chart takes `title`**: the chart, then its title (chart.options), as one step. The tool insert_chart took a title and
+  passed it to the command, which never read it: a title asked for was dropped silently (before item 29.8 too). Listed by
+  list_commands with the other route parameters (found by the argument map of item 29.8).
 - **`documents_touched`** on every answer that opened, closed, saved or changed a presentation: `{opened, closed, saved: [{document,
   path}], changed}`, from each presentation's content and save count before and after the call (the engine counts saves:
   `DocState::saves`). The open job's result carries it too. The platform tracks presentations from it.
