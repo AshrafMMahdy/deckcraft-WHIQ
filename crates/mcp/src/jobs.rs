@@ -52,15 +52,27 @@ pub fn spawn_open(shared: &Arc<Shared>, roots: Option<Arc<AutomationRoots>>, pat
         }
         match r {
             Ok(Ok(loaded)) => {
+                // (item 29.8, owner D2 A) what a save would drop, checked here so the worker is not held
+                task.set_phase("checking what a save would keep", 0.8, 0.9);
+                let mut check = json!({});
+                let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    deckcraft_engine::task::scope(task.clone(), || {
+                        file_access::confine(roots.as_ref(), || crate::server::add_save_check(&mut check, &path, &loaded.doc))
+                    })
+                }));
+                if task.is_cancelled() {
+                    sh.job_cancelled(&jid, json!({"opened": false}));
+                    return;
+                }
                 task.set_phase("adding it to the session", 0.9, 1.0);
-                sh.set_pending_open(&jid, loaded)
+                sh.set_pending_open(&jid, loaded, check)
             }
-            Ok(Err(e)) => sh.job_failed(&jid, error_value(&sh, "open_presentation", &e)),
-            Err(_) => sh.job_failed(&jid, error_value(&sh, "open_presentation", "the file could not be read (internal error while parsing)")),
+            Ok(Err(e)) => sh.job_failed(&jid, error_value(&sh, "open", &e)),
+            Err(_) => sh.job_failed(&jid, error_value(&sh, "open", "the file could not be read (internal error while parsing)")),
         }
     });
     if let Err(e) = spawned {
-        shared.job_failed(&id, error_value(shared, "open_presentation", &format!("could not start the job: {e}")));
+        shared.job_failed(&id, error_value(shared, "open", &format!("could not start the job: {e}")));
     }
     id
 }
@@ -107,12 +119,12 @@ pub fn spawn_export(
                 }
                 sh.job_done(&jid, v)
             }
-            Ok((Err(e), _)) => sh.job_failed(&jid, error_value(&sh, "export", &e)),
-            Err(_) => sh.job_failed(&jid, error_value(&sh, "export", "the export failed (internal error)")),
+            Ok((Err(e), _)) => sh.job_failed(&jid, error_value(&sh, "save", &e)),
+            Err(_) => sh.job_failed(&jid, error_value(&sh, "save", "the export failed (internal error)")),
         }
     });
     if let Err(e) = spawned {
-        shared.job_failed(&id, error_value(shared, "export", &format!("could not start the job: {e}")));
+        shared.job_failed(&id, error_value(shared, "save", &format!("could not start the job: {e}")));
     }
     id
 }
@@ -125,7 +137,12 @@ fn export(doc: &Presentation, current: usize, p: &Value) -> Result<Value, String
         Some(x) => x.to_string(),
         // (item 26, B12: as file.export — an extension that names no format DeckCraft writes is refused)
         None => f::writable_format_for_path(&path)
-            .ok_or_else(|| format!("export: `{path}` names no format DeckCraft writes ({}): give `format` or one of those extensions", f::WRITABLE_EXTENSIONS.join(", ")))?
+            .ok_or_else(|| {
+                format!(
+                    "export: `{path}` names no format DeckCraft writes ({}): give `format` or one of those extensions",
+                    f::WRITABLE_EXTENSIONS.join(", ")
+                )
+            })?
             .to_string(),
     };
     // (item 26, rule 1: outside 0.01–16 refused in words — it was clamped)
@@ -174,7 +191,10 @@ fn export(doc: &Presentation, current: usize, p: &Value) -> Result<Value, String
             let mut out = json!({"files": written, "slides": slides.len()});
             if scale < asked {
                 out["scale"] = json!(scale);
-                out["note"] = json!(format!("scale {asked} was lowered to {scale:.3}: the slide's longest side fits the largest picture the renderer draws ({} pixels)", deckcraft_render::MAX_SIDE));
+                out["note"] = json!(format!(
+                    "scale {asked} was lowered to {scale:.3}: the slide's longest side fits the largest picture the renderer draws ({} pixels)",
+                    deckcraft_render::MAX_SIDE
+                ));
             }
             Ok(out)
         }

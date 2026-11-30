@@ -91,7 +91,7 @@ impl Headless {
         let events = p.get("events").and_then(Value::as_array).ok_or("missing `events`")?;
         let base = p.get("mods").map(mods_from).unwrap_or_default();
         if self.session.active().is_none() {
-            return Err("no presentation open (use new_presentation first)".into());
+            return Err("no presentation open (use new or open first)".into());
         }
         let mut last = Value::Null;
         for e in events {
@@ -117,7 +117,10 @@ impl Headless {
         // (item 26, rule 1: outside 0.05–8 refused in words — it was clamped)
         let scale = match p.get("scale").filter(|v| !v.is_null()) {
             None => 1.0,
-            Some(v) => v.as_f64().filter(|s| s.is_finite() && (0.05..=8.0).contains(s)).ok_or_else(|| format!("render_slide: `scale` {v} is outside 0.05–8 (1 draws the slide at its size in points as pixels)"))?,
+            Some(v) => v
+                .as_f64()
+                .filter(|s| s.is_finite() && (0.05..=8.0).contains(s))
+                .ok_or_else(|| format!("render: `scale` {v} is outside 0.05–8 (1 draws the slide at its size in points as pixels)"))?,
         };
         let img = deckcraft_engine::render::render_slide(
             &st.doc,

@@ -112,27 +112,169 @@ fn elements_with_attrs(xml: &[u8], local: &str) -> Vec<BTreeMap<String, String>>
     out
 }
 
-/// `{namespace}local` → count, for every element of an XML part.
-fn inventory(xml: &[u8]) -> BTreeMap<String, usize> {
+/// An element of an XML part: `{namespace}local`, its local name, attributes (local name → value), children and text.
+struct Node {
+    key: String,
+    local: String,
+    attrs: Vec<(String, String)>,
+    children: Vec<Node>,
+    text: String,
+}
+
+impl Node {
+    fn attr(&self, k: &str) -> Option<&str> {
+        self.attrs.iter().find(|(a, _)| a == k).map(|(_, v)| v.as_str())
+    }
+    fn child(&self, local: &str) -> Option<&Node> {
+        self.children.iter().find(|c| c.local == local)
+    }
+    /// Every descendant's text, in order.
+    fn all_text(&self) -> String {
+        let mut s = self.text.clone();
+        for c in &self.children {
+            s.push_str(&c.all_text());
+        }
+        s
+    }
+}
+
+/// The part as a tree (its root's children; a part that does not parse gives what was read).
+fn tree(xml: &[u8]) -> Vec<Node> {
     let mut r = quick_xml::NsReader::from_reader(xml);
     let mut buf = Vec::new();
-    let mut out: BTreeMap<String, usize> = BTreeMap::new();
+    let mut stack: Vec<Node> = vec![Node { key: String::new(), local: String::new(), attrs: vec![], children: vec![], text: String::new() }];
+    let node = |ns: quick_xml::name::ResolveResult, e: &quick_xml::events::BytesStart| {
+        let uri = match ns {
+            quick_xml::name::ResolveResult::Bound(n) => String::from_utf8_lossy(n.as_ref()).into_owned(),
+            _ => String::new(),
+        };
+        let local = String::from_utf8_lossy(e.local_name().as_ref()).into_owned();
+        let attrs = e
+            .attributes()
+            .flatten()
+            .filter(|a| a.key.as_ref() != b"xmlns" && !a.key.as_ref().starts_with(b"xmlns:"))
+            .map(|a| (String::from_utf8_lossy(a.key.local_name().as_ref()).into_owned(), String::from_utf8_lossy(&a.value).into_owned()))
+            .collect();
+        Node { key: format!("{{{uri}}}{local}"), local, attrs, children: vec![], text: String::new() }
+    };
     loop {
         match r.read_resolved_event_into(&mut buf) {
-            Ok((ns, quick_xml::events::Event::Start(e) | quick_xml::events::Event::Empty(e))) => {
-                let uri = match ns {
-                    quick_xml::name::ResolveResult::Bound(n) => String::from_utf8_lossy(n.as_ref()).into_owned(),
-                    _ => String::new(),
-                };
-                let key = format!("{{{uri}}}{}", String::from_utf8_lossy(e.local_name().as_ref()));
-                *out.entry(key).or_default() += 1;
+            Ok((ns, quick_xml::events::Event::Start(e))) => {
+                let n = node(ns, &e);
+                stack.push(n);
+            }
+            Ok((ns, quick_xml::events::Event::Empty(e))) => {
+                let n = node(ns, &e);
+                if let Some(top) = stack.last_mut() {
+                    top.children.push(n);
+                }
+            }
+            Ok((_, quick_xml::events::Event::Text(t))) => {
+                // (only whether there is text, and what, matters here: entities are left as written)
+                if let Some(top) = stack.last_mut() {
+                    top.text.push_str(&String::from_utf8_lossy(&t));
+                }
+            }
+            Ok((_, quick_xml::events::Event::CData(t))) => {
+                if let Some(top) = stack.last_mut() {
+                    top.text.push_str(&String::from_utf8_lossy(&t));
+                }
+            }
+            Ok((_, quick_xml::events::Event::End(_))) => {
+                if stack.len() > 1
+                    && let Some(n) = stack.pop()
+                    && let Some(top) = stack.last_mut()
+                {
+                    top.children.push(n);
+                }
             }
             Ok((_, quick_xml::events::Event::Eof)) | Err(_) => break,
             _ => {}
         }
         buf.clear();
     }
+    while stack.len() > 1 {
+        if let Some(n) = stack.pop()
+            && let Some(top) = stack.last_mut()
+        {
+            top.children.push(n);
+        }
+    }
+    stack.pop().map(|r| r.children).unwrap_or_default()
+}
+
+/// PowerPoint's bookkeeping extensions (ids for co-authoring and revisions: `p14:creationId`, `p14:modId`, `a16:creationId`), which
+/// PowerPoint writes again on its next save; they hold nothing of the presentation.
+const BOOKKEEPING_EXTS: &[&str] =
+    &["{BB962C8B-B14F-4D97-AF65-F5344CB8AC3E}", "{D42A27DB-BD31-4B8C-83A1-F6EECF244321}", "{FF2B5EF4-FFF2-40B4-BE49-F238E27FC236}"];
+
+/// (item 29.8) An element whose absence means the same as it, so a save that leaves it out loses nothing: a bookkeeping extension
+/// (and a list of only those), a properties element with nothing in it (`<a:pPr/>`, `<a:rPr/>`, `<a:srcRect/>`, `<a:avLst/>`…), a
+/// text run with no text, "no warp" (`prstTxWarp textNoShape`), "no transition" (a `p:transition` with at most a speed), and an
+/// animation list with no animation (the timing root alone).
+fn neutral(n: &Node) -> bool {
+    let empty = n.attrs.is_empty() && n.children.is_empty() && n.text.trim().is_empty();
+    match n.local.as_str() {
+        "ext" => n.attr("uri").is_some_and(|u| BOOKKEEPING_EXTS.iter().any(|b| b.eq_ignore_ascii_case(u))),
+        "extLst" => n.children.iter().all(neutral),
+        "pPr" | "rPr" | "defRPr" | "defPPr" | "srcRect" | "avLst" | "lstStyle" => empty,
+        "r" if n.key.starts_with("{http://schemas.openxmlformats.org/drawingml/") => {
+            n.child("t").is_none_or(|t| t.all_text().is_empty()) && n.children.iter().all(|c| matches!(c.local.as_str(), "rPr" | "t"))
+        }
+        "prstTxWarp" => n.attr("prst") == Some("textNoShape") && n.children.iter().all(neutral),
+        "transition" => n.children.is_empty() && n.attrs.iter().all(|(k, _)| k == "spd"),
+        "timing" => {
+            // tnLst / par / cTn of the timing root, with nothing under it
+            let only_root = |tn: &Node| {
+                tn.children.len() == 1
+                    && tn.children[0].local == "par"
+                    && tn.children[0].children.len() == 1
+                    && tn.children[0].children[0].local == "cTn"
+                    && tn.children[0].children[0].children.is_empty()
+            };
+            n.children.len() == 1 && n.children[0].local == "tnLst" && only_root(&n.children[0])
+        }
+        _ => false,
+    }
+}
+
+/// `{namespace}local` → count, for every element of an XML part that is not [`neutral`] (nor inside one).
+fn inventory(xml: &[u8]) -> BTreeMap<String, usize> {
+    fn count(nodes: &[Node], out: &mut BTreeMap<String, usize>) {
+        for n in nodes {
+            if neutral(n) {
+                continue;
+            }
+            *out.entry(n.key.clone()).or_default() += 1;
+            count(&n.children, out);
+        }
+    }
+    let mut out = BTreeMap::new();
+    count(&tree(xml), &mut out);
     out
+}
+
+/// (item 29.8) A notes page with nothing on it: only its placeholders (the slide picture, an empty body, the number, date, header and
+/// footer). DeckCraft writes no such page, as PowerPoint makes one when its notes are opened, so its part and its relationships are
+/// not a loss. A notes page with any text or anything else on it is compared as every part is.
+fn empty_notes_page(name: &str, xml: &[u8]) -> bool {
+    if !name.to_ascii_lowercase().starts_with("ppt/notesslides/notesslide") || name.ends_with(".rels") {
+        return false;
+    }
+    let roots = tree(xml);
+    let Some(tree) = roots.iter().find(|n| n.local == "notes").and_then(|n| n.child("cSld")).and_then(|c| c.child("spTree")) else { return false };
+    tree.children.iter().all(|sh| match sh.local.as_str() {
+        "nvGrpSpPr" | "grpSpPr" | "extLst" => true,
+        "sp" => {
+            let ph = sh.child("nvSpPr").and_then(|n| n.child("nvPr")).and_then(|n| n.child("ph"));
+            match ph.map(|p| p.attr("type").unwrap_or("body")) {
+                Some("sldImg" | "sldNum" | "dt" | "hdr" | "ftr") => true,
+                Some("body") => sh.child("txBody").is_none_or(|t| t.all_text().trim().is_empty()),
+                _ => false,
+            }
+        }
+        _ => false,
+    })
 }
 
 /// Elements a reader can't see the loss of are left out of the comparison: the package's
@@ -167,6 +309,14 @@ pub fn compare_readers<A: Read + std::io::Seek, B: Read + std::io::Seek>(before:
             None => true,
         }
     });
+    // (item 29.8) a relationships part is not a loss of its own (its relationships are compared one by one below); nor is a notes
+    // page with nothing on it, with its relationships
+    let empty_notes: BTreeSet<String> = missing
+        .iter()
+        .filter(|m| a.get(*m).and_then(|p| p.xml.as_deref()).is_some_and(|x| empty_notes_page(m, x)))
+        .map(|m| m.to_ascii_lowercase())
+        .collect();
+    missing.retain(|m| !m.to_ascii_lowercase().ends_with(".rels") && !empty_notes.contains(&m.to_ascii_lowercase()));
     let rename: BTreeMap<String, String> = renamed.iter().map(|(x, y)| (x.to_ascii_lowercase(), y.to_ascii_lowercase())).collect();
     let after_name = |n: &str| -> String {
         let l = n.to_ascii_lowercase();
@@ -205,7 +355,11 @@ pub fn compare_readers<A: Read + std::io::Seek, B: Read + std::io::Seek>(before:
     };
     let ra = rels_of(&a, &after_name);
     let rb = rels_of(&b, &|n: &str| n.to_ascii_lowercase());
-    let missing_rels: Vec<String> = ra.difference(&rb).map(|(s, t, x)| format!("{s} -> {x} ({t})")).collect();
+    let missing_rels: Vec<String> = ra
+        .difference(&rb)
+        .filter(|(s, _, x)| !empty_notes.contains(s) && !empty_notes.contains(x))
+        .map(|(s, t, x)| format!("{s} -> {x} ({t})"))
+        .collect();
     // Content types of parts kept.
     let types = |m: &BTreeMap<String, PartInfo>| -> (BTreeMap<String, String>, BTreeMap<String, String>) {
         let ct = m.get("[Content_Types].xml").and_then(|p| p.xml.as_deref()).unwrap_or(&[]);
@@ -320,5 +474,94 @@ mod tests {
         assert_eq!(r["changedBinaryParts"], json!(["doc/pic.png"]));
         assert!(r["problems"].to_string().contains("{urn:m}a 2->1"), "{r}");
         assert!(compare(b"not a zip", &lossy).is_err());
+    }
+
+    /// (item 29.8) What a save leaves out that means nothing is not a loss; the same kinds of thing holding something are.
+    #[test]
+    fn what_a_save_leaves_out_that_means_nothing_is_not_a_loss() {
+        let ct: &[u8] = br#"<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="xml" ContentType="application/xml"/></Types>"#;
+        const NS: &str =
+            r#"xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main""#;
+        let slide = |body: &str| format!(r#"<p:sld {NS}><p:cSld><p:spTree>{body}</p:spTree></p:cSld></p:sld>"#);
+        let sp = |txt: &str| {
+            let body = if txt.starts_with("<a:bodyPr>") { String::new() } else { "<a:bodyPr/>".to_string() };
+            format!(r#"<p:sp><p:txBody>{body}{txt}</p:txBody></p:sp>"#)
+        };
+        let notes = |body_text: &str| {
+            format!(
+                r#"<p:notes {NS}><p:cSld><p:spTree><p:nvGrpSpPr/><p:grpSpPr/><p:sp><p:nvSpPr><p:nvPr><p:ph type="sldImg"/></p:nvPr></p:nvSpPr></p:sp><p:sp><p:nvSpPr><p:nvPr><p:ph type="body" idx="1"/></p:nvPr></p:nvSpPr><p:txBody><a:p>{body_text}</a:p></p:txBody></p:sp><p:sp><p:nvSpPr><p:nvPr><p:ph type="sldNum" idx="5"/></p:nvPr></p:nvSpPr><p:txBody><a:p><a:fld type="slidenum"><a:t>3</a:t></a:fld></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:notes>"#
+            )
+        };
+        let rels = br#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://x/notesSlide" Target="../notesSlides/notesSlide1.xml"/></Relationships>"#;
+        let notes_rels = br#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://x/slide" Target="../slides/slide1.xml"/></Relationships>"#;
+        let kept = slide(&sp(r#"<a:p><a:r><a:rPr lang="en-US"/><a:t>Hello</a:t></a:r></a:p>"#));
+        let check = |before_slide: &str, before_notes: Option<&str>| {
+            let mut parts: Vec<(&str, Vec<u8>)> =
+                vec![("[Content_Types].xml", ct.to_vec()), ("ppt/slides/slide1.xml", before_slide.as_bytes().to_vec())];
+            if let Some(n) = before_notes {
+                parts.push(("ppt/slides/_rels/slide1.xml.rels", rels.to_vec()));
+                parts.push(("ppt/notesSlides/notesSlide1.xml", n.as_bytes().to_vec()));
+                parts.push(("ppt/notesSlides/_rels/notesSlide1.xml.rels", notes_rels.to_vec()));
+            }
+            let before = package(&parts.iter().map(|(n, b)| (*n, b.as_slice())).collect::<Vec<_>>());
+            let after = package(&[("[Content_Types].xml", ct), ("ppt/slides/slide1.xml", kept.as_bytes())]);
+            compare(&before, &after).unwrap()
+        };
+        // nothing lost
+        for (what, body) in [
+            (
+                "bookkeeping ids",
+                r#"<a:p><a:r><a:rPr lang="en-US"/><a:t>Hello</a:t></a:r></a:p><p:extLst><p:ext uri="{BB962C8B-B14F-4D97-AF65-F5344CB8AC3E}"><p14:creationId xmlns:p14="urn:p14" val="1"/></p:ext></p:extLst>"#,
+            ),
+            ("empty properties", r#"<a:lstStyle/><a:p><a:pPr/><a:r><a:rPr lang="en-US"/><a:t>Hello</a:t></a:r></a:p>"#),
+            (
+                "an empty run",
+                r#"<a:p><a:r><a:rPr lang="en-US"/><a:t>Hello</a:t></a:r><a:r><a:rPr lang="en-US" b="1"><a:solidFill><a:schemeClr val="tx1"/></a:solidFill></a:rPr><a:t></a:t></a:r></a:p>"#,
+            ),
+            (
+                "no warp",
+                r#"<a:bodyPr><a:prstTxWarp prst="textNoShape"><a:avLst/></a:prstTxWarp></a:bodyPr><a:p><a:r><a:rPr lang="en-US"/><a:t>Hello</a:t></a:r></a:p>"#,
+            ),
+        ] {
+            let r = check(&slide(&sp(body)), None);
+            assert_eq!(r["lossless"], true, "{what}: {r}");
+        }
+        let no_transition = kept.replace("</p:sld>", r#"<p:transition spd="slow"/><p:timing><p:tnLst><p:par><p:cTn id="1" dur="indefinite" nodeType="tmRoot"/></p:par></p:tnLst></p:timing></p:sld>"#);
+        assert_eq!(check(&no_transition, None)["lossless"], true, "no transition, no animation");
+        let r = check(&kept, Some(&notes("")));
+        assert_eq!(r["lossless"], true, "an empty notes page and its relationships: {r}");
+        // a loss
+        for (what, body, says) in [
+            (
+                "another extension",
+                r#"<a:p><a:r><a:rPr lang="en-US"/><a:t>Hello</a:t></a:r></a:p><p:extLst><p:ext uri="{C183D7F6-B498-43B3-948B-1728B52AA6E4}"><x:y xmlns:x="urn:x"/></p:ext></p:extLst>"#,
+                "ext",
+            ),
+            ("a level", r#"<a:p><a:pPr lvl="1"/><a:r><a:rPr lang="en-US"/><a:t>Hello</a:t></a:r></a:p>"#, "pPr"),
+            (
+                "a run with text",
+                r#"<a:p><a:r><a:rPr lang="en-US"/><a:t>Hello</a:t></a:r><a:r><a:rPr lang="en-US"/><a:t> world</a:t></a:r></a:p>"#,
+                "}r 2->1",
+            ),
+            (
+                "a warp",
+                r#"<a:bodyPr><a:prstTxWarp prst="textArchUp"><a:avLst/></a:prstTxWarp></a:bodyPr><a:p><a:r><a:rPr lang="en-US"/><a:t>Hello</a:t></a:r></a:p>"#,
+                "prstTxWarp",
+            ),
+        ] {
+            let r = check(&slide(&sp(body)), None);
+            assert!(r["problems"].to_string().contains(says), "{what}: {r}");
+        }
+        let fade = kept.replace("</p:sld>", r#"<p:transition><p:fade/></p:transition></p:sld>"#);
+        assert!(check(&fade, None)["problems"].to_string().contains("transition"));
+        let anim = kept.replace(
+            "</p:sld>",
+            r#"<p:timing><p:tnLst><p:par><p:cTn id="1" nodeType="tmRoot"><p:childTnLst><p:seq><p:cTn id="2"/></p:seq></p:childTnLst></p:cTn></p:par></p:tnLst></p:timing></p:sld>"#,
+        );
+        assert!(check(&anim, None)["problems"].to_string().contains("timing"));
+        let r = check(&kept, Some(&notes("<a:r><a:t>Say this</a:t></a:r>")));
+        assert!(r["problems"].to_string().contains("missing part ppt/notesSlides/notesSlide1.xml"), "a notes page with text: {r}");
+        assert!(r["problems"].to_string().contains("missing relationship"), "{r}");
+        assert!(!r["problems"].to_string().contains(".rels"), "a relationships part is not reported on its own: {r}");
     }
 }

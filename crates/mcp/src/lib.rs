@@ -19,6 +19,7 @@ pub mod answer_cap;
 mod autosave;
 mod backend;
 mod checkpoint;
+mod commands;
 pub mod contract;
 mod headless;
 mod jobs;

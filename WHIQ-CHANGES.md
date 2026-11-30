@@ -720,3 +720,56 @@ WordCraft, where a heartbeat at 0 s went out with a quick call's answer and the 
 it as a progress of a call it no longer knew ("Received a progress notification for an unknown token"). Here the ticker had not
 been seen to do it (the contract test `a_quick_call_gets_no_progress_with_its_answer` passes with or without the change). A note for a counted step is still sent when the step is done, so one sent just before an answer can still be logged that way;
 the platform reads such a note as the engine being alive (its liveness check, craftSupervisor.ts).
+
+## Item 29.8: fourteen tools, every other action a command (2026-11-30)
+
+The owner's tests on the tools (White Hat IQ ledger item 29.8, `docs/ITEM29-OFFICE-CRAFT-TOOLS.md` in the platform): 43 tools became 14
+for the agent — `list_commands`, `execute`, `batch`, `new`, `open`, `save`, `close`, `build_deck`, `inspect`, `export_markdown`,
+`render`, `server_status`, `job_status`, `cancel` — and two for the platform, marked `_meta["whiq/audience"] = "platform"`:
+`render_preview` and `evict`. `pointer`, `select_tool`, `key`, `type_text` (with `screenshot`, `call_app`) are listed with the desktop
+app only: headless nobody sees them, and the commands do the same work.
+
+- **Names.** `new_presentation`, `open_presentation`, `close_presentation`, `run_command`, `render_slide` are `new`, `open`, `close`,
+  `execute`, `render`; `inspect_document` and `inspect_slide` are `inspect` (`slide` for one slide's shapes); `save_presentation` and
+  `export` are `save`. Errors, job records and notes name them so; no old name is kept (short aliases: `status`, `job(s)`, `stop`,
+  `commands`, `run`, `load`, `open_file`, `save_as`, `save_file`, `new_deck`, `open_deck`, `save_deck`, `build`).
+- **save**: .pptx, .potx, .ppsx and .deckcraft save the presentation (it is on that file after); any other format writes a copy and the
+  presentation stays on its file — png / jpeg (a slide or every slide), pdf, gif, outline — with the export's jobs and stages for a
+  large deck. An extension DeckCraft does not write is refused in words (it was saved as .deckcraft). A copy-only argument on a save
+  is said in `warnings`. A copy in a native format is the command `file.export`. **new** takes `template` and `size` (file.new's).
+- **Removed, the command does it**: find_text `text.find` (each match's shape name, each paragraph once), replace_text
+  `text.replace`, set_text `text.set`, set_notes `slide.notes`, add_slide `slide.new`, go_to_slide `slide.go`, insert_chart
+  `insert.chart`, select `edit.select`, add_overlays `picture.overlay`, adopt_template `design.adoptTemplate`, edit_chart
+  `chart.type` / `chart.data` / `chart.options`; delete_shapes `edit.delete` (an empty `ids` refused; the answer names the shapes),
+  delete_slides `slide.delete {indices}` (last first; any entry that is not an index refuses all), set_bounds `shape.sizePosition` (a
+  shape not on the slide refused; a picture keeps its aspect ratio unless `lockAspect: false`, each picture's answer says which side
+  followed), add_shape `shape.insert` (`fill`, `line`), add_text_box `insert.textBox` (`size`, `color`, `align`), insert_picture
+  `insert.picture` (`x`, `y`, `w`, `h` or `rect`, the aspect rule), insert_table `insert.table` (`data`, now in its summary), and
+  format_shape the new command `format.shape` (fill, outline and text formats in one step, listed by `list_commands`). A step of
+  several commands is whole: one that fails leaves the presentation as it was. The types the tools checked are checked on these
+  commands (a number sent as text, a flag as a word, an index below 0 refused in words). `list_jobs` is `job_status` without a
+  job_id; `roundtrip_check` is `open`'s.
+- **execute** takes `slide` (made current first, as a batch step does); **batch** takes commands only (`{command, params, slide}`):
+  every step's command is known, and none is a lifecycle command, before any runs.
+- **Lifecycle.** `file.new`, `file.open`, `file.openBytes`, `file.save`, `file.saveAs`, `file.saveTemplate`, `file.close`,
+  `deck.build` are refused by `execute` and in a batch, naming the tool that does it.
+- **A command that only reads** (the engine's query commands: `text.find`, `slide.inspect`, `shape.inspect`…) pages a long answer by
+  size (`continue_from`), as the read tools did, not the list rule of a call that changes something (25 shown, the rest in a file).
+- **`documents_touched`** on every answer that opened, closed, saved or changed a presentation: `{opened, closed, saved: [{document,
+  path}], changed}`, from each presentation's content and save count before and after the call (the engine counts saves:
+  `DocState::saves`). The open job's result carries it too. The platform tracks presentations from it.
+- **`would_drop`** (owner, D2 A): `open` of a .pptx, .potx or .ppsx says what a save would drop and how to proceed; nothing when
+  nothing would (an open that runs as a job checks on its own thread, and the job's result says it). The check reads as not lost what
+  a save leaves out that means nothing: a notes page with nothing on it (with its relationships), a relationships part (its
+  relationships are compared one by one), PowerPoint's revision ids (`p14:creationId`, `p14:modId`, `a16:creationId`), a properties
+  element with nothing in it, a text run with no text, "no warp", "no transition", an animation list with no animation. Measured on
+  31 real files (Apache POI's test decks, LibreOffice and python-pptx templates, the platform's fixture): 26 open with nothing to
+  drop; the 5 others each lose something real — a shape's locks, an animation re-expressed as a fade, bullets' "follow the text"
+  overrides, text effects, ActiveX controls and macros, a macro hyperlink, a Mac-only vector copy of a picture — and say so.
+- **Engine.** `check_params` read an open list of values ("rect|roundRect|… (see shape.presets)") and one with a type in it
+  ("string|null", "n|null") as a closed set: `shape.insert {preset: "line"}` and `chart.options {title: "Q3"}` were refused
+  (the tools that called them skipped the check). Both are taken now; a closed list still refuses.
+- Tests: `tests::every_answer_names_the_presentations_it_touched`, `open_says_what_a_save_would_drop`,
+  `the_commands_do_what_the_tools_they_replaced_did`, `a_command_that_only_reads_pages_like_a_read`,
+  `roundtrip::what_a_save_leaves_out_that_means_nothing_is_not_a_loss`, `cmd::tests::an_open_list_of_values_takes_any_and_a_closed_one_refuses`,
+  contract `open_says_what_a_save_would_drop`; every earlier test rewritten to the tools and commands above, its assertions kept.

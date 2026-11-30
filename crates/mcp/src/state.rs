@@ -147,7 +147,7 @@ impl JobState {
 /// Long work running off the protocol loop.
 pub struct Job {
     pub id: String,
-    /// The tool the job runs (`open_presentation`, `export`, or any tool a call ran as a job).
+    /// The tool the job runs (`open`, `save` for a copy, or any tool a call ran as a job).
     pub tool: String,
     pub kind: String,
     pub detail: String,
@@ -161,6 +161,8 @@ pub struct Job {
     pub pictures: Vec<Value>,
     /// An `open` job's parsed file, waiting for the worker to add it to the session.
     pub pending_open: Option<deckcraft_engine::cmd::file::LoadedFile>,
+    /// (item 29.8) what the open job found a save would drop (`would_drop` / `save_check`), added to its result.
+    pub open_check: Option<Value>,
     /// Progress and cancellation shared with the job's thread.
     pub task: std::sync::Arc<deckcraft_engine::task::Task>,
 }
@@ -176,7 +178,7 @@ impl Job {
         }
     }
 
-    /// The job in the shape every craft app reports (`job_status`, `list_jobs`, `server_status`):
+    /// The job in the shape every craft app reports (`job_status`, `server_status`):
     /// `{job_id, tool, status, elapsed_ms, progress, stage, steps, stages}`, `retry_after_ms`
     /// while it runs, then `result` or `error`.
     pub fn to_value(&self) -> Value {
@@ -296,8 +298,8 @@ impl Shared {
     // Jobs.
     pub fn new_job(&self, kind: &str, detail: &str) -> String {
         let tool = match kind {
-            "open" => "open_presentation",
-            "export" => "export",
+            "open" => "open",
+            "export" => "save",
             other => other,
         };
         self.new_job_for(tool, kind, detail, deckcraft_engine::task::Task::new())
@@ -319,6 +321,7 @@ impl Shared {
             result: None,
             error: None,
             pending_open: None,
+            open_check: None,
             task,
         };
         let mut jobs = lock(&self.jobs);
@@ -327,7 +330,9 @@ impl Shared {
         // AGREED LIMIT (owner, 2026-11-28): 200 jobs — once 200 are kept, the oldest finished one is let go to make room — why: item 26 rule 5, "Timers, memory, and safety - agreed" — arbitrary by agreement (a bound on the server's memory).
         while jobs.len() >= 200 {
             let number = |k: &str| k.rsplit('-').next().and_then(|n| n.parse::<u64>().ok()).unwrap_or(u64::MAX);
-            let Some(old) = jobs.iter().filter(|(_, j)| j.state != JobState::Running).min_by_key(|(k, _)| number(k)).map(|(k, _)| k.clone()) else { break };
+            let Some(old) = jobs.iter().filter(|(_, j)| j.state != JobState::Running).min_by_key(|(k, _)| number(k)).map(|(k, _)| k.clone()) else {
+                break;
+            };
             jobs.remove(&old);
         }
         jobs.insert(id.clone(), job);
@@ -432,14 +437,15 @@ impl Shared {
             .map(|j| (j.id.clone(), j.effective_progress(), j.started.elapsed().as_millis() as u64))
     }
     /// Parsed files waiting to be added to the session.
-    pub fn take_pending_opens(&self) -> Vec<(String, deckcraft_engine::cmd::file::LoadedFile)> {
+    pub fn take_pending_opens(&self) -> Vec<(String, deckcraft_engine::cmd::file::LoadedFile, Option<Value>)> {
         let mut jobs = lock(&self.jobs);
-        jobs.values_mut().filter_map(|j| j.pending_open.take().map(|f| (j.id.clone(), f))).collect()
+        jobs.values_mut().filter_map(|j| j.pending_open.take().map(|f| (j.id.clone(), f, j.open_check.take()))).collect()
     }
-    pub fn set_pending_open(&self, id: &str, f: deckcraft_engine::cmd::file::LoadedFile) {
+    pub fn set_pending_open(&self, id: &str, f: deckcraft_engine::cmd::file::LoadedFile, check: Value) {
         self.with_job(id, |j| {
             j.progress = 0.95;
             j.pending_open = Some(f);
+            j.open_check = Some(check);
         });
     }
     pub fn has_pending_opens(&self) -> bool {

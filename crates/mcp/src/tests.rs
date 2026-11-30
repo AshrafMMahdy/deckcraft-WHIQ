@@ -26,8 +26,31 @@ fn handshake_and_tool_list() {
     assert_eq!(r["result"]["serverInfo"]["name"], "deckcraft");
     let tools = call(&mut s, 2, "tools/list", json!({}));
     let names: Vec<&str> = tools["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
-    for n in ["run_command", "render_slide", "add_slide", "add_shape", "pointer", "inspect_slide"] {
-        assert!(names.contains(&n), "{n}");
+    // (item 29.8) the fourteen tools an agent is given, then the platform's two, in this order
+    assert_eq!(
+        names,
+        [
+            "list_commands",
+            "execute",
+            "batch",
+            "new",
+            "open",
+            "save",
+            "close",
+            "build_deck",
+            "inspect",
+            "export_markdown",
+            "render",
+            "server_status",
+            "job_status",
+            "cancel",
+            "render_preview",
+            "evict"
+        ]
+    );
+    for t in tools["result"]["tools"].as_array().unwrap() {
+        let platform = t["name"] == "render_preview" || t["name"] == "evict";
+        assert_eq!(t["_meta"]["whiq/audience"] == "platform", platform, "{t}");
     }
     // Garbage never panics.
     assert!(s.handle_line("not json").is_some());
@@ -37,26 +60,38 @@ fn handshake_and_tool_list() {
 #[test]
 fn agent_builds_a_deck() {
     let mut s = Server::new(Box::new(Headless::new()));
-    tool(&mut s, "new_presentation", json!({"theme": "Harbor"}));
-    let doc = tool(&mut s, "inspect_document", json!({}));
+    tool(&mut s, "new", json!({"theme": "Harbor"}));
+    let doc = tool(&mut s, "inspect", json!({}));
     let title_id = {
-        let sl = tool(&mut s, "inspect_slide", json!({}));
+        let sl = tool(&mut s, "execute", json!({"command": "slide.inspect", "params": {}}));
         sl["shapes"][0]["id"].as_u64().unwrap()
     };
     let _ = doc;
-    tool(&mut s, "set_text", json!({"id": title_id, "text": "Quarterly Review"}));
-    tool(&mut s, "add_slide", json!({"layout": "titleAndContent", "title": "Highlights", "body": "Revenue up\n\tNew markets\nCosts down"}));
-    let shape = tool(&mut s, "add_shape", json!({"preset": "roundRect", "x": 600, "y": 300, "w": 200, "h": 100, "text": "Goal", "fill": "accent2"}));
+    tool(&mut s, "execute", json!({"command": "text.set", "params": {"id": title_id, "text": "Quarterly Review"}}));
+    tool(
+        &mut s,
+        "execute",
+        json!({"command": "slide.new", "params": {"layout": "titleAndContent", "title": "Highlights", "body": "Revenue up\n\tNew markets\nCosts down"}}),
+    );
+    let shape = tool(
+        &mut s,
+        "execute",
+        json!({"command": "shape.insert", "params": {"preset": "roundRect", "rect": [600, 300, 200, 100], "text": "Goal", "fill": "accent2"}}),
+    );
     let sid = shape["id"].as_u64().unwrap();
-    tool(&mut s, "run_command", json!({"command": "shape.rotate", "params": {"id": sid, "deg": 10}}));
+    tool(&mut s, "execute", json!({"command": "shape.rotate", "params": {"id": sid, "deg": 10}}));
     // Drag the shape with the pointer.
     tool(
         &mut s,
         "pointer",
         json!({"events": [{"kind": "down", "x": 700, "y": 350}, {"kind": "drag", "x": 650, "y": 330}, {"kind": "up", "x": 650, "y": 330}]}),
     );
-    tool(&mut s, "insert_chart", json!({"type": "pie", "categories": ["A", "B"], "series": [{"name": "S", "values": [3, 5]}]}));
-    let sl = tool(&mut s, "inspect_slide", json!({}));
+    tool(
+        &mut s,
+        "execute",
+        json!({"command": "insert.chart", "params": {"type": "pie", "categories": ["A", "B"], "series": [{"name": "S", "values": [3, 5]}]}}),
+    );
+    let sl = tool(&mut s, "execute", json!({"command": "slide.inspect", "params": {}}));
     assert_eq!(sl["title"], "Highlights");
     let shapes = sl["shapes"].as_array().unwrap();
     let goal = shapes.iter().find(|x| x["id"].as_u64() == Some(sid)).unwrap();
@@ -64,39 +99,40 @@ fn agent_builds_a_deck() {
     assert_eq!(goal["rotation"], 10.0);
     assert!(goal["box"][0].as_f64().unwrap() < 600.0, "moved left: {goal}");
     assert!(shapes.iter().any(|x| x["kind"] == "chart"));
-    let doc = tool(&mut s, "inspect_document", json!({}));
+    let doc = tool(&mut s, "inspect", json!({}));
     assert_eq!(doc["slides"].as_array().unwrap().len(), 2);
     assert_eq!(doc["theme"], "Harbor");
     // Look at it.
-    let r = call(&mut s, 10, "tools/call", json!({"name": "render_slide", "arguments": {"scale": 0.25}}));
+    let r = call(&mut s, 10, "tools/call", json!({"name": "render", "arguments": {"scale": 0.25}}));
     assert_eq!(r["result"]["content"][0]["type"], "image");
     // Keyboard: select the shape, delete it, undo.
-    tool(&mut s, "select", json!({"ids": [sid]}));
+    tool(&mut s, "execute", json!({"command": "edit.select", "params": {"ids": [sid]}}));
     tool(&mut s, "key", json!({"key": "Delete"}));
-    let n1 = tool(&mut s, "inspect_slide", json!({}))["shapes"].as_array().unwrap().len();
+    let n1 = tool(&mut s, "execute", json!({"command": "slide.inspect", "params": {}}))["shapes"].as_array().unwrap().len();
     tool(&mut s, "key", json!({"key": "z", "mods": {"cmd": true}}));
-    let n2 = tool(&mut s, "inspect_slide", json!({}))["shapes"].as_array().unwrap().len();
+    let n2 = tool(&mut s, "execute", json!({"command": "slide.inspect", "params": {}}))["shapes"].as_array().unwrap().len();
     assert_eq!(n2, n1 + 1);
 }
 
 #[test]
 fn set_text_unknown_id_is_error() {
     let mut s = Server::new(Box::new(Headless::new()));
-    tool(&mut s, "new_presentation", json!({"theme": "Harbor"}));
-    let title_id = tool(&mut s, "inspect_slide", json!({}))["shapes"][0]["id"].as_u64().unwrap();
-    tool(&mut s, "select", json!({"ids": [title_id]}));
+    tool(&mut s, "new", json!({"theme": "Harbor"}));
+    let title_id = tool(&mut s, "execute", json!({"command": "slide.inspect", "params": {}}))["shapes"][0]["id"].as_u64().unwrap();
+    tool(&mut s, "execute", json!({"command": "edit.select", "params": {"ids": [title_id]}}));
     // -1 and 2^32 are not shape ids; they must not fall back to the selection.
     for bad in [json!(999999), json!(-1), json!(4294967296u64)] {
-        let r = call(&mut s, 1, "tools/call", json!({"name": "set_text", "arguments": {"id": bad, "text": "x"}}));
+        let r = call(&mut s, 1, "tools/call", json!({"name": "execute", "arguments": {"command": "text.set", "params": {"id": bad, "text": "x"}}}));
         assert_eq!(r["result"]["isError"], true, "{bad}: {r}");
     }
     // A real id, and a just-created shape, still work; omitting id still uses the selection.
-    tool(&mut s, "set_text", json!({"id": title_id, "text": "Real"}));
-    let sid = tool(&mut s, "add_shape", json!({"preset": "rect", "x": 10, "y": 10, "w": 50, "h": 50}))["id"].as_u64().unwrap();
-    tool(&mut s, "set_text", json!({"id": sid, "text": "Fresh"}));
-    tool(&mut s, "select", json!({"ids": [title_id]}));
-    tool(&mut s, "set_text", json!({"text": "Selected"}));
-    let sl = tool(&mut s, "inspect_slide", json!({}));
+    tool(&mut s, "execute", json!({"command": "text.set", "params": {"id": title_id, "text": "Real"}}));
+    let sid =
+        tool(&mut s, "execute", json!({"command": "shape.insert", "params": {"preset": "rect", "rect": [10, 10, 50, 50]}}))["id"].as_u64().unwrap();
+    tool(&mut s, "execute", json!({"command": "text.set", "params": {"id": sid, "text": "Fresh"}}));
+    tool(&mut s, "execute", json!({"command": "edit.select", "params": {"ids": [title_id]}}));
+    tool(&mut s, "execute", json!({"command": "text.set", "params": {"text": "Selected"}}));
+    let sl = tool(&mut s, "execute", json!({"command": "slide.inspect", "params": {}}));
     let text_of = |id: u64| sl["shapes"].as_array().unwrap().iter().find(|x| x["id"].as_u64() == Some(id)).unwrap()["text"].clone();
     assert_eq!(text_of(sid), "Fresh");
     assert_eq!(text_of(title_id), "Selected");
@@ -105,19 +141,19 @@ fn set_text_unknown_id_is_error() {
 #[test]
 fn invalid_id_never_falls_back_to_selection() {
     let mut s = Server::new(Box::new(Headless::new()));
-    tool(&mut s, "new_presentation", json!({"theme": "Harbor"}));
-    let title_id = tool(&mut s, "inspect_slide", json!({}))["shapes"][0]["id"].as_u64().unwrap();
-    tool(&mut s, "select", json!({"ids": [title_id]}));
+    tool(&mut s, "new", json!({"theme": "Harbor"}));
+    let title_id = tool(&mut s, "execute", json!({"command": "slide.inspect", "params": {}}))["shapes"][0]["id"].as_u64().unwrap();
+    tool(&mut s, "execute", json!({"command": "edit.select", "params": {"ids": [title_id]}}));
     for cmd in ["text.edit", "text.get", "shape.inspect", "table.selectCells", "arrange.reorder"] {
         for bad in [json!(-1), json!(1.5), json!("7"), json!(4294967296u64)] {
-            let r = call(&mut s, 1, "tools/call", json!({"name": "run_command", "arguments": {"command": cmd, "params": {"id": bad, "index": 0}}}));
+            let r = call(&mut s, 1, "tools/call", json!({"name": "execute", "arguments": {"command": cmd, "params": {"id": bad, "index": 0}}}));
             assert_eq!(r["result"]["isError"], true, "{cmd} {bad}: {r}");
         }
     }
     // Absent id still means the selection, and a real id still works.
-    tool(&mut s, "run_command", json!({"command": "text.get", "params": {}}));
-    tool(&mut s, "run_command", json!({"command": "text.get", "params": {"id": title_id}}));
-    tool(&mut s, "run_command", json!({"command": "shape.inspect", "params": {"id": title_id}}));
+    tool(&mut s, "execute", json!({"command": "text.get", "params": {}}));
+    tool(&mut s, "execute", json!({"command": "text.get", "params": {"id": title_id}}));
+    tool(&mut s, "execute", json!({"command": "shape.inspect", "params": {"id": title_id}}));
 }
 
 /// WHIQ contract §5: arguments outside the schema are a warning on a successful call, not a
@@ -125,34 +161,48 @@ fn invalid_id_never_falls_back_to_selection() {
 #[test]
 fn unknown_tool_arguments_are_warnings() {
     let mut s = Server::new(Box::new(Headless::new()));
-    tool(&mut s, "new_presentation", json!({}));
+    tool(&mut s, "new", json!({}));
     let charts = |v: &Value| v["shapes"].as_array().unwrap().iter().filter(|sh| sh["kind"] == "chart").count();
-    let before = charts(&tool(&mut s, "inspect_slide", json!({})));
-    let r = call(&mut s, 2, "tools/call", json!({"name": "insert_chart", "arguments": {"type": "column", "data": [["x", "A"], ["q1", 1]]}}));
+    let before = charts(&tool(&mut s, "execute", json!({"command": "slide.inspect", "params": {}})));
+    let r = call(
+        &mut s,
+        2,
+        "tools/call",
+        json!({"name": "execute", "arguments": {"command": "insert.chart", "params": {"type": "column", "data": [["x", "A"], ["q1", 1]]}}}),
+    );
     assert_eq!(r["result"]["isError"], false, "{r}");
+    // a parameter the command does not read is said (the command's own check)
     let warnings = r["result"]["structuredContent"]["warnings"].as_array().unwrap();
     let w = warnings[0].as_str().unwrap();
-    assert!(w.contains("unknown argument `data`") && w.contains("categories") && w.contains("series"), "{w}");
-    assert_eq!(charts(&tool(&mut s, "inspect_slide", json!({}))), before + 1);
+    assert!(w.contains("unknown param `data`") && w.contains("categories") && w.contains("series"), "{w}");
+    assert_eq!(charts(&tool(&mut s, "execute", json!({"command": "slide.inspect", "params": {}}))), before + 1);
     let r = call(&mut s, 3, "tools/call", json!({"name": "list_commands", "arguments": {"query": "theme", "limit": 1}}));
     assert_eq!(r["result"]["isError"], false, "{r}");
     assert!(r["result"]["structuredContent"]["warnings"].to_string().contains("query"), "{r}");
     assert_eq!(r["result"]["structuredContent"]["result"].as_array().unwrap().len(), 1, "limit is honoured");
     // The command's own parameters stay inside `params`.
-    tool(&mut s, "run_command", json!({"command": "slide.new", "params": {"layout": "blank"}}));
+    tool(&mut s, "execute", json!({"command": "slide.new", "params": {"layout": "blank"}}));
     let tools = call(&mut s, 4, "tools/list", json!({}));
-    let chart = tools["result"]["tools"].as_array().unwrap().iter().find(|t| t["name"] == "insert_chart").unwrap();
-    assert_eq!(chart["inputSchema"]["additionalProperties"], false);
+    let execute = tools["result"]["tools"].as_array().unwrap().iter().find(|t| t["name"] == "execute").unwrap();
+    assert_eq!(execute["inputSchema"]["additionalProperties"], false);
+    let r = call(&mut s, 5, "tools/call", json!({"name": "inspect", "arguments": {"slides": 1}}));
+    assert_eq!(r["result"]["isError"], false, "{r}");
+    assert!(r["result"]["structuredContent"]["warnings"].to_string().contains("slides"), "an argument the tool does not take is said: {r}");
 }
 
 #[test]
 fn errors_are_reported_not_panics() {
     let mut s = Server::new(Box::new(Headless::new()));
-    let r = call(&mut s, 1, "tools/call", json!({"name": "run_command", "arguments": {"command": "no.such"}}));
+    let r = call(&mut s, 1, "tools/call", json!({"name": "execute", "arguments": {"command": "no.such"}}));
     assert_eq!(r["result"]["isError"], true);
     let r = call(&mut s, 2, "tools/call", json!({"name": "screenshot", "arguments": {}}));
     assert_eq!(r["result"]["isError"], true);
-    let r = call(&mut s, 3, "tools/call", json!({"name": "add_shape", "arguments": {"preset": "rect"}}));
+    let r = call(
+        &mut s,
+        3,
+        "tools/call",
+        json!({"name": "execute", "arguments": {"command": "shape.insert", "params": {"preset": "nosuchshape", "rect": [0, 0, 10, 10]}}}),
+    );
     assert_eq!(r["result"]["isError"], true);
 }
 
@@ -176,7 +226,7 @@ impl crate::backend::Backend for FakeApp {
 /// from `tools::DESKTOP_ONLY`, so a tool left out of it fails this test.
 #[test]
 fn desktop_only_tools_are_listed_only_with_the_app() {
-    let hidden = ["screenshot", "call_app"];
+    let hidden = ["pointer", "select_tool", "key", "type_text", "screenshot", "call_app"];
     let names = |s: &mut Server| -> Vec<String> {
         let r = call(s, 1, "tools/list", json!({}));
         r["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap().to_string()).collect()
@@ -202,8 +252,8 @@ fn desktop_only_tools_are_listed_only_with_the_app() {
         }
         let reads = n == "screenshot";
         assert_eq!(t["annotations"]["readOnlyHint"], reads, "{n}");
-        assert_eq!(t["annotations"]["destructiveHint"], !reads, "{n}");
-        if reads {
+        assert_eq!(t["annotations"]["destructiveHint"], !reads && n != "select_tool", "{n}");
+        if reads || n == "select_tool" {
             assert_eq!(t["annotations"]["idempotentHint"], true, "{n}");
         }
         assert!(t["inputSchema"]["properties"]["caller"].is_object(), "{n} takes caller");
@@ -211,20 +261,20 @@ fn desktop_only_tools_are_listed_only_with_the_app() {
 }
 
 fn current_slide_title(s: &mut Server) -> Value {
-    tool(s, "inspect_slide", json!({}))["title"].clone()
+    tool(s, "execute", json!({"command": "slide.inspect", "params": {}}))["title"].clone()
 }
 
 #[test]
 fn go_to_slide_out_of_range_is_error() {
     let mut s = Server::new(Box::new(Headless::new()));
-    tool(&mut s, "new_presentation", json!({"theme": "Harbor"}));
-    tool(&mut s, "add_slide", json!({"layout": "titleAndContent", "title": "Second", "body": "x"}));
+    tool(&mut s, "new", json!({"theme": "Harbor"}));
+    tool(&mut s, "execute", json!({"command": "slide.new", "params": {"layout": "titleAndContent", "title": "Second", "body": "x"}}));
     // Boundaries stay valid: first and last slide.
-    tool(&mut s, "go_to_slide", json!({"index": 0}));
-    tool(&mut s, "go_to_slide", json!({"index": 1}));
+    tool(&mut s, "execute", json!({"command": "slide.go", "params": {"index": 0}}));
+    tool(&mut s, "execute", json!({"command": "slide.go", "params": {"index": 1}}));
     assert_eq!(current_slide_title(&mut s), "Second");
     for bad in [json!(2), json!(99)] {
-        let r = call(&mut s, 1, "tools/call", json!({"name": "go_to_slide", "arguments": {"index": bad}}));
+        let r = call(&mut s, 1, "tools/call", json!({"name": "execute", "arguments": {"command": "slide.go", "params": {"index": bad}}}));
         assert_eq!(r["result"]["isError"], true, "{bad}: {r}");
         assert_eq!(current_slide_title(&mut s), "Second", "failed go_to_slide must not move");
     }
@@ -234,7 +284,7 @@ fn go_to_slide_out_of_range_is_error() {
 fn export_tool_lists_pdf_and_its_options() {
     let mut s = Server::new(Box::new(Headless::new()));
     let tools = call(&mut s, 1, "tools/list", json!({}));
-    let export = tools["result"]["tools"].as_array().unwrap().iter().find(|t| t["name"] == "export").unwrap().clone();
+    let export = tools["result"]["tools"].as_array().unwrap().iter().find(|t| t["name"] == "save").unwrap().clone();
     assert!(export["description"].as_str().unwrap().contains("pdf"), "{export}");
     let props = &export["inputSchema"]["properties"];
     let formats = props["format"]["enum"].as_array().unwrap();
@@ -249,12 +299,12 @@ fn export_tool_lists_pdf_and_its_options() {
     // What the schema describes is accepted.
     let dir = std::env::temp_dir().join(format!("deckcraft-mcp-export-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
-    tool(&mut s, "new_presentation", json!({}));
+    tool(&mut s, "new", json!({}));
     for layout in ["slides", "notes", "handouts"] {
         let path = dir.join(format!("{layout}.pdf"));
         tool(
             &mut s,
-            "export",
+            "save",
             json!({"path": path.to_string_lossy(), "format": "pdf", "layout": layout, "perPage": 3, "paper": "a4", "orientation": "landscape"}),
         );
         assert!(std::fs::read(&path).unwrap().starts_with(b"%PDF"), "{layout}");
@@ -265,10 +315,10 @@ fn export_tool_lists_pdf_and_its_options() {
 #[test]
 fn export_rejects_unknown_format() {
     let mut s = Server::new(Box::new(Headless::new()));
-    tool(&mut s, "new_presentation", json!({"theme": "Harbor"}));
+    tool(&mut s, "new", json!({"theme": "Harbor"}));
     let path = std::env::temp_dir().join(format!("deckcraft-mcp-unknown-format-{}.docx", std::process::id()));
     let _ = std::fs::remove_file(&path);
-    let r = call(&mut s, 1, "tools/call", json!({"name": "export", "arguments": {"path": path.to_str().unwrap(), "format": "docx"}}));
+    let r = call(&mut s, 1, "tools/call", json!({"name": "save", "arguments": {"path": path.to_str().unwrap(), "format": "docx"}}));
     assert_eq!(r["result"]["isError"], true, "{r}");
     assert!(r["result"]["content"][0]["text"].as_str().unwrap().contains("docx"), "{r}");
     assert!(!path.exists(), "nothing may be written for an unknown format");
@@ -278,7 +328,7 @@ fn export_rejects_unknown_format() {
 fn export_tool_lists_gif_and_its_options() {
     let mut s = Server::new(Box::new(Headless::new()));
     let tools = call(&mut s, 1, "tools/list", json!({}));
-    let export = tools["result"]["tools"].as_array().unwrap().iter().find(|t| t["name"] == "export").unwrap().clone();
+    let export = tools["result"]["tools"].as_array().unwrap().iter().find(|t| t["name"] == "save").unwrap().clone();
     assert!(export["description"].as_str().unwrap().contains("gif"), "{export}");
     let props = &export["inputSchema"]["properties"];
     assert!(props["format"]["enum"].as_array().unwrap().iter().any(|x| x == "gif"), "{export}");
@@ -289,13 +339,213 @@ fn export_tool_lists_gif_and_its_options() {
     // What the schema describes is accepted, and bad values are tool errors, not crashes.
     let dir = std::env::temp_dir().join(format!("deckcraft-mcp-gif-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
-    tool(&mut s, "new_presentation", json!({}));
+    tool(&mut s, "new", json!({}));
     for width in [json!("small"), json!(200)] {
         let path = dir.join("deck.gif");
-        tool(&mut s, "export", json!({"path": path.to_string_lossy(), "width": width, "secondsPerSlide": 2, "loop": false, "slides": [0]}));
+        tool(&mut s, "save", json!({"path": path.to_string_lossy(), "width": width, "secondsPerSlide": 2, "loop": false, "slides": [0]}));
         assert!(std::fs::read(&path).unwrap().starts_with(b"GIF89a"), "{width}");
     }
-    let r = call(&mut s, 9, "tools/call", json!({"name": "export", "arguments": {"path": dir.join("bad.gif").to_string_lossy(), "width": 0}}));
+    let r = call(&mut s, 9, "tools/call", json!({"name": "save", "arguments": {"path": dir.join("bad.gif").to_string_lossy(), "width": 0}}));
     assert_eq!(r["result"]["isError"], true, "{r}");
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// (item 29.8) The whole answer of a call that must succeed (its structuredContent).
+fn answer(s: &mut Server, name: &str, args: Value) -> Value {
+    let r = call(s, 9, "tools/call", json!({"name": name, "arguments": args}));
+    assert_eq!(r["result"]["isError"], false, "{name} failed: {r}");
+    r["result"]["structuredContent"].clone()
+}
+
+/// (item 29.8) The error of a call that must fail.
+fn refused(s: &mut Server, name: &str, args: Value) -> Value {
+    let r = call(s, 9, "tools/call", json!({"name": name, "arguments": args}));
+    assert_eq!(r["result"]["isError"], true, "{name} should fail: {r}");
+    r["result"]["structuredContent"]["error"].clone()
+}
+
+fn temp_dir(tag: &str) -> std::path::PathBuf {
+    let dir = std::env::temp_dir().join(format!("dc-mcp-{tag}-{}-{:?}", std::process::id(), std::thread::current().id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+/// (item 29.8) Every answer names the presentations the call opened, closed, saved or changed (a supervisor tracks them from it, not
+/// from a tool's name); a read touches nothing; the commands that open, make, save or close a presentation are their tools.
+#[test]
+fn every_answer_names_the_presentations_it_touched() {
+    let dir = temp_dir("touched");
+    let mut s = Server::new(Box::new(Headless::new()));
+    let v = answer(&mut s, "new", json!({}));
+    let h = v["document"].as_str().unwrap().to_string();
+    assert_eq!(v["documents_touched"], json!({"opened": [h]}), "{v}");
+    let v = answer(&mut s, "execute", json!({"command": "slide.new", "params": {"title": "Two"}}));
+    assert_eq!(v["documents_touched"], json!({"changed": [h]}), "{v}");
+    for (name, args) in [
+        ("inspect", json!({})),
+        ("execute", json!({"command": "slide.inspect", "params": {}})),
+        ("execute", json!({"command": "edit.select", "params": {"ids": []}})),
+        ("list_commands", json!({"filter": "slide."})),
+    ] {
+        assert!(answer(&mut s, name, args.clone()).get("documents_touched").is_none(), "{name} {args} touches nothing");
+    }
+    let pptx = dir.join("a.pptx");
+    let v = answer(&mut s, "save", json!({"path": pptx.to_string_lossy()}));
+    assert_eq!(v["documents_touched"]["saved"], json!([{"document": h, "path": pptx.to_string_lossy()}]), "{v}");
+    let v = answer(&mut s, "save", json!({"path": dir.join("a.pdf").to_string_lossy()}));
+    assert!(v.get("documents_touched").is_none(), "a PDF is a copy: the presentation stays on its file: {v}");
+    assert!(answer(&mut s, "inspect", json!({}))["path"].as_str().unwrap().ends_with("a.pptx"));
+    let v = answer(&mut s, "save", json!({"path": dir.join("b.pptx").to_string_lossy(), "slide": 1}));
+    assert!(v["warnings"].to_string().contains("`slide` read only by a copy"), "{v}");
+    // a file DeckCraft wrote loses nothing on a save: nothing is said
+    let v = answer(&mut s, "open", json!({"path": pptx.to_string_lossy()}));
+    let h2 = v["document"].as_str().unwrap().to_string();
+    assert_ne!(h2, h);
+    assert_eq!(v["documents_touched"], json!({"opened": [h2]}), "{v}");
+    assert!(v.get("would_drop").is_none() && v.get("save_check").is_none(), "{v}");
+    let v = answer(&mut s, "close", json!({"document": h2}));
+    assert_eq!(v["documents_touched"], json!({"closed": [h2]}), "{v}");
+    // the lifecycle commands are their tools, in execute and in a batch (where nothing of the batch runs)
+    for (cmd, tool) in [("file.save", "save"), ("file.open", "open"), ("file.close", "close"), ("deck.build", "build_deck"), ("file.new", "new")] {
+        let e = refused(&mut s, "execute", json!({"command": cmd, "params": {}}));
+        assert!(e["reason"].as_str().unwrap().contains(&format!("is the tool `{tool}`")), "{e}");
+    }
+    let slides = answer(&mut s, "inspect", json!({}))["slides"].as_array().unwrap().len();
+    let e = refused(
+        &mut s,
+        "batch",
+        json!({"commands": [{"command": "slide.new", "params": {}}, {"command": "file.saveAs", "params": {"path": "x.pptx"}}]}),
+    );
+    assert!(e["reason"].as_str().unwrap().contains("step 1") && e["reason"].as_str().unwrap().contains("nothing of the batch was run"), "{e}");
+    assert_eq!(answer(&mut s, "inspect", json!({}))["slides"].as_array().unwrap().len(), slides);
+    // a copy in the presentation's own format is the command file.export (the presentation stays on its file)
+    let v = answer(&mut s, "execute", json!({"command": "file.export", "params": {"path": dir.join("copy.pptx").to_string_lossy()}}));
+    assert!(v.get("documents_touched").is_none() && dir.join("copy.pptx").exists(), "{v}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// (item 29.8, owner D2 A) open of a PowerPoint file says what a save would drop (was roundtrip_check), before anything is edited.
+#[test]
+fn open_says_what_a_save_would_drop() {
+    use std::io::Write as _;
+    let dir = temp_dir("would-drop");
+    let mut s = Server::new(Box::new(Headless::new()));
+    answer(&mut s, "new", json!({}));
+    let clean = dir.join("clean.pptx");
+    answer(&mut s, "save", json!({"path": clean.to_string_lossy()}));
+    // the same package with a part DeckCraft does not keep
+    let lossy = dir.join("lossy.pptx");
+    {
+        let mut src = zip::ZipArchive::new(std::fs::File::open(&clean).unwrap()).unwrap();
+        let mut out = zip::ZipWriter::new(std::fs::File::create(&lossy).unwrap());
+        for i in 0..src.len() {
+            let f = src.by_index_raw(i).unwrap();
+            out.raw_copy_file(f).unwrap();
+        }
+        out.start_file("customXml/item9.xml", zip::write::SimpleFileOptions::default()).unwrap();
+        out.write_all(b"<?xml version=\"1.0\"?><kept xmlns=\"urn:x\"/>").unwrap();
+        out.finish().unwrap();
+    }
+    let v = answer(&mut s, "open", json!({"path": lossy.to_string_lossy()}));
+    assert!(v["would_drop"].to_string().contains("customXml/item9.xml"), "{v}");
+    assert!(v["next_step"].as_str().unwrap().contains("would_drop"), "{v}");
+    let v = answer(&mut s, "open", json!({"path": clean.to_string_lossy()}));
+    assert!(v.get("would_drop").is_none(), "{v}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+fn shape_on(s: &mut Server, id: u64) -> Value {
+    answer(s, "execute", json!({"command": "slide.inspect", "params": {}}))["shapes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|x| x["id"] == id)
+        .cloned()
+        .unwrap()
+}
+
+/// (item 29.8) The commands that replaced tools do what the tools did: fill and outline on insert, text formats on a text box, a
+/// shape's format in one step, deleting named shapes and several slides, finding text with its shape and paragraph.
+#[test]
+fn the_commands_do_what_the_tools_they_replaced_did() {
+    let mut s = Server::new(Box::new(Headless::new()));
+    answer(&mut s, "new", json!({}));
+    let id = answer(&mut s, "execute", json!({"command": "shape.insert", "params": {"preset": "rect", "rect": [100, 100, 200, 100], "text": "Alpha beta", "fill": "#FF0000", "line": "none"}}))["id"].as_u64().unwrap();
+    assert_eq!(shape_on(&mut s, id)["fill"].as_str().unwrap().to_ascii_uppercase(), "#FF0000");
+    let tb = answer(
+        &mut s,
+        "execute",
+        json!({"command": "insert.textBox", "params": {"rect": [50, 300, 300, 40], "text": "Gamma", "size": 28, "align": "center"}}),
+    );
+    assert!(tb["id"].is_u64() && tb.get("warnings").is_none(), "{tb}");
+    let v = answer(&mut s, "execute", json!({"command": "format.shape", "params": {"ids": [id], "fill": "none", "bold": true, "size": 20}}));
+    assert_eq!(v["ids"], json!([id]), "{v}");
+    assert_eq!(shape_on(&mut s, id)["fill"], "none");
+    for (params, says) in [
+        (json!({}), "give at least one of"),
+        (json!({"ids": [id], "bold": "yes"}), "`bold` takes boolean"),
+        (json!({"ids": [], "fill": "none"}), "takes shape ids"),
+    ] {
+        let e = refused(&mut s, "execute", json!({"command": "format.shape", "params": params}));
+        assert!(e["reason"].as_str().unwrap().contains(says) && e["code"] == "invalid_argument", "{e}");
+    }
+    // text.find: each match's shape name and its paragraph, once
+    let v = answer(&mut s, "execute", json!({"command": "text.find", "params": {"text": "a"}}));
+    assert!(v["count"].as_u64().unwrap() >= 3 && v["matches"][0]["name"].is_string() && v["paragraphs"].is_array(), "{v}");
+    let e = refused(&mut s, "execute", json!({"command": "edit.delete", "params": {"ids": []}}));
+    assert!(e["reason"].as_str().unwrap().contains("name the shapes to delete"), "{e}");
+    assert_eq!(answer(&mut s, "execute", json!({"command": "edit.delete", "params": {"ids": [id]}}))["deleted"], json!([id]));
+    let e = refused(&mut s, "execute", json!({"command": "shape.sizePosition", "params": {"ids": [id], "w": 10}}));
+    assert!(e["reason"].as_str().unwrap().contains("is no shape of this slide"), "{e}");
+    // several slides at once, last first; a wrong entry deletes nothing
+    for t in ["B", "C", "D"] {
+        answer(&mut s, "execute", json!({"command": "slide.new", "params": {"title": t}}));
+    }
+    let titles =
+        |s: &mut Server| -> Vec<Value> { answer(s, "inspect", json!({}))["slides"].as_array().unwrap().iter().map(|x| x["title"].clone()).collect() };
+    let e = refused(&mut s, "execute", json!({"command": "slide.delete", "params": {"indices": [1, "x"]}}));
+    assert!(e["reason"].as_str().unwrap().contains("nothing was deleted"), "{e}");
+    assert_eq!(titles(&mut s).len(), 4);
+    assert_eq!(answer(&mut s, "execute", json!({"command": "slide.delete", "params": {"indices": [3, 1]}}))["deleted"], json!([1, 3]));
+    assert_eq!(titles(&mut s)[1], "C");
+    // list_commands shows format.shape and the parameters the routes read
+    let l = answer(&mut s, "list_commands", json!({"filter": "format.shape"}));
+    assert_eq!(l["result"][0]["id"], "format.shape", "{l}");
+    let l = answer(&mut s, "list_commands", json!({"filter": "shape.insert"}));
+    assert!(l["result"][0]["params"].as_str().unwrap().contains("fill?"), "{l}");
+    // the same in a batch, one call
+    let v = answer(
+        &mut s,
+        "batch",
+        json!({"commands": [
+            {"command": "shape.insert", "params": {"preset": "ellipse", "rect": [10, 10, 50, 50], "fill": "accent1"}},
+            {"command": "format.shape", "params": {"line": "#00FF00", "lineWidth": 3}},
+            {"command": "slide.notes", "params": {"text": "Say this"}, "slide": 0}
+        ]}),
+    );
+    assert!(v["result"].as_array().unwrap().iter().all(|r| r["ok"] == true), "{v}");
+}
+
+/// (item 29.8) A command that only reads pages its answer like a reading tool (calling it again is safe); its list is not cut to 25.
+#[test]
+fn a_command_that_only_reads_pages_like_a_read() {
+    let mut s = Server::new(Box::new(Headless::new()));
+    answer(&mut s, "new", json!({}));
+    let text = "ab ".repeat(4000);
+    answer(&mut s, "execute", json!({"command": "insert.textBox", "params": {"rect": [10, 10, 900, 400], "text": text}}));
+    let v = answer(&mut s, "execute", json!({"command": "text.find", "params": {"text": "ab"}}));
+    assert_eq!(v["truncated"], true, "{}", v.to_string().len());
+    let from = v["continue_from"].as_u64().unwrap();
+    assert!(from > 25 && v["matches"].as_array().unwrap().len() as u64 == from, "paged by size, not cut to 25");
+    let mut seen = from;
+    loop {
+        let rest = answer(&mut s, "execute", json!({"command": "text.find", "params": {"text": "ab"}, "continue_from": seen}));
+        seen += rest["matches"].as_array().unwrap().len() as u64;
+        if rest["truncated"] != true {
+            break;
+        }
+        assert_eq!(rest["continue_from"], seen, "{}", rest["continue_from"]);
+    }
+    assert_eq!(seen, 4000, "every match, page by page");
 }

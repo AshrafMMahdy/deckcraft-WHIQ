@@ -79,10 +79,10 @@ def step(name):
 
 
 def make_png(m, folder, name):
-    m.ok("new_presentation", {"theme": "Harbor"})
+    m.ok("new", {"theme": "Harbor"})
     path = os.path.join(folder, name)
-    m.ok("render_slide", {"path": path, "scale": 0.5})
-    m.ok("close_presentation")
+    m.ok("render", {"path": path, "scale": 0.5})
+    m.ok("close")
     return path
 
 
@@ -95,11 +95,11 @@ def main():
     try:
         tools = m.request("tools/list", {})["result"]["tools"]
         names = {t["name"] for t in tools}
-        for n in ["build_deck", "add_overlays", "adopt_template", "server_status", "job_status", "export", "save_presentation"]:
-            assert n in names, n
+        assert names == {"list_commands", "execute", "batch", "new", "open", "save", "close", "build_deck", "inspect", "export_markdown",
+                         "render", "server_status", "job_status", "cancel", "render_preview", "evict"}, names
         ro = {t["name"] for t in tools if t["annotations"]["readOnlyHint"]}
-        assert "save_presentation" not in ro and "inspect_document" in ro
-        assert all(t["annotations"]["destructiveHint"] for t in tools if t["name"] in ("save_presentation", "export"))
+        assert "save" not in ro and "inspect" in ro
+        assert all(t["annotations"]["destructiveHint"] for t in tools if t["name"] in ("save", "execute"))
         step(f"handshake, {len(tools)} tools with annotations")
 
         photo = make_png(m, folder, "site-plan.png")
@@ -130,7 +130,7 @@ def main():
         }
         r = m.ok("build_deck", deck)
         assert r["slides"] >= 12, r
-        doc = m.ok("inspect_document")
+        doc = m.ok("inspect")
         # Table continuation pages ("Register (2/3)") carry no notes of their own.
         cont = lambda t: t.endswith(")") and "/" in t and not t.rsplit("(", 1)[-1].startswith("1/")
         without_notes = [s["index"] for s in doc["slides"] if s["index"] > 0 and not s.get("notes") and not cont(s["title"])]
@@ -147,10 +147,10 @@ def main():
 
         image_slide = next(s["index"] for s in doc["slides"] if s.get("title") == "Site plan")
         out = os.path.join(folder, "overlay.png")
-        m.ok("render_slide", {"slide": image_slide, "path": out, "scale": 1})
+        m.ok("render", {"slide": image_slide, "path": out, "scale": 1})
         step(f"overlay regression slide rendered to {out}")
 
-        m.ok("save_presentation", {"path": "template.potx"})
+        m.ok("save", {"path": "template.potx"})
         with zipfile.ZipFile(os.path.join(folder, "template.potx")) as zt:
             ct = zt.read("[Content_Types].xml").decode()
         assert "presentationml.template.main+xml" in ct, ct
@@ -158,9 +158,9 @@ def main():
         assert r["template"] is True, r
         step(".potx saved with the template content type; a deck built from it")
 
-        m.ok("export", {"path": "slide.png", "scale": 0.5})
-        m.ok("export", {"path": "deck.pdf"})
-        m.ok("export", {"path": "outline.txt"})
+        m.ok("save", {"path": "slide.png", "scale": 0.5})
+        m.ok("save", {"path": "deck.pdf"})
+        m.ok("save", {"path": "outline.txt"})
         pdf = open(os.path.join(folder, "deck.pdf"), "rb").read()
         assert pdf[:4] == b"%PDF" and (b"/FontFile2" in pdf or b"/FontFile3" in pdf), "vector PDF with embedded fonts"
         if shutil.which("pdftotext"):
@@ -169,19 +169,19 @@ def main():
         assert "From the template" in open(os.path.join(folder, "outline.txt"), encoding="utf-8").read()
         step("export: PNG at scale 0.5, vector PDF with real text, outline")
 
-        m.ok("open_presentation", {"path": "review.pptx"})
-        sl = m.ok("inspect_slide", {"index": 1})
+        m.ok("open", {"path": "review.pptx"})
+        sl = m.ok("inspect", {"slide": 1})
         title = next(s for s in sl["shapes"] if s.get("placeholder") in ("title", "ctrTitle") or s.get("name", "").startswith("Title"))
-        m.ok("go_to_slide", {"index": 1})
-        m.ok("set_text", {"id": title["id"], "text": "Summary (edited)"})
-        r = m.ok("save_presentation", {})
+        m.ok("execute", {"command": "slide.go", "params": {"index": 1}})
+        m.ok("execute", {"command": "text.set", "params": {"id": title["id"], "text": "Summary (edited)"}})
+        r = m.ok("save", {})
         assert r.get("previous_files_renamed"), r
         with zipfile.ZipFile(os.path.join(folder, "OLD_review.pptx")) as zb, zipfile.ZipFile(os.path.join(folder, "review.pptx")) as za:
             before, after = set(zb.namelist()), set(za.namelist())
         assert before <= after, sorted(before - after)
         step("in-place edit kept every part; the previous file became OLD_review.pptx")
 
-        r = m.ok("export", {"path": "all.png", "all": True, "scale": 0.2, "async": True})
+        r = m.ok("save", {"path": "all.png", "all": True, "scale": 0.2, "async": True})
         jid = r["job_id"]
         for _ in range(600):
             j = m.ok("job_status", {"job_id": jid})
@@ -192,19 +192,19 @@ def main():
         assert j["progress"] == 1.0 and j["stages"] == ["rendering slides"], j
         step(f"job {jid}: {len(j['result']['files'])} PNGs, progress by stage ({j['steps']['done']}/{j['steps']['total']} slides)")
 
-        e = m.call("go_to_slide", {"index": 999})
+        e = m.call("execute", {"command": "slide.go", "params": {"index": 999}})
         err = e["structuredContent"]["error"]
         assert e["isError"] and err["code"] == "out_of_range" and err["next_step"], err
         st = m.ok("server_status")
         assert st["memory"]["measured"] and st["memory"]["rss_bytes"] > 0, st["memory"]
         assert "every_edits" in st["checkpoints"], st
         assert st["fonts"]["faces"] > 0 and st["fonts"]["arabic"], st["fonts"]
-        assert m.ok("list_jobs")["jobs"], "list_jobs lists the export job"
-        rc = m.ok("roundtrip_check", {"path": "review.pptx"})
-        assert "lossless" in rc and "missingParts" in rc, rc
+        assert m.ok("job_status")["jobs"], "job_status lists the export job"
+        rc = m.ok("open", {"path": "review.pptx"})
+        assert "would_drop" not in rc and "save_check" not in rc and rc["documents_touched"]["opened"], rc
         c = m.ok("cancel")
         assert c["cancelled"] is False and c["status"] == "not_running", c
-        step(f"list_jobs, roundtrip_check (lossless: {rc['lossless']}), cancel with nothing running")
+        step("job_status lists the jobs, open says nothing would be dropped, cancel with nothing running")
         step(f"structured error `{err['code']}`; server_status: {st['memory']['rss_bytes'] // (1024 * 1024)} MB measured ({st['memory']['source'].split(':')[0]}), "
              f"{len(st['documents'])} documents, checkpoints every {st['checkpoints']['every_edits']} edits / {st['checkpoints']['every_secs']} s")
     finally:

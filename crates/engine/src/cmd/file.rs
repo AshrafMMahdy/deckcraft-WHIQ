@@ -358,7 +358,9 @@ pub fn scale_arg(p: &Value, cmd: &str, default: f64) -> Result<f64> {
         None | Some(Value::Null) => Ok(default),
         Some(v) => match v.as_f64() {
             Some(s) if s.is_finite() && (0.01..=16.0).contains(&s) => Ok(s),
-            _ => Err(bad(cmd, format!("`scale` {v} is outside 0.01–16 (1 draws the slide at its size in points as pixels, {default} is the default)"))),
+            _ => {
+                Err(bad(cmd, format!("`scale` {v} is outside 0.01–16 (1 draws the slide at its size in points as pixels, {default} is the default)")))
+            }
         },
     }
 }
@@ -384,14 +386,20 @@ pub fn pdf_options(p: &Value, count: usize) -> Result<deckcraft_pdf::PdfOptions>
     }
     let dpi = f64_or(p, "dpi", o.dpi);
     if !(36.0..=600.0).contains(&dpi) {
-        return Err(bad("file.export", format!("`dpi` {dpi} is outside 36–600 (the resolution of the pictures in the PDF; {} is the default)", o.dpi)));
+        return Err(bad(
+            "file.export",
+            format!("`dpi` {dpi} is outside 36–600 (the resolution of the pictures in the PDF; {} is the default)", o.dpi),
+        ));
     }
     o.dpi = dpi;
     o.slides = match p.get("slides") {
         Some(Value::Array(a)) => {
             let bad_ones: Vec<String> = a.iter().filter(|v| v.as_u64().is_none_or(|x| x as usize >= count)).map(Value::to_string).collect();
             if !bad_ones.is_empty() {
-                return Err(bad("file.export", format!("`slides` names {} — not slides of this deck (0–{})", bad_ones.join(", "), count.saturating_sub(1))));
+                return Err(bad(
+                    "file.export",
+                    format!("`slides` names {} — not slides of this deck (0–{})", bad_ones.join(", "), count.saturating_sub(1)),
+                ));
             }
             Some(a.iter().filter_map(|v| v.as_u64().map(|x| x as usize)).collect())
         }
@@ -537,6 +545,7 @@ fn mark_saved(s: &mut Session, path: Option<String>) -> Result<()> {
         st.path = path;
     }
     st.revision += 1;
+    st.saves += 1;
     let uid = st.uid;
     if let Some(dir) = &s.recovery_dir {
         crate::recovery::discard(dir, uid);
@@ -710,7 +719,15 @@ fn export(s: &mut Session, p: &Value) -> Result<Value> {
         // (item 26, B12: an extension that names no format DeckCraft writes — .svg, .bmp, none — wrote a .deckcraft zip under that
         // name without a word)
         None => writable_format_for_path(&path)
-            .ok_or_else(|| bad("file.export", &format!("`{path}` names no format DeckCraft writes ({}): give `format` or one of those extensions", WRITABLE_EXTENSIONS.join(", "))))?
+            .ok_or_else(|| {
+                bad(
+                    "file.export",
+                    &format!(
+                        "`{path}` names no format DeckCraft writes ({}): give `format` or one of those extensions",
+                        WRITABLE_EXTENSIONS.join(", ")
+                    ),
+                )
+            })?
             .to_string(),
     };
     let st = s.doc()?;
@@ -757,7 +774,9 @@ fn export(s: &mut Session, p: &Value) -> Result<Value> {
             }
             // WHIQ (item 26, rule 7): a scale lowered so the slide fits the renderer's largest picture is said
             if scale < asked {
-                return Ok(json!({"files": written, "scale": scale, "note": format!("scale {asked} was lowered to {scale:.3}: the slide's longest side fits the largest picture the renderer draws ({} pixels)", deckcraft_render::MAX_SIDE)}));
+                return Ok(
+                    json!({"files": written, "scale": scale, "note": format!("scale {asked} was lowered to {scale:.3}: the slide's longest side fits the largest picture the renderer draws ({} pixels)", deckcraft_render::MAX_SIDE)}),
+                );
             }
             // (item 26, rule 4: the scale used is said; 2 pixels a point when none is given)
             Ok(json!({"files": written, "scale": scale, "scale_default_used": p.get("scale").is_none_or(Value::is_null)}))
@@ -773,7 +792,9 @@ fn export(s: &mut Session, p: &Value) -> Result<Value> {
                 deckcraft_pdf::PageLayout::Handouts { per_page } => json!(format!("handouts, {per_page} a page")),
             };
             let defaults: Vec<&str> = ["layout", "paper", "dpi", "perPage"].into_iter().filter(|k| p.get(*k).is_none_or(Value::is_null)).collect();
-            Ok(json!({"path": path, "bytes": bytes.len(), "layout": layout, "paper_pt": [o.paper.0, o.paper.1], "dpi": o.dpi, "defaults_used": defaults}))
+            Ok(
+                json!({"path": path, "bytes": bytes.len(), "layout": layout, "paper_pt": [o.paper.0, o.paper.1], "dpi": o.dpi, "defaults_used": defaults}),
+            )
         }
         "gif" => {
             // `slides` may be a range, as for PDF ("1-3,5").

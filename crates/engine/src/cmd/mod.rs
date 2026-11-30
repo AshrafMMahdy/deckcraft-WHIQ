@@ -232,7 +232,10 @@ pub fn check_params(id: &str, p: &serde_json::Value) -> std::result::Result<Vec<
         if first == "index" && !(v.is_u64() || v.is_array() || v.is_string()) {
             return Err(format!("{id}: `{k}` takes an index from 0, and {v} was sent"));
         }
-        if about.contains('|') && !about.contains(' ') && !about.contains('[') {
+        // (a list ending in `…` is open — "rect|roundRect|… (see shape.presets)" names a few of many — and one with a type in it —
+        // "string|null", "n|null", "<fraction>" — takes any value of that type: neither is a set of choices)
+        let typed = about.split('|').any(|c| matches!(c, "string" | "n" | "number") || c.starts_with('<'));
+        if about.contains('|') && !about.contains(' ') && !about.contains('[') && !about.contains('…') && !about.contains("...") && !typed {
             let choices: Vec<&str> = about.split('|').collect();
             let sent = match v {
                 serde_json::Value::String(t) => Some(t.to_string()),
@@ -679,5 +682,17 @@ mod tests {
         assert!(needs_arguments(export.params));
         assert!(!needs_arguments(save.params));
         assert!(needs_arguments(audio.params));
+    }
+
+    /// (item 29.8) A list of values ending in `…` names a few of many (see shape.presets): any one is taken; a closed list still refuses.
+    #[test]
+    fn an_open_list_of_values_takes_any_and_a_closed_one_refuses() {
+        assert!(check_params("shape.insert", &serde_json::json!({"preset": "line", "rect": [0, 0, 10, 0]})).is_ok());
+        assert!(check_params("shape.insert", &serde_json::json!({"preset": "cloud", "rect": [0, 0, 10, 10]})).is_ok());
+        let e = check_params("shape.line", &serde_json::json!({"dash": "wavy"})).unwrap_err();
+        assert!(e.contains("takes one of solid"), "{e}");
+        // a list with a type in it takes a value of that type
+        assert!(check_params("chart.options", &serde_json::json!({"title": "New title", "binCount": 5})).is_ok());
+        assert!(check_params("chart.options", &serde_json::json!({"legend": "x"})).unwrap_err().contains("takes one of b, t, l, r, null"));
     }
 }

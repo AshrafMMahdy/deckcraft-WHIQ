@@ -3,9 +3,6 @@
 
 use deckcraft_engine::{DocState, Session};
 
-/// What a call that fails half way says about its work.
-pub(crate) const NOTHING_APPLIED: &str = "nothing of this call was applied — send it again (fixed)";
-
 /// The open presentations as a call found them: each one whole (content, selection, undo history,
 /// saved state) and which one was active. Cheap: a presentation's content is shared, not copied.
 pub(crate) struct Before {

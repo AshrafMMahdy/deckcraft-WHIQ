@@ -35,7 +35,7 @@ fn confined(tag: &str, read: bool, write: bool) -> (Server, PathBuf) {
     let (in_dir, out_dir) = (base.join("in"), base.join("out"));
     let roots = AutomationRoots::new(read.then_some(in_dir.as_path()), write.then_some(out_dir.as_path())).unwrap();
     let mut server = Server::new(Box::new(Headless::with_document().with_automation_roots(roots)));
-    ok(&mut server, "new_presentation", json!({}));
+    ok(&mut server, "new", json!({}));
     (server, base)
 }
 
@@ -63,33 +63,33 @@ fn refused(server: &mut Server, name: &str, args: Value, why: &str) {
     assert!(error && text.contains(why), "{name} {args} should be refused ({why}): {text}");
 }
 
+/// A command through `execute`; the lifecycle commands (their own tools, refused by `execute`) through the control channel's
+/// engine.execute, where the engine's fence is what answers.
 fn run(server: &mut Server, command: &str, params: Value) -> (bool, String) {
-    call(server, "run_command", json!({"command": command, "params": params}))
+    if matches!(command, "file.open" | "file.save" | "file.saveAs") {
+        return call(server, "call_app", json!({"method": "engine.execute", "params": {"command": command, "params": params}}));
+    }
+    call(server, "execute", json!({"command": command, "params": params}))
 }
 
 /// Everything the open presentation says, as one string.
 fn deck_text(server: &mut Server) -> String {
-    format!("{} {}", ok(server, "inspect_document", json!({})), ok(server, "inspect_slide", json!({})))
+    format!("{} {}", ok(server, "inspect", json!({})), ok(server, "execute", json!({"command": "slide.inspect", "params": {}})))
 }
 
 #[test]
 fn presentations_open_only_from_inside_the_read_root() {
     let (mut server, base) = confined("open", true, true);
     let sep = std::path::MAIN_SEPARATOR;
-    ok(&mut server, "open_presentation", json!({"path": s(&base.join("in/a.txt"))}));
+    ok(&mut server, "open", json!({"path": s(&base.join("in/a.txt"))}));
     assert!(deck_text(&mut server).contains("Inside text"));
 
-    refused(&mut server, "open_presentation", json!({"path": s(&base.join("outside/secret.txt"))}), "outside the read root");
-    refused(
-        &mut server,
-        "open_presentation",
-        json!({"path": format!("{}{sep}..{sep}outside{sep}secret.txt", s(&base.join("in")))}),
-        "outside the read root",
-    );
-    refused(&mut server, "open_presentation", json!({"path": s(&base.join("in2/c.txt"))}), "outside the read root");
+    refused(&mut server, "open", json!({"path": s(&base.join("outside/secret.txt"))}), "outside the read root");
+    refused(&mut server, "open", json!({"path": format!("{}{sep}..{sep}outside{sep}secret.txt", s(&base.join("in")))}), "outside the read root");
+    refused(&mut server, "open", json!({"path": s(&base.join("in2/c.txt"))}), "outside the read root");
     // The write root isn't readable: the two kinds of access are separate.
     std::fs::write(base.join("out/d.txt"), "d").unwrap();
-    refused(&mut server, "open_presentation", json!({"path": s(&base.join("out/d.txt"))}), "outside the read root");
+    refused(&mut server, "open", json!({"path": s(&base.join("out/d.txt"))}), "outside the read root");
     // The same through the engine command and the control-channel method.
     let (error, text) = run(&mut server, "file.open", json!({"path": s(&base.join("outside/secret.txt"))}));
     assert!(error && text.contains("outside the read root"), "{text}");
@@ -104,14 +104,19 @@ fn presentations_open_only_from_inside_the_read_root() {
 #[test]
 fn pictures_media_and_other_path_reads_are_confined() {
     let (mut server, base) = confined("media", true, true);
-    ok(&mut server, "insert_picture", json!({"path": s(&base.join("in/pic.png"))}));
-    let before = ok(&mut server, "inspect_slide", json!({}));
-    refused(&mut server, "insert_picture", json!({"path": s(&base.join("outside/pic.png"))}), "outside the read root");
+    ok(&mut server, "execute", json!({"command": "insert.picture", "params": {"path": s(&base.join("in/pic.png"))}}));
+    let before = ok(&mut server, "execute", json!({"command": "slide.inspect", "params": {}}));
+    refused(
+        &mut server,
+        "execute",
+        json!({"command": "insert.picture", "params": {"path": s(&base.join("outside/pic.png"))}}),
+        "outside the read root",
+    );
     for command in ["insert.audio", "insert.video", "insert.picture", "picture.change"] {
         let (error, text) = run(&mut server, command, json!({"path": s(&base.join("outside/pic.png"))}));
         assert!(error && text.contains("outside the read root"), "{command}: {text}");
     }
-    assert_eq!(ok(&mut server, "inspect_slide", json!({})), before, "refused reads change nothing");
+    assert_eq!(ok(&mut server, "execute", json!({"command": "slide.inspect", "params": {}})), before, "refused reads change nothing");
 
     // Media inside the root gets as far as being read: a refusal there would name the root.
     for command in ["insert.audio", "insert.video"] {
@@ -126,14 +131,14 @@ fn every_writing_command_is_refused_outside_the_write_root() {
     let (mut server, base) = confined("write", true, true);
     let outside = |name: &str| s(&base.join("outside").join(name));
     let inside = |name: &str| s(&base.join("out").join(name));
-    ok(&mut server, "add_slide", json!({"title": "Second"}));
+    ok(&mut server, "execute", json!({"command": "slide.new", "params": {"title": "Second"}}));
 
-    refused(&mut server, "save_presentation", json!({"path": outside("x.deckcraft")}), "outside the write root");
-    refused(&mut server, "export", json!({"path": outside("x.pptx")}), "outside the write root");
-    refused(&mut server, "export", json!({"path": outside("x.pdf")}), "outside the write root");
-    refused(&mut server, "export", json!({"path": outside("x.png")}), "outside the write root");
-    refused(&mut server, "export", json!({"path": outside("x.txt")}), "outside the write root");
-    refused(&mut server, "export", json!({"path": outside("all.png"), "all": true}), "outside the write root");
+    refused(&mut server, "save", json!({"path": outside("x.deckcraft")}), "outside the write root");
+    refused(&mut server, "save", json!({"path": outside("x.pptx")}), "outside the write root");
+    refused(&mut server, "save", json!({"path": outside("x.pdf")}), "outside the write root");
+    refused(&mut server, "save", json!({"path": outside("x.png")}), "outside the write root");
+    refused(&mut server, "save", json!({"path": outside("x.txt")}), "outside the write root");
+    refused(&mut server, "save", json!({"path": outside("all.png"), "all": true}), "outside the write root");
     refused(&mut server, "call_app", json!({"method": "ui.render", "params": {"path": outside("r.png")}}), "outside the write root");
     refused(&mut server, "call_app", json!({"method": "app.save", "params": {"path": outside("y.deckcraft")}}), "outside the write root");
     refused(&mut server, "call_app", json!({"method": "app.export", "params": {"path": outside("y.pdf")}}), "outside the write root");
@@ -142,26 +147,21 @@ fn every_writing_command_is_refused_outside_the_write_root() {
         assert!(error && text.contains("outside the write root"), "{command}: {text}");
     }
     // A sibling folder with the same prefix, and `..` out of the root.
-    refused(&mut server, "save_presentation", json!({"path": s(&base.join("out2/x.deckcraft"))}), "outside the write root");
+    refused(&mut server, "save", json!({"path": s(&base.join("out2/x.deckcraft"))}), "outside the write root");
     let sep = std::path::MAIN_SEPARATOR;
-    refused(
-        &mut server,
-        "save_presentation",
-        json!({"path": format!("{}{sep}..{sep}outside{sep}x.deckcraft", s(&base.join("out")))}),
-        "outside the write root",
-    );
+    refused(&mut server, "save", json!({"path": format!("{}{sep}..{sep}outside{sep}x.deckcraft", s(&base.join("out")))}), "outside the write root");
     // The read root isn't writable.
-    refused(&mut server, "save_presentation", json!({"path": s(&base.join("in/x.deckcraft"))}), "outside the write root");
+    refused(&mut server, "save", json!({"path": s(&base.join("in/x.deckcraft"))}), "outside the write root");
 
     let leftovers: Vec<_> = std::fs::read_dir(base.join("outside")).unwrap().map(|e| e.unwrap().file_name()).collect();
     assert_eq!(leftovers.len(), 2, "nothing was written beside secret.txt and pic.png: {leftovers:?}");
     assert!(!base.join("out2").exists() && !base.join("in/x.deckcraft").exists());
 
     // Inside the write root all of it works.
-    ok(&mut server, "save_presentation", json!({"path": inside("x.deckcraft")}));
-    ok(&mut server, "export", json!({"path": inside("x.pptx")}));
-    ok(&mut server, "export", json!({"path": inside("x.pdf")}));
-    ok(&mut server, "export", json!({"path": inside("all.png"), "all": true}));
+    ok(&mut server, "save", json!({"path": inside("x.deckcraft")}));
+    ok(&mut server, "save", json!({"path": inside("x.pptx")}));
+    ok(&mut server, "save", json!({"path": inside("x.pdf")}));
+    ok(&mut server, "save", json!({"path": inside("all.png"), "all": true}));
     ok(&mut server, "call_app", json!({"method": "ui.render", "params": {"path": inside("r.png")}}));
     for f in ["x.deckcraft", "x.pptx", "x.pdf", "all1.png", "all2.png", "r.png"] {
         assert!(base.join("out").join(f).exists(), "{f}");
@@ -178,20 +178,25 @@ fn every_writing_command_is_refused_outside_the_write_root() {
 #[test]
 fn one_root_grants_only_its_own_access() {
     let (mut read_only, base) = confined("read-only", true, false);
-    ok(&mut read_only, "open_presentation", json!({"path": s(&base.join("in/a.txt"))}));
-    refused(&mut read_only, "save_presentation", json!({"path": s(&base.join("out/x.deckcraft"))}), "write authority is absent");
-    refused(&mut read_only, "export", json!({"path": s(&base.join("out/x.pdf"))}), "write authority is absent");
+    ok(&mut read_only, "open", json!({"path": s(&base.join("in/a.txt"))}));
+    refused(&mut read_only, "save", json!({"path": s(&base.join("out/x.deckcraft"))}), "write authority is absent");
+    refused(&mut read_only, "save", json!({"path": s(&base.join("out/x.pdf"))}), "write authority is absent");
     refused(&mut read_only, "call_app", json!({"method": "ui.render", "params": {"path": s(&base.join("out/r.png"))}}), "write authority is absent");
     // Calls that return bytes instead of writing a path keep working.
-    let (error, _) = call(&mut read_only, "render_slide", json!({"scale": 0.25}));
+    let (error, _) = call(&mut read_only, "render", json!({"scale": 0.25}));
     assert!(!error);
     assert!(std::fs::read_dir(base.join("out")).unwrap().next().is_none());
     let _ = std::fs::remove_dir_all(base);
 
     let (mut write_only, base) = confined("write-only", false, true);
-    refused(&mut write_only, "open_presentation", json!({"path": s(&base.join("in/a.txt"))}), "read authority is absent");
-    refused(&mut write_only, "insert_picture", json!({"path": s(&base.join("in/pic.png"))}), "read authority is absent");
-    ok(&mut write_only, "save_presentation", json!({"path": s(&base.join("out/x.deckcraft"))}));
+    refused(&mut write_only, "open", json!({"path": s(&base.join("in/a.txt"))}), "read authority is absent");
+    refused(
+        &mut write_only,
+        "execute",
+        json!({"command": "insert.picture", "params": {"path": s(&base.join("in/pic.png"))}}),
+        "read authority is absent",
+    );
+    ok(&mut write_only, "save", json!({"path": s(&base.join("out/x.deckcraft"))}));
     assert!(base.join("out/x.deckcraft").exists());
     let _ = std::fs::remove_dir_all(base);
 }
@@ -203,9 +208,9 @@ fn links_out_of_a_root_are_refused() {
     std::os::unix::fs::symlink(base.join("outside/secret.txt"), base.join("in/leak.txt")).unwrap();
     std::os::unix::fs::symlink(base.join("outside"), base.join("out/away")).unwrap();
     std::os::unix::fs::symlink(base.join("outside/gone.deckcraft"), base.join("out/dangling.deckcraft")).unwrap();
-    refused(&mut server, "open_presentation", json!({"path": s(&base.join("in/leak.txt"))}), "outside the read root");
-    refused(&mut server, "save_presentation", json!({"path": s(&base.join("out/away/x.deckcraft"))}), "outside the write root");
-    refused(&mut server, "save_presentation", json!({"path": s(&base.join("out/dangling.deckcraft"))}), "a link that leads nowhere");
+    refused(&mut server, "open", json!({"path": s(&base.join("in/leak.txt"))}), "outside the read root");
+    refused(&mut server, "save", json!({"path": s(&base.join("out/away/x.deckcraft"))}), "outside the write root");
+    refused(&mut server, "save", json!({"path": s(&base.join("out/dangling.deckcraft"))}), "a link that leads nowhere");
     assert!(!base.join("outside/x.deckcraft").exists() && !base.join("outside/gone.deckcraft").exists());
     assert!(!deck_text(&mut server).contains("TOP SECRET"));
     let _ = std::fs::remove_dir_all(base);
@@ -218,8 +223,8 @@ fn without_roots_nothing_is_confined() {
     std::fs::create_dir_all(&base).unwrap();
     std::fs::write(base.join("a.txt"), "Anywhere").unwrap();
     let mut server = Server::new(Box::new(Headless::with_document().with_automation_roots(AutomationRoots::new(None, None).unwrap())));
-    ok(&mut server, "open_presentation", json!({"path": s(&base.join("a.txt"))}));
-    ok(&mut server, "save_presentation", json!({"path": s(&base.join("b.deckcraft"))}));
+    ok(&mut server, "open", json!({"path": s(&base.join("a.txt"))}));
+    ok(&mut server, "save", json!({"path": s(&base.join("b.deckcraft"))}));
     assert!(base.join("b.deckcraft").exists());
     let _ = std::fs::remove_dir_all(base);
 }

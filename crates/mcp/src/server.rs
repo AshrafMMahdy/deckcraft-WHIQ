@@ -26,22 +26,31 @@ const INTERNAL_ERROR: i64 = -32603;
 const RESOURCE_NOT_FOUND: i64 = -32002;
 
 const INSTRUCTIONS: &str = "DeckCraft is a presentation app (a PowerPoint clone). Coordinates are points on the \
-current slide (y down; the default 16:9 slide is 960×540). Every action is a command: find ids and parameters with \
-list_commands and run them with run_command (or several with batch). Typical flow: new_presentation → add_slide \
-{layout:\"titleAndContent\", title, body} → add_shape / add_text_box / insert_picture / insert_chart → \
-inspect_slide to read back ids, boxes and text → render_slide to look at the result. Shape ids are looked up on the \
-current slide. An inserted shape is selected; run_command edit.select {ids:[…]} selects others. format.* acts on \
-the selected text or shapes; shape.fill, shape.line and the other shape commands whose parameters list `ids` act on \
-those shapes, else on the selected ones. Save with save_presentation (.deckcraft or .pptx).";
+current slide (y down; the default 16:9 slide is 960×540). Tools: new, open, build_deck (a whole deck from a spec), save (any \
+format: PowerPoint and .deckcraft save the presentation, pictures, PDF, GIF and outline write a copy), close; inspect (the deck, or \
+one slide's shapes with `slide`), export_markdown (its text), render (a slide as a picture); execute and batch run commands; \
+server_status, job_status, cancel. Every other action is a command: list_commands finds the ids and their params, execute runs \
+one (`slide` makes a slide current first), batch runs many in one call. Typical flow: new → batch [slide.new {layout: \
+\"titleAndContent\", title, body}, shape.insert {preset, rect: [x, y, w, h], text, fill, line}, insert.textBox {rect, text, size, \
+color, align}, insert.picture {path, x, y, w}, insert.table {rows, cols, data}, insert.chart {type, categories, series}] → inspect \
+{slide} to read back ids, boxes and text → render to look at the result → save. Shape ids are looked up on the current slide. An \
+inserted shape is selected; edit.select {ids: […]} selects others. format.* acts on the selected text or shapes; format.shape styles \
+a shape's fill, outline and text in one step; shape.fill, shape.line and the other commands whose params list `ids` act on those \
+shapes, else on the selected ones. Other commands that did a tool's job: text.find (each match's shape and paragraph), \
+text.replace, text.set, slide.notes, slide.delete {indices}, edit.delete {ids}, shape.sizePosition (a picture keeps its aspect \
+ratio unless lockAspect: false), chart.type / chart.data / chart.options, picture.overlay, design.adoptTemplate. Every answer \
+names in `documents_touched` the presentations the call opened, closed, saved or changed; open of a PowerPoint file says in \
+`would_drop` what a save would lose, when anything.";
 
 const CONTRACT: &str = "Contract: no call is a dead stop. Every error has `code`, `reason` and `next_step` \
-(structuredContent.error). `busy` comes with `retry_after_ms`; long work (a very large open, exporting many slides, \
+(structuredContent.error). `busy` comes with `retry_after_ms`; long work (a very large open, a copy of many slides, \
 any call past --job-after-ms, or async: true) returns a `job_id`: poll job_status (status, progress, stage; the result \
 is kept; cancel stops it). Unsaved work is auto-saved to `<name>.recovered-<stamp>.<ext>` in the write root \
 when the server must close it (idle, memory, SIGTERM, a crash, evict) and the next answer names the file (`recovered_files`). \
 One answer holds at most 131,072 characters: a reading tool's answer over it comes `truncated` with `continue_from` (pass it back for the rest); any other answer over it is cut by structure and saved whole to the file `result_truncated` names — a tool that changes the presentation is never called again for the rest. Saving never silently replaces a \
 file: the old one becomes OLD_<name> unless `overwrite: true`. Unknown arguments are ignored with a `warnings` entry. \
-Every tool takes `caller` (your name, put on comments and the saved file). build_deck makes a whole deck in one call.";
+Every tool takes `caller` (your name, put on comments and the saved file). `document` names the presentation a call acts on \
+(the handle new, open and build_deck return; default the active one).";
 
 /// Resource URIs.
 pub const DOC_URI: &str = "deckcraft://document";
@@ -90,7 +99,7 @@ pub fn handle_of(uid: u64) -> String {
 
 /// WHIQ: tools that open or start a presentation (it becomes the active one; the answer names its
 /// `document` handle).
-pub const OPENS_DOCUMENT: &[&str] = &["open_presentation", "new_presentation", "build_deck"];
+pub const OPENS_DOCUMENT: &[&str] = &["open", "new", "build_deck"];
 
 /// A successful tool answer before it is shaped into a `CallToolResult`.
 struct Outcome {
@@ -123,9 +132,9 @@ fn tool_def(name: &str) -> Option<Value> {
 /// Tools that act on an open presentation.
 fn needs_document(name: &str, args: &Value) -> bool {
     match name {
-        "list_commands" | "new_presentation" | "open_presentation" | "build_deck" | "server_status" | "job_status" | "list_jobs" | "evict"
-        | "cancel" | "select_tool" | "screenshot" | "call_app" | "roundtrip_check" => false,
-        "run_command" => !args.get("command").and_then(Value::as_str).is_some_and(command_needs_no_document),
+        "list_commands" | "new" | "open" | "build_deck" | "server_status" | "job_status" | "evict" | "cancel" | "select_tool" | "screenshot"
+        | "call_app" => false,
+        "execute" => !args.get("command").and_then(Value::as_str).is_some_and(command_needs_no_document),
         // WHIQ: a file named by `path` is read for the window, without an open presentation.
         "render_preview" | "export_markdown" => args.get("path").and_then(Value::as_str).is_none_or(|p| p.trim().is_empty()),
         "batch" => !args
@@ -151,12 +160,148 @@ fn command_needs_no_document(id: &str) -> bool {
 }
 
 /// The array a tool's `offset` / `limit` page through.
-fn page_pointer(name: &str) -> Option<&'static str> {
+fn page_pointer(name: &str, args: &Value) -> Option<&'static str> {
     match name {
-        "list_commands" | "list_jobs" => Some(""),
-        "inspect_document" => Some("/slides"),
-        "inspect_slide" => Some("/shapes"),
+        "list_commands" => Some(""),
+        "inspect" if args.get("slide").is_some_and(|v| !v.is_null()) => Some("/shapes"),
+        "inspect" => Some("/slides"),
         _ => None,
+    }
+}
+
+/// WHIQ (item 29.8): an open presentation as a call's answer compares it before and after the call.
+struct DocMark {
+    uid: u64,
+    path: Option<String>,
+    doc: Arc<deckcraft_engine::model::Presentation>,
+    saves: u64,
+}
+
+/// (item 29.8) What a call did to the open presentations, from their marks before and after it: `{opened, closed, saved: [{document,
+/// path}], changed}`, each only when not empty; None when nothing. A presentation's content is replaced, never edited in place, while a
+/// mark holds it, so a changed one is a different `doc`.
+fn touched(before: &[DocMark], after: &[DocMark]) -> Option<Value> {
+    let (mut opened, mut closed, mut saved, mut changed) = (vec![], vec![], vec![], vec![]);
+    for d in after {
+        match before.iter().find(|o| o.uid == d.uid) {
+            Some(o) => {
+                if d.saves > o.saves {
+                    saved.push(json!({"document": handle_of(d.uid), "path": d.path.as_deref().map(absolute)}));
+                }
+                if !Arc::ptr_eq(&o.doc, &d.doc) {
+                    changed.push(json!(handle_of(d.uid)));
+                }
+            }
+            None => opened.push(json!(handle_of(d.uid))),
+        }
+    }
+    for o in before {
+        if !after.iter().any(|d| d.uid == o.uid) {
+            closed.push(json!(handle_of(o.uid)));
+        }
+    }
+    let mut v = serde_json::Map::new();
+    for (k, l) in [("opened", opened), ("closed", closed), ("saved", saved), ("changed", changed)] {
+        if !l.is_empty() {
+            v.insert(k.into(), Value::Array(l));
+        }
+    }
+    (!v.is_empty()).then_some(Value::Object(v))
+}
+
+/// The formats `save` saves the presentation in (it is on that file after); any other is a copy.
+const SAVES: &[&str] = &["pptx", "potx", "ppsx", "deckcraft"];
+
+/// The format a `save` writes: `format`, else the path's extension (a path without one is a .deckcraft, as a save always took it;
+/// an extension DeckCraft does not write goes to the copy, which refuses it in words); None without either (a save where it is).
+fn save_format(args: &Value) -> Option<String> {
+    if let Some(f) = args.get("format").and_then(Value::as_str).filter(|f| !f.trim().is_empty()) {
+        return Some(f.to_ascii_lowercase());
+    }
+    let path = args.get("path").and_then(Value::as_str).filter(|p| !p.trim().is_empty())?;
+    let ext = std::path::Path::new(path).extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
+    if ext.is_empty() || SAVES.contains(&ext.as_str()) {
+        return Some(deckcraft_engine::cmd::file::format_for_path(path).to_string());
+    }
+    Some(ext)
+}
+
+/// Whether a `save` with these arguments writes a copy (a picture, PDF, GIF or outline: the export, a job of its own when large)
+/// rather than saving the presentation.
+pub(crate) fn save_is_copy(args: &Value) -> bool {
+    save_format(args).is_some_and(|f| !SAVES.contains(&f.as_str()))
+}
+
+/// The `save` arguments only a copy reads.
+const COPY_ONLY: &[&str] = &[
+    "slide",
+    "all",
+    "scale",
+    "layout",
+    "perPage",
+    "dpi",
+    "raster",
+    "slides",
+    "includeHidden",
+    "textLayer",
+    "frame",
+    "paper",
+    "orientation",
+    "width",
+    "secondsPerSlide",
+    "loop",
+];
+
+/// (item 29.8, owner D2 A) What a save would drop from the PowerPoint file at `path`, measured on `doc` (the presentation read from it,
+/// saved to a scratch file in the spill folder and compared part by part; the file and the open presentations are untouched): None
+/// when nothing would. Only PowerPoint packages are checked.
+fn would_drop(path: &str, doc: &deckcraft_engine::model::Presentation) -> Result<Option<Value>, String> {
+    let fmt = deckcraft_engine::cmd::file::format_for_path(path);
+    if !matches!(fmt, "pptx" | "potx" | "ppsx") {
+        return Ok(None);
+    }
+    let mut before = deckcraft_engine::io::open_file(path)?;
+    // a file that is not a package has no parts to keep
+    let mut magic = [0u8; 4];
+    if std::io::Read::read_exact(&mut before, &mut magic).is_err() || &magic != b"PK\x03\x04" {
+        return Ok(None);
+    }
+    let before = deckcraft_engine::io::open_file(path)?;
+    let dir = deckcraft_engine::model::spill::spill_dir();
+    std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let scratch = dir.join(format!(
+        "roundtrip-{}-{}.{fmt}",
+        std::process::id(),
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0)
+    ));
+    let r = (|| {
+        let mut f = std::fs::File::create(&scratch).map_err(|e| format!("{}: {e}", scratch.display()))?;
+        {
+            let mut w = std::io::BufWriter::with_capacity(1 << 20, &mut f);
+            deckcraft_engine::pptx::export_into(doc, fmt, &mut w, &mut |_, _, _| deckcraft_engine::task::check().is_ok())
+                .map_err(|e| e.to_string())?;
+            std::io::Write::flush(&mut w).map_err(|e| e.to_string())?;
+        }
+        let after = std::fs::File::open(&scratch).map_err(|e| format!("{}: {e}", scratch.display()))?;
+        crate::roundtrip::compare_readers(std::io::BufReader::new(before), std::io::BufReader::new(after))
+    })();
+    let _ = std::fs::remove_file(&scratch);
+    let v = r.map_err(|e| format!("{path}: {e}"))?;
+    Ok((v["lossless"] != true).then(|| v["problems"].clone()))
+}
+
+/// `would_drop` (or `save_check`, when the check could not be made) on an open's answer.
+pub(crate) fn add_save_check(v: &mut Value, path: &str, doc: &deckcraft_engine::model::Presentation) {
+    if !v.is_object() {
+        return;
+    }
+    match would_drop(path, doc) {
+        Ok(None) => {}
+        Ok(Some(problems)) => {
+            v["would_drop"] = problems;
+            v["next_step"] = json!("a save would drop what would_drop lists: tell the user before editing, or keep the original file");
+        }
+        Err(e) => v["save_check"] = json!(format!("what a save would drop could not be checked: {e}")),
     }
 }
 
@@ -335,7 +480,7 @@ impl Server {
                 } else {
                     // (item 26, rule 3: the first 25 and how many there are — it showed 5 with no word of the rest)
                     format!(
-                        " {} recovered file(s) are waiting: {}{} (open_presentation on one to continue that work).",
+                        " {} recovered file(s) are waiting: {}{} (open on one to continue that work).",
                         recovered.len(),
                         recovered.iter().take(crate::answer_cap::LISTED).map(|r| r.path.as_str()).collect::<Vec<_>>().join(", "),
                         if recovered.len() > crate::answer_cap::LISTED { "; server_status lists every one" } else { "" }
@@ -440,14 +585,13 @@ impl Server {
         let caller =
             args.as_object_mut().and_then(|o| o.remove("caller")).and_then(|v| v.as_str().map(str::to_string)).filter(|c| !c.trim().is_empty());
         let overwrite = !self.shared.config.keep_old || args.get("overwrite").and_then(Value::as_bool).unwrap_or(false);
-        let delay_ms = if self.shared.config.test_hooks && !matches!(name, "open_presentation" | "export") {
-            raw_args.get("_delay_ms").and_then(Value::as_u64).unwrap_or(0).min(60_000)
-        } else {
-            0
-        };
+        // (a job of its own — an open, a save that writes a copy — takes the delay on the job's thread)
+        let own_job = name == "open" || (name == "save" && save_is_copy(raw_args));
+        let delay_ms =
+            if self.shared.config.test_hooks && !own_job { raw_args.get("_delay_ms").and_then(Value::as_u64).unwrap_or(0).min(60_000) } else { 0 };
         // Contract tests only: jobs (open, export) take their delay on the job thread.
         if self.shared.config.test_hooks
-            && matches!(name, "open_presentation" | "export")
+            && own_job
             && let (Some(d), Some(o)) = (raw_args.get("_delay_ms").cloned(), args.as_object_mut())
         {
             o.insert("_delay_ms".into(), d);
@@ -466,7 +610,7 @@ impl Server {
                 None => all.last().cloned(),
             };
             if let (Some(h), None) = (&want, &chosen)
-                && name == "save_presentation"
+                && name == "save"
             {
                 let had: Vec<&str> = all.iter().map(|e| e.handle.as_str()).collect();
                 let e = ToolError::new(
@@ -487,8 +631,8 @@ impl Server {
                     code::EVICTED,
                     format!("the presentation `{}` was closed by the server ({}) to free resources", ev.title, ev.reason),
                     match &ev.recovered {
-                        Some(_) => format!("your work is auto-saved at {reopen}; call open_presentation {{path: \"{reopen}\"}} again on it"),
-                        None => format!("it had no unsaved changes; call open_presentation {{path: \"{reopen}\"}} to carry on"),
+                        Some(_) => format!("your work is auto-saved at {reopen}; call open {{path: \"{reopen}\"}} again on it"),
+                        None => format!("it had no unsaved changes; call open {{path: \"{reopen}\"}} to carry on"),
                     },
                 )
                 .with("recovered_path", json!(ev.recovered))
@@ -527,7 +671,7 @@ impl Server {
                     let e = ToolError::new(
                         code::NOT_FOUND,
                         format!("no open presentation has the handle `{h}` (closed, evicted or never opened)"),
-                        "use a handle from server_status `documents`, or open the file again with open_presentation",
+                        "use a handle from server_status `documents`, or open the file again with open",
                     )
                     .with("closest", json!(contract::closest(&h, open.iter().map(String::as_str), 3)))
                     .with("open_documents", json!(open));
@@ -565,12 +709,14 @@ impl Server {
         };
         // WHIQ (owner, 2026-11-05): the presentations as the call found them, put back if it panics.
         let before = self.backend.session().map(|s| crate::rollback::Before::take(s));
+        // (item 29.8) and as marks, for the answer's documents_touched
+        let marks_before = self.doc_marks();
         // The call's task: `cancel` (answered by the reader) stops it at its next safe point.
         let task = deckcraft_engine::task::Task::new();
         self.shared.set_current_task(Some(task.clone()));
         let caught = catch_unwind(AssertUnwindSafe(|| {
             deckcraft_engine::task::scope(task.clone(), || {
-                if overwrite || matches!(name, "server_status" | "job_status" | "list_jobs" | "cancel") {
+                if overwrite || matches!(name, "server_status" | "job_status" | "cancel") {
                     (run(self), vec![])
                 } else {
                     deckcraft_engine::io::keep_previous(|| run(self))
@@ -616,7 +762,7 @@ impl Server {
         let renamed: Vec<Value> = renamed.iter().map(|r| json!({"path": absolute(&r.path), "previous": absolute(&r.previous)})).collect();
         // Paths in answers are absolute, so the agent knows where a relative name landed.
         let outcome = outcome.map(|mut o| {
-            if matches!(name, "save_presentation" | "export" | "build_deck" | "render_slide" | "run_command")
+            if matches!(name, "save" | "build_deck" | "render" | "execute")
                 && let Some(p) = o.value.get("path").and_then(Value::as_str).map(absolute)
             {
                 o.value["path"] = json!(p);
@@ -640,13 +786,33 @@ impl Server {
             }
             o
         });
-        if let Some(prev) = restore.filter(|_| name != "close_presentation") {
+        if let Some(prev) = restore.filter(|_| name != "close") {
             // The presentation active before comes back (when it is still open).
             let _ = self.select_handle(&prev);
         }
+        // (item 29.8) which presentations the call opened, closed, saved or changed: a supervisor tracks them from this, not from a
+        // tool's name
+        let marks_after = self.doc_marks();
+        let outcome = outcome.map(|mut o| {
+            if let Some(t) = touched(&marks_before, &marks_after) {
+                if !o.value.is_object() {
+                    o.value = json!({"result": o.value.take()});
+                }
+                o.value["documents_touched"] = t;
+            }
+            o
+        });
         let out = self.finish(name, &args, outcome, warnings, renamed);
         self.update_status();
         out
+    }
+
+    /// (item 29.8) The open presentations as marks (none for a connected app: it keeps its own).
+    fn doc_marks(&mut self) -> Vec<DocMark> {
+        match self.backend.session() {
+            Some(s) => s.documents().iter().map(|d| DocMark { uid: d.uid, path: d.path.clone(), doc: Arc::clone(&d.doc), saves: d.saves }).collect(),
+            None => vec![],
+        }
     }
 
     /// WHIQ: the active presentation's handle.
@@ -672,14 +838,13 @@ impl Server {
     fn dispatch(&mut self, name: &'static str, args: &Value, author: Option<&str>, overwrite: bool) -> Result<Outcome, ToolError> {
         match name {
             "server_status" => Ok(Outcome::new(status_value(&self.shared))),
-            "list_jobs" => Ok(Outcome::new(json!({"jobs": self.shared.jobs_value()}))),
             "job_status" => {
                 let Some(id) = args.get("job_id").map(|v| v.as_str().map(String::from).unwrap_or_else(|| v.to_string())) else {
                     return Ok(Outcome::new(json!({"jobs": self.shared.jobs_value()})));
                 };
                 self.shared.job_value(&id).map(Outcome::new).ok_or_else(|| {
                     let ids = self.shared.job_ids();
-                    ToolError::new(code::NOT_FOUND, format!("no job `{id}`"), "list_jobs shows the jobs of this server")
+                    ToolError::new(code::NOT_FOUND, format!("no job `{id}`"), "job_status without job_id lists the jobs of this server")
                         .with("closest", json!(contract::closest(&id, ids.iter().map(String::as_str), 5)))
                 })
             }
@@ -695,7 +860,11 @@ impl Server {
                                 "job_id": id,
                                 "next_step": "job_status gives the job's result",
                             }))),
-                            None => Err(ToolError::new(code::NOT_FOUND, format!("no job `{id}`"), "list_jobs shows the jobs of this server")),
+                            None => Err(ToolError::new(
+                                code::NOT_FOUND,
+                                format!("no job `{id}`"),
+                                "job_status without job_id lists the jobs of this server",
+                            )),
                         }
                     }
                     None => {
@@ -703,78 +872,32 @@ impl Server {
                     }
                 }
             }
-            "roundtrip_check" => {
-                let path = args.get("path").and_then(Value::as_str).unwrap_or_default().to_string();
-                let roots = self.backend.automation_roots();
-                let cx = self.error_context("roundtrip_check");
-                let r = deckcraft_engine::file_access::confine(roots.as_ref(), || -> Result<Value, String> {
-                    // WHIQ: neither package is held in memory: the save goes to a scratch file in
-                    // the spill folder and binary parts compare by their zip CRC.
-                    deckcraft_engine::task::phase("round trip: reading", 0.0, 0.3);
-                    let before = deckcraft_engine::io::open_file(&path)?;
-                    let loaded = deckcraft_engine::cmd::file::read_presentation_file(&path).map_err(|e| e.to_string())?;
-                    deckcraft_engine::task::phase("round trip: saving and comparing", 0.3, 1.0);
-                    let fmt = deckcraft_engine::cmd::file::format_for_path(&path);
-                    let fmt = if matches!(fmt, "pptx" | "potx" | "ppsx") { fmt } else { "pptx" };
-                    let dir = deckcraft_engine::model::spill::spill_dir();
-                    std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-                    let scratch = dir.join(format!(
-                        "roundtrip-{}-{}.{fmt}",
-                        std::process::id(),
-                        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0)
-                    ));
-                    let r = (|| {
-                        let mut f = std::fs::File::create(&scratch).map_err(|e| format!("{}: {e}", scratch.display()))?;
-                        {
-                            let mut w = std::io::BufWriter::with_capacity(1 << 20, &mut f);
-                            deckcraft_engine::pptx::export_into(&loaded.doc, fmt, &mut w, &mut |_, _, _| deckcraft_engine::task::check().is_ok())
-                                .map_err(|e| e.to_string())?;
-                            std::io::Write::flush(&mut w).map_err(|e| e.to_string())?;
-                        }
-                        let after = std::fs::File::open(&scratch).map_err(|e| format!("{}: {e}", scratch.display()))?;
-                        crate::roundtrip::compare_readers(std::io::BufReader::new(before), std::io::BufReader::new(after))
-                    })();
-                    let _ = std::fs::remove_file(&scratch);
-                    let mut v = r.map_err(|e| format!("{path}: {e}"))?;
-                    // What the open could not keep, or found unreferenced, is part of the answer.
-                    if !loaded.damaged.is_empty() {
-                        v["notKept"] = json!(loaded.damaged);
-                        v["lossless"] = json!(false);
-                    }
-                    if !loaded.unreferenced.is_empty() {
-                        v["unreferencedParts"] = deckcraft_engine::cmd::file::unreferenced_json(&loaded.unreferenced);
-                    }
-                    Ok(v)
-                });
-                match r {
-                    Ok(mut v) => {
-                        v["path"] = json!(absolute(&path));
-                        if v["lossless"] != true {
-                            v["next_step"] = json!(
-                                "the parts listed under problems would change on save: tell the owner before editing, or keep the original file"
-                            );
-                        }
-                        Ok(Outcome::new(v))
-                    }
-                    Err(e) => {
-                        let mut err = contract::classify(&e, &cx);
-                        self.add_candidates(&mut err, &e);
-                        Err(err)
-                    }
-                }
-            }
             "evict" => {
                 let ev = self.evict_all("evict");
                 Ok(Outcome::new(json!({"evicted": ev.iter().map(Evicted::to_value).collect::<Vec<_>>()})))
             }
-            "close_presentation" => self.close_active(args.get("discard").and_then(Value::as_bool).unwrap_or(false)),
-            "open_presentation" => self.open(args),
-            "export" => self.export(args, author, overwrite),
-            "save_presentation" => {
-                self.stamp_author(author);
-                self.tool(name, args)
+            "close" => self.close_active(args.get("discard").and_then(Value::as_bool).unwrap_or(false)),
+            "open" => self.open(args),
+            "save" => {
+                let fmt = save_format(args);
+                if !save_is_copy(args) {
+                    // the presentation is saved to the file (Save As)
+                    let mut o = self.save(args, author)?;
+                    let copy_only: Vec<&str> = COPY_ONLY.iter().copied().filter(|k| args.get(*k).is_some_and(|v| !v.is_null())).collect();
+                    if !copy_only.is_empty() {
+                        o.warnings.push(format!(
+                            "{} read only by a copy (png, jpeg, pdf, gif, outline): ignored by a save as {}",
+                            copy_only.iter().map(|k| format!("`{k}`")).collect::<Vec<_>>().join(", "),
+                            fmt.as_deref().unwrap_or("its own format")
+                        ));
+                    }
+                    Ok(o)
+                } else {
+                    // a copy: the presentation stays on its file
+                    self.export(args, author, overwrite)
+                }
             }
-            "run_command" => {
+            "execute" => {
                 let mut a = args.clone();
                 let mut warnings = vec![];
                 let id = a.get("command").and_then(Value::as_str).unwrap_or_default().to_string();
@@ -783,7 +906,10 @@ impl Server {
                     warnings.push(format!("command `{id}` read as `{canonical}`"));
                     a["command"] = json!(canonical);
                 }
-                if canonical.starts_with("file.save") || canonical == "file.export" {
+                if let Some((reason, next)) = crate::commands::lifecycle_refusal(&canonical) {
+                    return Err(ToolError::new(code::INVALID_ARGUMENT, reason, next));
+                }
+                if canonical == "file.export" {
                     self.stamp_author(author);
                 }
                 let mut o = self.tool(name, &a)?;
@@ -794,28 +920,16 @@ impl Server {
                 let mut a = args.clone();
                 let mut warnings = vec![];
                 if let Some(cmds) = a.get_mut("commands").and_then(Value::as_array_mut) {
-                    for c in cmds.iter_mut() {
-                        // WHIQ: a `{tool, args}` item names an editing tool, checked when it runs.
-                        if let Some(t) = c.get("tool").and_then(Value::as_str).filter(|t| !t.is_empty()).map(String::from) {
-                            match contract::resolve_tool(&t, crate::tools::BATCH_TOOLS) {
-                                Ok(canonical) if canonical != t => {
-                                    warnings.push(format!("tool `{t}` read as `{canonical}`"));
-                                    c["tool"] = json!(canonical);
-                                }
-                                Ok(_) => {}
-                                Err(close) => {
-                                    return Err(ToolError::new(
-                                        code::NOT_FOUND,
-                                        format!("unknown tool `{t}` in a batch item"),
-                                        format!("a batch item's tool is one of: {}", crate::tools::BATCH_TOOLS.join(", ")),
-                                    )
-                                    .with("closest", json!(close)));
-                                }
-                            }
-                            continue;
-                        }
+                    // every step's command is known, and none is a tool's, before any runs
+                    for (k, c) in cmds.iter_mut().enumerate() {
                         let id = c.get("command").and_then(Value::as_str).unwrap_or_default().to_string();
-                        let canonical = self.command_id(&id)?;
+                        let canonical = self.command_id(&id).map_err(|e| {
+                            let reason = format!("step {k}: {}", e.reason);
+                            ToolError { reason, ..e }
+                        })?;
+                        if let Some((reason, next)) = crate::commands::lifecycle_refusal(&canonical) {
+                            return Err(ToolError::new(code::INVALID_ARGUMENT, format!("step {k}: {reason} (nothing of the batch was run)"), next));
+                        }
                         if canonical != id {
                             warnings.push(format!("command `{id}` read as `{canonical}`"));
                             c["command"] = json!(canonical);
@@ -826,7 +940,7 @@ impl Server {
                 o.warnings.extend(warnings);
                 Ok(o)
             }
-            "render_slide" => self.render(args),
+            "render" => self.render(args),
             "render_preview" | "export_markdown" => {
                 // WHIQ: an answer that is returned stops at the answer size (the page or text as JSON string bytes, with 12 KiB for the
                 // rest of the answer: its stats, its next_step), never trimmed; with `out` it is written whole.
@@ -835,7 +949,7 @@ impl Server {
                 a["max_bytes"] = json!(crate::answer_cap::MAX_ANSWER_CHARS - (12 << 10));
                 self.tool(name, &a)
             }
-            "build_deck" | "new_presentation" => {
+            "build_deck" | "new" => {
                 let o = self.tool(name, args)?;
                 self.shared.clear_evicted();
                 Ok(o)
@@ -853,7 +967,7 @@ impl Server {
                 "pass `command`: a command id from list_commands, e.g. slide.new",
             ));
         }
-        let ids: Vec<&str> = deckcraft_engine::command_specs().iter().map(|c| c.id).collect();
+        let ids: Vec<&str> = deckcraft_engine::command_specs().iter().map(|c| c.id).chain([crate::commands::FORMAT_SHAPE]).collect();
         // A connected app may know commands this build does not: pass unknown ids through then.
         if self.backend.has_ui() && !ids.contains(&id) {
             return Ok(id.to_string());
@@ -976,6 +1090,12 @@ impl Server {
         }
     }
 
+    /// `save` in the presentation's own formats: the caller's name on the file, then the save.
+    fn save(&mut self, args: &Value, author: Option<&str>) -> Result<Outcome, ToolError> {
+        self.stamp_author(author);
+        self.tool("save", args)
+    }
+
     fn open(&mut self, args: &Value) -> Result<Outcome, ToolError> {
         let path = args.get("path").and_then(Value::as_str).unwrap_or_default().to_string();
         let want_job = args.get("async").and_then(Value::as_bool).unwrap_or(false);
@@ -993,7 +1113,7 @@ impl Server {
                 return Ok(Outcome::new(json!({
                     "job_id": id,
                     "status": "running",
-                    "tool": "open_presentation",
+                    "tool": "open",
                     "bytes": size,
                     // AGREED LIMIT (owner, 2026-11-28): 500 ms — the retry_after_ms of an open or export started as a job — why: item 26 rule 5 — arbitrary by agreement.
                     "retry_after_ms": 500,
@@ -1001,8 +1121,18 @@ impl Server {
                 })));
             }
         }
-        let o = self.tool("open_presentation", args)?;
+        let mut o = self.tool("open", args)?;
         self.shared.clear_evicted();
+        // (item 29.8, owner D2 A) the open of a PowerPoint file says what a save would drop, before anything is edited
+        let doc = self.backend.session().and_then(|s| s.active().map(|d| Arc::clone(&d.doc)));
+        deckcraft_engine::file_access::confine(roots.as_ref(), || match doc {
+            Some(doc) => add_save_check(&mut o.value, &path, &doc),
+            // a connected app keeps the presentation: the file is read here to check it
+            None => match deckcraft_engine::cmd::file::read_presentation_file(&path) {
+                Ok(loaded) => add_save_check(&mut o.value, &path, &loaded.doc),
+                Err(e) => o.value["save_check"] = json!(format!("what a save would drop could not be checked: {e}")),
+            },
+        });
         Ok(o)
     }
 
@@ -1031,7 +1161,7 @@ impl Server {
                 return Ok(Outcome::new(json!({
                     "job_id": id,
                     "status": "running",
-                    "tool": "export",
+                    "tool": "save",
                     "slides": n,
                     // AGREED LIMIT (owner, 2026-11-28): 500 ms — the retry_after_ms of an open or export started as a job — why: item 26 rule 5 — arbitrary by agreement.
                     "retry_after_ms": 500,
@@ -1042,11 +1172,11 @@ impl Server {
         self.tool("export", args)
     }
 
-    /// `render_slide`, re-rendered smaller when the picture would flood the caller.
+    /// `render`, re-rendered smaller when the picture would flood the caller.
     fn render(&mut self, args: &Value) -> Result<Outcome, ToolError> {
         let cap = self.shared.config.max_image_bytes;
         let mut a = args.clone();
-        let mut o = self.tool("render_slide", &a)?;
+        let mut o = self.tool("render", &a)?;
         let mut tries = 0;
         while let Some(img) = &o.image {
             // AGREED LIMIT (owner, 2026-11-28): 4 tries — a render_slide picture over 6 MiB is drawn smaller up to four times, then returned as it is; each step is said — why: item 26 rule 5 — arbitrary by agreement.
@@ -1060,7 +1190,7 @@ impl Server {
                 "the picture at scale {scale:.3} was {} bytes (limit {cap}); returned at scale {next:.3}; pass `path` to write a full-size PNG",
                 img.len()
             );
-            o = self.tool("render_slide", &a)?;
+            o = self.tool("render", &a)?;
             o.warnings.push(w);
             tries += 1;
         }
@@ -1071,7 +1201,10 @@ impl Server {
     /// unless `discard`; the other open presentations are untouched.
     fn close_active(&mut self, discard: bool) -> Result<Outcome, ToolError> {
         let Some(s) = self.backend.session() else {
-            return self.tool("run_command", &json!({"command": "file.close"})).map(|_| Outcome::new(json!({"closed": true})));
+            return match self.backend.call("engine.execute", json!({"command": "file.close", "params": {}})) {
+                Ok(_) => Ok(Outcome::new(json!({"closed": true}))),
+                Err(e) => Err(contract::classify(&e, &self.error_context("close"))),
+            };
         };
         let Some(st) = s.active() else {
             return Err(ToolError::new(code::NO_DOCUMENT, "no presentation is open", "nothing to close"));
@@ -1081,7 +1214,7 @@ impl Server {
             return Err(ToolError::new(
                 code::FAILED,
                 format!("`{title}` has unsaved changes"),
-                "save_presentation it first (or pass discard: true to lose the changes); server_status lists the open presentations",
+                "save it first (or pass discard: true to lose the changes); server_status lists the open presentations",
             ));
         }
         if let Some(i) = s.active_index() {
@@ -1091,21 +1224,14 @@ impl Server {
         Ok(Outcome::new(json!({"closed": true, "name": title, "document": handle, "active_document": active})))
     }
 
-    /// WHIQ: `save_presentation` (or an `export` in the same format) of a presentation the server
-    /// closed: the auto-saved copy (or the unchanged original) is copied to the path asked, which
-    /// is the save. `None` when the call is not such a save, or the format differs (that needs the
+    /// WHIQ: a `save` (or a copy in the same format) of a presentation the server closed: the
+    /// auto-saved copy (or the unchanged original) is copied to the path asked, which is the save. `None` when the call is not such a save, or the format differs (that needs the
     /// presentation open again, and the `evicted` answer says so).
     fn save_evicted(&mut self, name: &str, args: &Value, ev: &Evicted) -> Option<Result<Outcome, ToolError>> {
-        let wants_save = match name {
-            "save_presentation" => true,
-            "export" => true,
-            "run_command" => args.get("command").and_then(Value::as_str).is_some_and(|c| c == "file.save" || c == "file.saveAs"),
-            _ => false,
-        };
-        if !wants_save {
+        if name != "save" {
             return None;
         }
-        let params = if name == "run_command" { args.get("params").cloned().unwrap_or(Value::Null) } else { args.clone() };
+        let params = args.clone();
         let source = ev.reopen_path()?.to_string();
         let target = params.get("path").and_then(Value::as_str).map(String::from).or_else(|| ev.original.clone())?;
         let fmt = |p: &str| deckcraft_engine::cmd::file::format_for_path(p).to_string();
@@ -1139,7 +1265,7 @@ impl Server {
                     "saved_from": absolute(&source),
                     "evicted": ev.to_value(),
                     "next_step": format!(
-                        "saved. The presentation had been closed by the server ({}); the save wrote its work from {}. Call open_presentation {{path: \"{}\"}} to edit it further",
+                        "saved. The presentation had been closed by the server ({}); the save wrote its work from {}. Call open {{path: \"{}\"}} to edit it further",
                         ev.reason, source, absolute(&target)
                     ),
                 });
@@ -1210,7 +1336,7 @@ impl Server {
         }
         let roots = self.backend.automation_roots();
         let pending = self.shared.take_pending_opens();
-        for (jid, loaded) in pending {
+        for (jid, loaded, check) in pending {
             let path = loaded.path.clone();
             let Some(s) = self.backend.session() else { continue };
             let token = s.stage_loaded(loaded);
@@ -1218,17 +1344,25 @@ impl Server {
             s.ui_requests.clear();
             match r {
                 Ok(mut v) => {
-                    // WHIQ: the job's result names the presentation by its handle.
+                    // WHIQ: the job's result names the presentation by its handle, the presentation it opened (item 29.8) and
+                    // what a save would drop (checked on the job's thread).
+                    if !v.is_object() {
+                        v = json!({"result": v});
+                    }
                     if let (Some(d), Some(o)) = (s.active(), v.as_object_mut()) {
                         if let Some(i) = o.remove("document") {
                             o.insert("index".into(), i);
                         }
                         o.insert("document".into(), json!(handle_of(d.uid)));
+                        o.insert("documents_touched".into(), json!({"opened": [handle_of(d.uid)]}));
+                    }
+                    if let (Some(Value::Object(extra)), Some(o)) = (check, v.as_object_mut()) {
+                        o.extend(extra);
                     }
                     self.shared.job_done(&jid, v)
                 }
                 Err(e) => {
-                    let cx = self.error_context("open_presentation");
+                    let cx = self.error_context("open");
                     self.shared.job_failed(&jid, contract::classify(&e.to_string(), &cx).to_value());
                 }
             }
@@ -1269,7 +1403,9 @@ impl Server {
         // their count (rule 3) and, over the size, its answer is cut by structure, the whole answer in a file. A tool that changes
         // the presentation is never called again for the rest of its answer: that would repeat its changes.
         let max = crate::answer_cap::MAX_ANSWER_CHARS;
-        let read_only = crate::tools::read_only(name);
+        // (item 29.8) a command that only reads (text.find, slide.inspect…) pages like a reading tool: calling it again is safe
+        let command = (name == "execute").then(|| args.get("command").and_then(Value::as_str)).flatten().unwrap_or_default();
+        let read_only = crate::tools::read_only(name) || crate::commands::reads_only(command);
         let dir = self.shared.config.write_root.clone();
         match outcome {
             Ok(o) => {
@@ -1280,14 +1416,15 @@ impl Server {
                     let from = args.get("continue_from").and_then(Value::as_u64).unwrap_or(0) as usize;
                     offset = args.get("offset").and_then(Value::as_u64).map_or(from, |o| o as usize);
                     let limit = args.get("limit").and_then(Value::as_u64).map(|l| l as usize);
-                    if let Some(ptr) = page_pointer(name).map(str::to_string).or_else(|| (offset > 0).then(|| contract::bulk_pointer(&v)).flatten())
+                    if let Some(ptr) =
+                        page_pointer(name, args).map(str::to_string).or_else(|| (offset > 0).then(|| contract::bulk_pointer(&v)).flatten())
                         && (offset > 0 || limit.is_some())
                     {
                         total = contract::page(&mut v, &ptr, offset, limit);
                     }
                     // (bytes of JSON, which are never fewer than the characters the rule counts; 4 KiB for the paging words)
                     // AGREED LIMIT (owner, 2026-11-28): a page is sized to the answer rule less 4,096 characters for the paging words — why: item 26 rule 2 — necessary because they ride in the same answer.
-                    trimmed = contract::trim_list(&mut v, max - 4096, (name == "find_text").then_some("/matches"));
+                    trimmed = contract::trim_list(&mut v, max - 4096, command.eq_ignore_ascii_case("text.find").then_some("/matches"));
                 }
                 let mut sc = if v.is_object() { v } else { json!({"result": v}) };
                 if let Some(t) = &trimmed {
@@ -1321,7 +1458,12 @@ impl Server {
                     sc["previous_files_renamed"] = Value::Array(renamed.clone());
                     sc["notice"] = json!(format!(
                         "an existing file was kept: {} (pass overwrite: true to replace instead)",
-                        renamed.iter().filter_map(|r| r.get("previous").and_then(Value::as_str)).take(crate::answer_cap::LISTED).collect::<Vec<_>>().join(", ")
+                        renamed
+                            .iter()
+                            .filter_map(|r| r.get("previous").and_then(Value::as_str))
+                            .take(crate::answer_cap::LISTED)
+                            .collect::<Vec<_>>()
+                            .join(", ")
                     ));
                 }
                 if !recovered.is_empty() {

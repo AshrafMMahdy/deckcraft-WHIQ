@@ -1,7 +1,7 @@
 //! The serving loop of the WHIQ contract: nothing hangs, work is never lost.
 //!
 //! - The main thread reads requests. `ping`, `tools/list`, `server_status`, `job_status` and
-//!   `list_jobs` are answered at once from shared state; everything else is queued for one worker
+//!   `cancel` are answered at once from shared state; everything else is queued for one worker
 //!   thread that owns the session, in order.
 //! - A watchdog answers `busy` (with `retry_after_ms`) for a queued call that waited longer than
 //!   `--busy-after-ms`, adds files finished `open` jobs read, and evicts (auto-saves and closes)
@@ -173,7 +173,7 @@ fn fast_answer(msg: &Value, shared: &Arc<Shared>, server: &Arc<Mutex<Server>>, h
                             None => {
                                 let ids = shared.job_ids();
                                 return Some(json!({"jsonrpc": "2.0", "id": id_of(msg), "result": tool_error(
-                                    &ToolError::new(code::NOT_FOUND, format!("no job `{id}`"), "list_jobs shows the jobs of this server")
+                                    &ToolError::new(code::NOT_FOUND, format!("no job `{id}`"), "job_status without job_id lists the jobs of this server")
                                         .with("closest", json!(contract::closest(&id, ids.iter().map(String::as_str), 5))),
                                 )}));
                             }
@@ -211,10 +211,6 @@ fn fast_answer(msg: &Value, shared: &Arc<Shared>, server: &Arc<Mutex<Server>>, h
                     }
                     tool_result(answer)
                 }
-                "list_jobs" => {
-                    adopt_if_free(shared, server);
-                    tool_result(json!({"jobs": shared.jobs_value()}))
-                }
                 "job_status" => {
                     adopt_if_free(shared, server);
                     let jid = args
@@ -235,8 +231,12 @@ fn fast_answer(msg: &Value, shared: &Arc<Shared>, server: &Arc<Mutex<Server>>, h
                             None => {
                                 let ids = shared.job_ids();
                                 tool_error(
-                                    &ToolError::new(code::NOT_FOUND, format!("no job `{jid}`"), "list_jobs shows the jobs of this server")
-                                        .with("closest", json!(contract::closest(&jid, ids.iter().map(String::as_str), 5))),
+                                    &ToolError::new(
+                                        code::NOT_FOUND,
+                                        format!("no job `{jid}`"),
+                                        "job_status without job_id lists the jobs of this server",
+                                    )
+                                    .with("closest", json!(contract::closest(&jid, ids.iter().map(String::as_str), 5))),
                                 )
                             }
                         },
@@ -392,8 +392,10 @@ pub fn serve(server: Server, input: impl BufRead + Send + 'static, output: impl 
                     .filter(|t| t.is_string() || t.is_number())
                     .map(|t| (t.clone(), 0.0, Some(Instant::now())));
                 // `async: true` on a tool with no job of its own: a job from the start.
+                // (open and a copy-writing save make their own jobs, with their stages)
                 let wants_job = p.msg.pointer("/params/arguments/async").is_some_and(|a| a == true || a == "true")
-                    && !matches!(tool_name.as_deref(), Some("open_presentation" | "export"));
+                    && !(tool_name.as_deref() == Some("open")
+                        || (tool_name.as_deref() == Some("save") && p.msg.pointer("/params/arguments").is_some_and(crate::server::save_is_copy)));
                 if wants_job {
                     hand_off(&shared, &out, None);
                 }
@@ -597,8 +599,8 @@ mod whiq_tests {
             r["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap().to_string()).collect()
         };
         let headless = listed(false);
-        assert!(!headless.iter().any(|n| n == "screenshot" || n == "call_app") && headless.iter().any(|n| n == "render_slide"), "{headless:?}");
+        assert!(!headless.iter().any(|n| crate::tools::DESKTOP_ONLY.contains(&n.as_str())) && headless.iter().any(|n| n == "render"), "{headless:?}");
         let app = listed(true);
-        assert!(["screenshot", "call_app"].iter().all(|n| app.iter().any(|t| t == n)), "{app:?}");
+        assert!(crate::tools::DESKTOP_ONLY.iter().all(|n| app.iter().any(|t| t == n)), "{app:?}");
     }
 }

@@ -159,7 +159,7 @@ pub fn classify(msg: &str, cx: &ErrorContext<'_>) -> ToolError {
         return ToolError::new(code::DISK_FULL, msg, next);
     }
     if l.contains("password") && (l.contains("wrong") || l.contains("incorrect")) {
-        return ToolError::new(code::WRONG_PASSWORD, msg, "call open_presentation again with the right `password`");
+        return ToolError::new(code::WRONG_PASSWORD, msg, "call open again with the right `password`");
     }
     if l.contains("password-protected") || l.contains("password protected") || l.contains("encrypted") {
         return ToolError::new(
@@ -172,7 +172,7 @@ pub fn classify(msg: &str, cx: &ErrorContext<'_>) -> ToolError {
         return ToolError::new(code::CANCELLED, msg, "the call stopped at a safe point and changed nothing past it; call it again to do the work");
     }
     if l.contains("no presentation open") || l.contains("no document") || l.contains("no active") || l.contains("nothing is open") {
-        return ToolError::new(code::NO_DOCUMENT, msg, "call new_presentation, open_presentation or build_deck first");
+        return ToolError::new(code::NO_DOCUMENT, msg, "call new, open or build_deck first");
     }
     if l.contains("unknown command") {
         return ToolError::new(code::NOT_FOUND, msg, "call list_commands with a filter to find the command id");
@@ -185,7 +185,7 @@ pub fn classify(msg: &str, cx: &ErrorContext<'_>) -> ToolError {
         );
     }
     if l.contains("needs the desktop app") || l.contains("is a ui command") || l.contains("unsupported") {
-        return ToolError::new(code::UNSUPPORTED, msg, "this cannot be done headless; use render_slide / export / run_command instead");
+        return ToolError::new(code::UNSUPPORTED, msg, "this cannot be done headless; use render / save / execute instead");
     }
     if l.contains("no such file") || l.contains("os error 2") || l.contains("cannot find") || l.contains("not found") {
         return ToolError::new(code::NOT_FOUND, msg, "check the path; the closest matches are listed in `closest` when there are any");
@@ -197,18 +197,20 @@ pub fn classify(msg: &str, cx: &ErrorContext<'_>) -> ToolError {
         return ToolError::new(
             code::OUT_OF_RANGE,
             msg,
-            format!("{}; inspect_document lists the slides", range.unwrap_or_else(|| "use an existing slide index".into())),
+            format!("{}; inspect lists the slides", range.unwrap_or_else(|| "use an existing slide index".into())),
         )
         .with("index", json!(n));
     }
     if l.contains("no shape") || l.contains("no such shape") || l.contains("unknown shape") || l.contains("is not a shape id") {
-        return ToolError::new(code::NOT_FOUND, msg, "call inspect_slide to list the shape ids on the current slide (see `closest`)");
+        return ToolError::new(code::NOT_FOUND, msg, "call inspect with `slide` to list a slide's shape ids (see `closest`: the current slide's)");
     }
     if l.contains("too large") || l.contains("exceeds") || l.contains("too many") || l.contains("too big") {
         return ToolError::new(code::TOO_LARGE, msg, "ask for less at once: a slide range (slides: \"1-10\"), a smaller scale, or offset/limit");
     }
     if l.contains("missing")
         || l.contains("invalid")
+        // (item 29.8: a command's parameter of the wrong type — "`bold` takes boolean, and a string was sent")
+        || (l.contains(" takes ") && l.contains(" was sent"))
         || l.contains("must be")
         || l.contains("needs ")
         || l.contains("isn't")
@@ -219,11 +221,7 @@ pub fn classify(msg: &str, cx: &ErrorContext<'_>) -> ToolError {
     {
         return ToolError::new(code::INVALID_ARGUMENT, msg, format!("fix the argument named in the reason; tools/list has the schema of `{tool}`"));
     }
-    ToolError::new(
-        code::FAILED,
-        msg,
-        format!("check the arguments of `{tool}`; inspect_document shows the current state, server_status the server's"),
-    )
+    ToolError::new(code::FAILED, msg, format!("check the arguments of `{tool}`; inspect shows the current state, server_status the server's"))
 }
 
 fn slide_number_in(l: &str) -> Option<u64> {
@@ -298,23 +296,20 @@ pub fn closest<'a>(want: &str, names: impl IntoIterator<Item = &'a str>, n: usiz
 
 /// Short names agents use for tools.
 const TOOL_ALIASES: &[(&str, &str)] = &[
-    ("open", "open_presentation"),
-    ("open_deck", "open_presentation"),
-    ("save", "save_presentation"),
-    ("save_deck", "save_presentation"),
-    ("new", "new_presentation"),
-    ("new_deck", "new_presentation"),
+    ("open_deck", "open"),
+    ("open_file", "open"),
+    ("load", "open"),
+    ("save_deck", "save"),
+    ("save_as", "save"),
+    ("save_file", "save"),
+    ("new_deck", "new"),
     ("status", "server_status"),
-    ("render", "render_slide"),
-    ("inspect", "inspect_document"),
     ("build", "build_deck"),
     ("job", "job_status"),
-    ("jobs", "list_jobs"),
-    ("overlay", "add_overlays"),
-    ("overlays", "add_overlays"),
-    ("close", "close_presentation"),
-    ("theme_from_template", "adopt_template"),
-    ("apply_template", "adopt_template"),
+    ("jobs", "job_status"),
+    ("stop", "cancel"),
+    ("commands", "list_commands"),
+    ("run", "execute"),
 ];
 
 /// Resolve a tool name forgivingly. `Err` carries the closest names.
@@ -417,9 +412,11 @@ pub fn normalize_args(tool: &str, schema: &Value, args: &Value) -> Normalized {
                 if v.is_null() {
                     continue;
                 }
-                let ty = props.get(&c).and_then(|p| p.get("type")).cloned().unwrap_or_else(|| {
-                    if COMMON_ARGS.contains(&c.as_str()) { common_type(&c) } else { Value::Null }
-                });
+                let ty = props
+                    .get(&c)
+                    .and_then(|p| p.get("type"))
+                    .cloned()
+                    .unwrap_or_else(|| if COMMON_ARGS.contains(&c.as_str()) { common_type(&c) } else { Value::Null });
                 if !type_fits(&v, &ty) {
                     return Normalized { args: Value::Object(out), warnings, error: Some(type_error(&c, &v, &ty)) };
                 }
@@ -443,14 +440,19 @@ pub fn normalize_args(tool: &str, schema: &Value, args: &Value) -> Normalized {
         }
     }
     // (item 26, rule 1: a required argument left out is refused here — it reached the tool, which read it as absent)
-    let required: Vec<String> =
-        schema.get("required").and_then(Value::as_array).map(|r| r.iter().filter_map(Value::as_str).map(str::to_string).collect()).unwrap_or_default();
+    let required: Vec<String> = schema
+        .get("required")
+        .and_then(Value::as_array)
+        .map(|r| r.iter().filter_map(Value::as_str).map(str::to_string).collect())
+        .unwrap_or_default();
     let missing: Vec<String> = required.iter().filter(|r| !out.contains_key(*r)).map(|m| format!("`{m}`")).collect();
     if !missing.is_empty() {
         let doc: Vec<String> = props
             .iter()
             .filter(|(k, _)| required.contains(k))
-            .map(|(k, p)| format!("{k}: {}", p.get("description").and_then(Value::as_str).or_else(|| p.get("type").and_then(Value::as_str)).unwrap_or("")))
+            .map(|(k, p)| {
+                format!("{k}: {}", p.get("description").and_then(Value::as_str).or_else(|| p.get("type").and_then(Value::as_str)).unwrap_or(""))
+            })
             .collect();
         let e = ToolError::new(
             code::INVALID_ARGUMENT,
@@ -677,13 +679,13 @@ mod tests {
 
     #[test]
     fn names_are_forgiving() {
-        let names = ["render_slide", "open_presentation", "server_status"];
-        assert_eq!(resolve_tool("renderSlide", &names), Ok("render_slide"));
-        assert_eq!(resolve_tool("Render-Slide", &names), Ok("render_slide"));
-        assert_eq!(resolve_tool("open", &names), Ok("open_presentation"));
+        let names = ["render", "open", "server_status", "list_commands"];
+        assert_eq!(resolve_tool("Render", &names), Ok("render"));
+        assert_eq!(resolve_tool("listCommands", &names), Ok("list_commands"));
+        assert_eq!(resolve_tool("load", &names), Ok("open"));
         assert_eq!(resolve_tool("STATUS", &names), Ok("server_status"));
-        let e = resolve_tool("rendr_slide", &names).unwrap_err();
-        assert_eq!(e.first().map(String::as_str), Some("render_slide"));
+        let e = resolve_tool("rendr", &names).unwrap_err();
+        assert_eq!(e.first().map(String::as_str), Some("render"));
         let ids = ["slide.new", "slide.notes", "shape.fill"];
         assert_eq!(resolve_command("Slide.New", &ids), Ok("slide.new"));
         assert_eq!(resolve_command("slide_new", &ids), Ok("slide.new"));
@@ -720,7 +722,7 @@ mod tests {
 
     #[test]
     fn errors_are_classified() {
-        let cx = ErrorContext { tool: "save_presentation", write_root: Some("/w".into()), ..Default::default() };
+        let cx = ErrorContext { tool: "save", write_root: Some("/w".into()), ..Default::default() };
         let e = classify("automation path rejected: outside the write root /w: /etc/x", &cx);
         assert_eq!(e.code, code::OUTSIDE_ROOT);
         assert!(e.next_step.contains("/w"));

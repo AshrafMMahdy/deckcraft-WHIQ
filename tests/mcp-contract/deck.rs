@@ -19,19 +19,19 @@ fn start(dir: &Path) -> Mcp {
 
 /// A plain picture to put on slides: a rendered blank slide.
 fn picture(m: &mut Mcp, dir: &Path, name: &str) -> PathBuf {
-    m.ok("new_presentation", json!({"blank": false}));
+    m.ok("new", json!({"blank": false}));
     let p = dir.join(name);
-    m.ok("render_slide", json!({"path": p.to_str().unwrap(), "scale": 0.5}));
-    m.ok("close_presentation", json!({}));
+    m.ok("render", json!({"path": p.to_str().unwrap(), "scale": 0.5}));
+    m.ok("close", json!({}));
     p
 }
 
 fn slides(m: &mut Mcp) -> Vec<Value> {
-    m.ok("inspect_document", json!({}))["slides"].as_array().unwrap().clone()
+    m.ok("inspect", json!({}))["slides"].as_array().unwrap().clone()
 }
 
 fn shapes(m: &mut Mcp, index: usize) -> Vec<Value> {
-    m.ok("inspect_slide", json!({"index": index}))["shapes"].as_array().unwrap().clone()
+    m.ok("inspect", json!({"slide": index}))["shapes"].as_array().unwrap().clone()
 }
 
 fn named<'a>(shapes: &'a [Value], name: &str) -> Vec<&'a Value> {
@@ -131,7 +131,7 @@ fn the_nine_layouts_each_with_speaker_notes() {
     }
     assert!(zip_text(&file, "ppt/slides/slide2.xml").contains("type=\"slidenum\""));
     // It opens again with the same content.
-    m.ok("open_presentation", json!({"path": "nine.pptx"}));
+    m.ok("open", json!({"path": "nine.pptx"}));
     let again = slides(&mut m);
     assert_eq!(again.len(), 14);
     assert_eq!(again[8]["notes"], "n-chart");
@@ -208,7 +208,7 @@ fn overlay_regression_deck_renders_every_mark() {
     let r = m.ok("build_deck", overlay_deck());
     assert!(r["warnings"].as_array().unwrap().is_empty(), "{r}");
     let png = dir.join("overlay-regression.png");
-    m.ok("render_slide", json!({"slide": 0, "scale": 1, "path": png.to_str().unwrap()}));
+    m.ok("render", json!({"slide": 0, "scale": 1, "path": png.to_str().unwrap()}));
     let bytes = std::fs::read(&png).unwrap();
     // Kept for people to look at.
     let out = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("overlay-regression.png");
@@ -319,12 +319,11 @@ fn add_overlays_relative_to_the_image_keeps_each_mark_on_the_drawing() {
     let sh = shapes(&mut m, 0);
     let id = sh.iter().find(|s| s["name"] == "Picture").unwrap()["id"].as_u64().unwrap();
     m.ok(
-        "add_overlays",
-        json!({"id": id, "relativeTo": "image", "overlays": [
+        "execute", json!({"command": "picture.overlay", "params": {"id": id, "relativeTo": "image", "overlays": [
             {"kind": "rect", "x": 0, "y": 0, "w": 100, "h": 100, "label": "Whole"},
             {"kind": "rect", "x": 8, "y": 12, "w": 22, "h": 14, "label": "TP-001 Storage compound"},
             {"kind": "line", "x": 5, "y": 85, "w": 92, "h": 85, "label": "Haul road"}
-        ]}),
+        ]}}),
     );
     let sh = shapes(&mut m, 0);
     let (ix, iy, iw, ih) = (276.24, 122.4, 407.52, 288.0);
@@ -333,7 +332,7 @@ fn add_overlays_relative_to_the_image_keeps_each_mark_on_the_drawing() {
     let line = boxed(&sh, "Overlay Line: Haul road");
     assert_box(line, [ix + 0.05 * iw, iy + 0.85 * ih, 0.87 * iw, 0.0], "a haul road");
     // The default stays the picture box.
-    m.ok("add_overlays", json!({"id": id, "overlays": [{"kind": "rect", "x": 0, "y": 0, "w": 100, "h": 100, "label": "Box"}]}));
+    m.ok("execute", json!({"command": "picture.overlay", "params": {"id": id, "overlays": [{"kind": "rect", "x": 0, "y": 0, "w": 100, "h": 100, "label": "Box"}]}}));
     assert_box(boxed(&shapes(&mut m, 0), "Overlay: Box"), [43.2, 122.4, 873.6, 288.0], "relativeTo box by default");
 }
 
@@ -343,17 +342,16 @@ fn overlays_go_on_an_existing_picture_from_the_platform_table() {
     let dir = scratch("overlay-existing");
     let mut m = start(&dir);
     let pic = picture(&mut m, &dir, "p.png");
-    m.ok("new_presentation", json!({}));
-    let id = m.ok("insert_picture", json!({"path": pic.to_str().unwrap(), "x": 100, "y": 100, "w": 400, "h": 225}))["id"].as_u64().unwrap();
+    m.ok("new", json!({}));
+    let id = m.ok("execute", json!({"command": "insert.picture", "params": {"path": pic.to_str().unwrap(), "x": 100, "y": 100, "w": 400, "h": 225}}))["id"].as_u64().unwrap();
     let r = m.ok(
-        "add_overlays",
-        json!({"id": id, "rows": [
+        "execute", json!({"command": "picture.overlay", "params": {"id": id, "rows": [
             ["shape", "x", "y", "w", "h", "colour", "label", "points", "style"],
             ["rect", "10", "10", "20", "20", "2b6cb0", "TP-001", "", "dashed"],
             ["line", "0", "0", "100", "100", "C05621", "", "", "arrows"],
             ["path", "", "", "", "", "6B46C1", "Route", "5,50 12,48 20,55", "arrow"],
             ["text", "50", "50", "", "", "000000", "Note", "", ""]
-        ]}),
+        ]}}),
     );
     assert_eq!(r["ids"].as_array().unwrap().len(), 6, "{r}");
     let sh = shapes(&mut m, 0);
@@ -362,9 +360,9 @@ fn overlays_go_on_an_existing_picture_from_the_platform_table() {
     let line = sh.iter().find(|s| s["name"] == "Overlay Line").unwrap();
     assert_eq!(line["box"], json!([100.0, 100.0, 400.0, 225.0]));
     // Undo removes them in one step.
-    m.ok("run_command", json!({"command": "edit.undo"}));
+    m.ok("execute", json!({"command": "edit.undo"}));
     assert!(!shapes(&mut m, 0).iter().any(|s| s["name"].as_str().unwrap().starts_with("Overlay")));
-    let e = m.err("add_overlays", json!({"id": id, "overlays": []}));
+    let e = m.err("execute", json!({"command": "picture.overlay", "params": {"id": id, "overlays": []}}));
     assert_eq!(e["code"], "invalid_argument", "{e}");
 }
 
@@ -377,17 +375,17 @@ fn a_deck_built_from_a_company_template_takes_its_theme_masters_and_layouts() {
     let logo = picture(&mut m, &dir, "logo.png");
     // The company's template: own palette and fonts, a logo on the master, renamed layouts.
     m.ok("build_deck", json!({"titleSlide": false, "theme": {"accent": "#C0392B", "accent2": "#27AE60", "heading": "#2C3E50", "fontHead": "Merriweather", "fontBody": "Lato"}, "slides": [{"layout": "bullets", "title": "x", "bullets": ["y"]}]}));
-    m.ok("run_command", json!({"command": "view.slideMaster", "params": {"master": 0}}));
-    m.ok("insert_picture", json!({"path": logo.to_str().unwrap(), "x": 840, "y": 20, "w": 100, "h": 56}));
-    m.ok("run_command", json!({"command": "master.renameLayout", "params": {"name": "ACME Title", "master": 0, "layout": 0}}));
-    m.ok("run_command", json!({"command": "view.closeMaster"}));
-    m.ok("save_presentation", json!({"path": "acme.potx"}));
+    m.ok("execute", json!({"command": "view.slideMaster", "params": {"master": 0}}));
+    m.ok("execute", json!({"command": "insert.picture", "params": {"path": logo.to_str().unwrap(), "x": 840, "y": 20, "w": 100, "h": 56}}));
+    m.ok("execute", json!({"command": "master.renameLayout", "params": {"name": "ACME Title", "master": 0, "layout": 0}}));
+    m.ok("execute", json!({"command": "view.closeMaster"}));
+    m.ok("save", json!({"path": "acme.potx"}));
     let potx = dir.join("acme.potx");
     let ct = zip_text(&potx, "[Content_Types].xml");
     assert!(ct.contains("application/vnd.openxmlformats-officedocument.presentationml.template.main+xml"), "{ct}");
     let master_xml = zip_text(&potx, "ppt/slideMasters/slideMaster1.xml");
     assert!(master_xml.contains("<p:pic>"), "the logo is on the template's master");
-    let tdoc = m.ok("inspect_document", json!({}));
+    let tdoc = m.ok("inspect", json!({}));
 
     // A deck built from it.
     let r = m.ok(
@@ -399,7 +397,7 @@ fn a_deck_built_from_a_company_template_takes_its_theme_masters_and_layouts() {
     ], "path": "quarterly.pptx"}),
     );
     assert_eq!(r["template"], true, "{r}");
-    let doc = m.ok("inspect_document", json!({}));
+    let doc = m.ok("inspect", json!({}));
     assert_eq!(doc["theme"], tdoc["theme"]);
     assert_eq!(doc["fonts"]["major"], "Merriweather");
     assert_eq!(doc["fonts"]["minor"], "Lato");
@@ -419,46 +417,46 @@ fn a_deck_built_from_a_company_template_takes_its_theme_masters_and_layouts() {
     assert!(layout_xml.contains("ACME Title"), "the title slide uses the template's title layout");
 
     // adopt_template restyles a deck that is already built.
-    m.ok("new_presentation", json!({"theme": "Harbor"}));
-    m.ok("add_slide", json!({"layout": "titleAndContent", "title": "Old look", "body": "text"}));
-    let r = m.ok("adopt_template", json!({"path": "acme.potx"}));
+    m.ok("new", json!({"theme": "Harbor"}));
+    m.ok("execute", json!({"command": "slide.new", "params": {"layout": "titleAndContent", "title": "Old look", "body": "text"}}));
+    let r = m.ok("execute", json!({"command": "design.adoptTemplate", "params": {"path": "acme.potx"}}));
     assert_eq!(r["slides"], 2, "{r}");
-    let doc = m.ok("inspect_document", json!({}));
+    let doc = m.ok("inspect", json!({}));
     assert_eq!(doc["fonts"]["major"], "Merriweather");
     assert_eq!(lnames(&doc), lnames(&tdoc));
-    m.ok("save_presentation", json!({"path": "restyled.pptx"}));
+    m.ok("save", json!({"path": "restyled.pptx"}));
     assert!(zip_text(&dir.join("restyled.pptx"), "ppt/theme/theme1.xml").contains("C0392B"));
-    let slide = m.ok("inspect_slide", json!({"index": 1}));
+    let slide = m.ok("inspect", json!({"slide": 1}));
     assert_eq!(slide["title"], "Old look", "content kept");
 }
 
 #[test]
 fn export_png_at_a_scale_pdf_and_outline() {
-    let dir = scratch("export");
+    let dir = scratch("save");
     let mut m = start(&dir);
     m.ok("build_deck", json!({"title": "Exported", "slides": [{"layout": "bullets", "title": "First point", "bullets": ["a"]}, {"layout": "quote", "title": "Q", "quote": "q"}]}));
-    m.ok("export", json!({"path": "half.png", "slide": 0, "scale": 0.5}));
+    m.ok("save", json!({"path": "half.png", "slide": 0, "scale": 0.5}));
     assert_eq!(png_size(&std::fs::read(dir.join("half.png")).unwrap()), (480, 270));
-    m.ok("export", json!({"path": "double.png", "slide": 1, "scale": 2}));
+    m.ok("save", json!({"path": "double.png", "slide": 1, "scale": 2}));
     assert_eq!(png_size(&std::fs::read(dir.join("double.png")).unwrap()), (1920, 1080));
-    let r = m.ok("export", json!({"path": "all.png", "all": true, "scale": 0.25}));
+    let r = m.ok("save", json!({"path": "all.png", "all": true, "scale": 0.25}));
     assert_eq!(r["files"].as_array().unwrap().len(), 3);
-    m.ok("export", json!({"path": "deck.pdf"}));
+    m.ok("save", json!({"path": "deck.pdf"}));
     let vector = std::fs::read(dir.join("deck.pdf")).unwrap();
     assert!(vector.starts_with(b"%PDF"));
     // Vector artwork with real text (an embedded font subset), unless raster is asked for.
     let has = |b: &[u8], n: &[u8]| b.windows(n.len()).any(|w| w == n);
     assert!(has(&vector, b"/FontFile2") || has(&vector, b"/FontFile3"), "fonts embedded");
     assert!(!has(&vector, b"/Subtype /Image") && !has(&vector, b"/Subtype/Image"), "no slide pictures in the vector PDF");
-    m.ok("export", json!({"path": "raster.pdf", "raster": true}));
+    m.ok("save", json!({"path": "raster.pdf", "raster": true}));
     let raster = std::fs::read(dir.join("raster.pdf")).unwrap();
     assert!(has(&raster, b"/Subtype /Image") || has(&raster, b"/Subtype/Image"), "raster: slide pictures");
     assert!(vector.len() * 3 < raster.len(), "vector {} vs raster {}", vector.len(), raster.len());
-    m.ok("export", json!({"path": "notes.pdf", "layout": "notes"}));
-    m.ok("export", json!({"path": "outline.txt"}));
+    m.ok("save", json!({"path": "notes.pdf", "layout": "notes"}));
+    m.ok("save", json!({"path": "outline.txt"}));
     let outline = std::fs::read_to_string(dir.join("outline.txt")).unwrap();
     assert!(outline.contains("Exported") && outline.contains("First point"), "{outline}");
-    let r = m.call("render_slide", json!({"slide": 0, "scale": 0.5}));
+    let r = m.call("render", json!({"slide": 0, "scale": 0.5}));
     assert_eq!(r["content"][0]["type"], "image");
     assert_eq!(r["structuredContent"]["width"], 480);
 }
@@ -475,11 +473,11 @@ fn editing_in_place_keeps_media_animations_fonts_and_unknown_parts() {
     let dir = scratch("lossless");
     let mut m = start(&dir);
     let pic = picture(&mut m, &dir, "photo.png");
-    m.ok("new_presentation", json!({}));
-    m.ok("add_slide", json!({"layout": "titleAndContent", "title": "Customer slide", "body": "keep me"}));
-    m.ok("insert_picture", json!({"path": pic.to_str().unwrap(), "x": 500, "y": 200, "w": 300, "h": 170}));
-    m.ok("run_command", json!({"command": "animation.add", "params": {"effect": "fade", "class": "entrance"}}));
-    m.ok("save_presentation", json!({"path": "base.pptx"}));
+    m.ok("new", json!({}));
+    m.ok("execute", json!({"command": "slide.new", "params": {"layout": "titleAndContent", "title": "Customer slide", "body": "keep me"}}));
+    m.ok("execute", json!({"command": "insert.picture", "params": {"path": pic.to_str().unwrap(), "x": 500, "y": 200, "w": 300, "h": 170}}));
+    m.ok("execute", json!({"command": "animation.add", "params": {"effect": "fade", "class": "entrance"}}));
+    m.ok("save", json!({"path": "base.pptx"}));
 
     // The customer's copy: an embedded font, an add-in's part on the presentation and on the
     // slide, and an extension element on the slide (none of which DeckCraft models).
@@ -528,11 +526,11 @@ fn editing_in_place_keeps_media_animations_fonts_and_unknown_parts() {
     }
 
     // Open, edit one title in place, save over the same file.
-    m.ok("open_presentation", json!({"path": "customer.pptx"}));
+    m.ok("open", json!({"path": "customer.pptx"}));
     let title = shapes(&mut m, 1).into_iter().find(|s| s["placeholder"] == "title").unwrap();
-    m.ok("go_to_slide", json!({"index": 1}));
-    m.ok("set_text", json!({"id": title["id"], "text": "Customer slide (edited)"}));
-    let r = m.ok("save_presentation", json!({}));
+    m.ok("execute", json!({"command": "slide.go", "params": {"index": 1}}));
+    m.ok("execute", json!({"command": "text.set", "params": {"id": title["id"], "text": "Customer slide (edited)"}}));
+    let r = m.ok("save", json!({}));
     assert_eq!(r["previous_files_renamed"][0]["previous"], json!(dir.join("OLD_customer.pptx").to_str().unwrap()), "{r}");
 
     let (before, after) = (dir.join("OLD_customer.pptx"), dir.join("customer.pptx"));
@@ -586,7 +584,7 @@ fn render_preview_and_export_markdown_read_a_fifty_slide_deck_in_windows() {
     // One call builds all 50 slides (and the title slide).
     let built = m.ok("build_deck", json!({"title": "Big deck", "slides": fifty_slides(), "path": "big.pptx"}));
     assert_eq!(built["slides"], 51, "{built}");
-    m.ok("close_presentation", json!({"discard": true}));
+    m.ok("close", json!({"discard": true}));
 
     // The tool reads the file by path (nothing open), a window at a time within the answer budget.
     let tools = m.request("tools/list", json!({}));
@@ -641,7 +639,7 @@ fn render_preview_and_export_markdown_read_a_fifty_slide_deck_in_windows() {
     assert!(!text.contains("## Slide 7:"));
 
     // The open presentation, when no path is given.
-    m.ok("open_presentation", json!({"path": "big.pptx"}));
+    m.ok("open", json!({"path": "big.pptx"}));
     let v = m.ok("render_preview", json!({"slide_start": 10, "slide_count": 3}));
     assert_eq!((v["slide_start"].clone(), v["slides_rendered"].clone(), v["next_slide_start"].clone()), (json!(10), json!(3), json!(13)));
     m.close();
@@ -652,41 +650,42 @@ fn one_batch_applies_hundreds_of_edits() {
     let dir = scratch("bulk");
     let mut m = start(&dir);
     let pic = picture(&mut m, &dir, "pic.png");
-    m.ok("new_presentation", json!({"blank": true}));
+    m.ok("new", json!({"blank": true}));
     let mut items = vec![];
     for k in 0..10 {
-        items.push(json!({"tool": "add_slide", "args": {"layout": "titleOnly", "title": format!("Slide {k}")}}));
+        items.push(json!({"command": "slide.new", "params": {"layout": "titleOnly", "title": format!("Slide {k}")}}));
     }
     for k in 0..10 {
         for j in 0..15 {
-            items.push(json!({"slide": k, "tool": "add_shape", "args": {"preset": "roundRect", "x": 20 + j * 40, "y": 120, "w": 36, "h": 30, "text": format!("{k}.{j}"), "fill": "accent2"}}));
+            items.push(json!({"slide": k, "command": "shape.insert", "params": {"preset": "roundRect", "rect": [20 + j * 40, 120, 36, 30], "text": format!("{k}.{j}"), "fill": "accent2"}}));
             if j % 5 == 0 {
                 // set_text on the shape just made (the selection).
-                items.push(json!({"tool": "set_text", "args": {"text": format!("Set {k}.{j}")}}));
+                items.push(json!({"command": "text.set", "params": {"text": format!("Set {k}.{j}")}}));
             }
         }
-        items.push(json!({"slide": k, "tool": "insert_table", "args": {"rows": 2, "cols": 2, "data": [["A", "B"], [format!("{k}"), "x"]], "x": 40, "y": 200, "w": 300, "h": 80}}));
+        items.push(json!({"slide": k, "command": "insert.table", "params": {"rows": 2, "cols": 2, "data": [["A", "B"], [format!("{k}"), "x"]], "rect": [40, 200, 300, 80]}}));
         items.push(json!({"slide": k, "command": "shape.insert", "params": {"preset": "rightArrow", "rect": [400, 300, 120, 60]}}));
     }
-    items.push(json!({"slide": 0, "tool": "insert_picture", "args": {"path": pic.to_str().unwrap(), "x": 500, "y": 300, "w": 300, "h": 180}}));
-    items.push(json!({"slide": 0, "tool": "add_overlays", "args": {"overlays": [{"kind": "rect", "x": 10, "y": 10, "w": 30, "h": 30, "color": "#FF0000"}, {"kind": "line", "x": 5, "y": 90, "w": 90, "h": 10, "arrow": "end"}]}}));
+    items.push(json!({"slide": 0, "command": "insert.picture", "params": {"path": pic.to_str().unwrap(), "x": 500, "y": 300, "w": 300, "h": 180}}));
+    items.push(json!({"slide": 0, "command": "picture.overlay", "params": {"overlays": [{"kind": "rect", "x": 10, "y": 10, "w": 30, "h": 30, "color": "#FF0000"}, {"kind": "line", "x": 5, "y": 90, "w": 90, "h": 10, "arrow": "end"}]}}));
     let n = items.len();
     assert!(n >= 200, "{n}");
     let r = m.call("batch", json!({"commands": items}));
     assert_eq!(r["isError"], false, "{r}");
     let steps = r["structuredContent"]["result"].as_array().cloned().unwrap_or_default();
     assert!(steps.iter().all(|s| s["ok"] == true), "{r}");
-    let doc = m.ok("inspect_document", json!({}));
+    let doc = m.ok("inspect", json!({}));
     assert_eq!(doc["slides"].as_array().unwrap().len(), 10);
     for k in 0..10 {
-        let shapes = m.ok("inspect_slide", json!({"index": k}))["shapes"].as_array().unwrap().clone();
+        let shapes = m.ok("inspect", json!({"slide": k}))["shapes"].as_array().unwrap().clone();
         assert!(shapes.len() >= 18, "slide {k}: {} shapes", shapes.len());
         let all = serde_json::to_string(&shapes).unwrap();
         assert!(all.contains(&format!("Set {k}.5")) && all.contains(&format!("{k}.14")) && !all.contains(&format!("\"{k}.5\"")), "slide {k}");
     }
-    // A batch with an unknown tool is refused before anything runs, with the closest names.
-    let e = m.err("batch", json!({"commands": [{"tool": "paint_everything", "args": {}}]}));
+    // A batch with an unknown command is refused before anything runs, with the closest names.
+    let e = m.err("batch", json!({"commands": [{"command": "slide.new", "params": {}}, {"command": "paint.everything", "params": {}}]}));
     assert_eq!(e["code"], "not_found", "{e}");
+    assert_eq!(m.ok("inspect", json!({}))["slides"].as_array().unwrap().len(), 10, "nothing of it ran");
     m.close();
 }
 
@@ -707,17 +706,17 @@ fn an_agent_reads_creates_edits_deletes_and_searches_a_real_deck() {
             {"layout": "image", "title": "Plan", "image": {"path": "pic.png", "position": "full"}}
         ]}),
     );
-    m.ok("close_presentation", json!({"discard": true}));
-    m.ok("open_presentation", json!({"path": "real.pptx"}));
+    m.ok("close", json!({"discard": true}));
+    m.ok("open", json!({"path": "real.pptx"}));
 
     // READ: slides in order, layouts and masters.
-    let doc = m.ok("inspect_document", json!({}));
+    let doc = m.ok("inspect", json!({}));
     let titles: Vec<&str> = doc["slides"].as_array().unwrap().iter().map(|s| s["title"].as_str().unwrap_or("")).collect();
     assert_eq!(titles, ["Coverage", "Scope", "Register", "Output", "Plan"]);
     assert!(doc["masters"].as_array().unwrap().first().unwrap()["layouts"].as_array().unwrap().len() >= 5, "{doc}");
     assert!(doc["layouts"].as_array().unwrap().len() >= 5);
     // READ: every shape's text, a table's cells, a chart's data, a picture, the notes.
-    let s1 = m.ok("inspect_slide", json!({"index": 1}));
+    let s1 = m.ok("inspect", json!({"slide": 1}));
     assert!(serde_json::to_string(&s1["shapes"]).unwrap().contains("Crane\\nGate"), "{s1}");
     assert_eq!(s1["notes"], "say scope", "{s1}");
     let s2 = shapes(&mut m, 2);
@@ -729,46 +728,48 @@ fn an_agent_reads_creates_edits_deletes_and_searches_a_real_deck() {
     let s4 = shapes(&mut m, 4);
     assert!(s4.iter().any(|s| s["picture"]["type"] == "image/png"), "{s4:?}");
     // READ: a picture of a slide; the whole deck as markdown and as the preview page.
-    let png = m.call("render_slide", json!({"slide": 3}));
+    let png = m.call("render", json!({"slide": 3}));
     assert_eq!(png["content"][0]["type"], "image", "{png}");
     let md = m.ok("export_markdown", json!({}));
     assert!(md["markdown"].as_str().unwrap().contains("| Jan | 1 |"));
     assert_eq!(m.ok("render_preview", json!({}))["slides_rendered"], 5);
 
     // CREATE: a slide from a layout, shapes, a connector, a text box, a table, a chart, a picture, notes.
-    m.ok("go_to_slide", json!({"index": 4}));
-    m.ok("add_slide", json!({"layout": "titleOnly", "title": "Created"}));
+    m.ok("execute", json!({"command": "slide.go", "params": {"index": 4}}));
+    m.ok("execute", json!({"command": "slide.new", "params": {"layout": "titleOnly", "title": "Created"}}));
     let new_slide = 5;
-    let a = m.ok("add_shape", json!({"preset": "rect", "x": 40, "y": 120, "w": 120, "h": 60, "text": "Box A"}))["id"].clone();
-    let b = m.ok("add_shape", json!({"preset": "ellipse", "x": 400, "y": 300, "w": 120, "h": 60, "text": "Box B"}))["id"].clone();
-    let line = m.ok("add_shape", json!({"preset": "line", "x": 40, "y": 450, "w": 300, "h": 0}))["id"].clone();
-    let conn = m.ok("run_command", json!({"command": "shape.connect", "params": {"from": a, "to": b, "preset": "straightConnector1"}}))["id"].clone();
-    let tb = m.ok("add_text_box", json!({"x": 600, "y": 120, "w": 200, "text": "Free text"}))["id"].clone();
+    let a = m.ok("execute", json!({"command": "shape.insert", "params": {"preset": "rect", "rect": [40, 120, 120, 60], "text": "Box A"}}))["id"].clone();
+    let b = m.ok("execute", json!({"command": "shape.insert", "params": {"preset": "ellipse", "rect": [400, 300, 120, 60], "text": "Box B"}}))["id"].clone();
+    let line = m.ok("execute", json!({"command": "shape.insert", "params": {"preset": "line", "rect": [40, 450, 300, 0]}}))["id"].clone();
+    let conn = m.ok("execute", json!({"command": "shape.connect", "params": {"from": a, "to": b, "preset": "straightConnector1"}}))["id"].clone();
+    let tb = m.ok("execute", json!({"command": "insert.textBox", "params": {"rect": [600, 120, 200, 30.0], "text": "Free text"}}))["id"].clone();
     let tbl =
-        m.ok("insert_table", json!({"rows": 2, "cols": 2, "data": [["K", "V"], ["a", "1"]], "x": 40, "y": 300, "w": 300, "h": 80}))["id"].clone();
-    let ch = m.ok("insert_chart", json!({"type": "pie", "categories": ["x", "y"], "series": [{"name": "S", "values": [3, 4]}]}))["id"].clone();
-    let im = m.ok("insert_picture", json!({"path": pic.to_str().unwrap(), "x": 600, "y": 300, "w": 160, "h": 90}))["id"].clone();
-    m.ok("set_notes", json!({"text": "created notes", "slide": new_slide}));
+        m.ok("execute", json!({"command": "insert.table", "params": {"rect": [40, 300, 300, 80], "rows": 2, "cols": 2, "data": [["K", "V"], ["a", "1"]]}}))["id"].clone();
+    let ch = m.ok("execute", json!({"command": "insert.chart", "params": {"type": "pie", "categories": ["x", "y"], "series": [{"name": "S", "values": [3, 4]}]}}))["id"].clone();
+    let im = m.ok("execute", json!({"command": "insert.picture", "params": {"path": pic.to_str().unwrap(), "x": 600, "y": 300, "w": 160, "h": 90}}))["id"].clone();
+    m.ok("execute", json!({"command": "slide.notes", "params": {"text": "created notes", "index": new_slide}}));
     let made = shapes(&mut m, new_slide);
     for id in [&a, &b, &line, &conn, &tb, &tbl, &ch, &im] {
         assert!(made.iter().any(|s| &s["id"] == id), "{id} in {made:?}");
     }
     // A group of two shapes reads back with its children.
-    m.ok("run_command", json!({"command": "arrange.group", "params": {"ids": [a, b]}}));
+    m.ok("execute", json!({"command": "arrange.group", "params": {"ids": [a, b]}}));
     let grouped = shapes(&mut m, new_slide);
     let g = grouped.iter().find(|s| s["children"].is_array()).unwrap();
     assert_eq!(g["children"].as_array().unwrap().len(), 2);
-    m.ok("run_command", json!({"command": "arrange.ungroup", "params": {"ids": [g["id"]]}}));
+    m.ok("execute", json!({"command": "arrange.ungroup", "params": {"ids": [g["id"]]}}));
 
     // EDIT: text, position and size, style, a chart's data and type, a table cell, the layout; in one batch.
     let r = m.call(
         "batch",
         json!({"commands": [
-            {"tool": "set_text", "args": {"id": tb, "text": "Edited text"}},
-            {"tool": "set_bounds", "args": {"id": a, "x": 50, "y": 130, "w": 140, "h": 70}},
-            {"tool": "format_shape", "args": {"id": a, "fill": "#00B050", "line": "#C00000", "lineWidth": 3, "bold": true, "size": 20}},
-            {"tool": "format_shape", "args": {"id": conn, "tail": "triangle", "dash": "dash"}},
-            {"tool": "edit_chart", "args": {"id": ch, "type": "bar", "categories": ["x", "y", "z"], "series": [{"name": "S", "values": [5, 6, 7]}], "title": "New title"}},
+            {"command": "text.set", "params": {"id": tb, "text": "Edited text"}},
+            {"command": "shape.sizePosition", "params": {"ids": [a], "x": 50, "y": 130, "w": 140, "h": 70}},
+            {"command": "format.shape", "params": {"ids": [a], "fill": "#00B050", "line": "#C00000", "lineWidth": 3, "bold": true, "size": 20}},
+            {"command": "format.shape", "params": {"ids": [conn], "tail": "triangle", "dash": "dash"}},
+            {"command": "chart.type", "params": {"id": ch, "type": "bar"}},
+            {"command": "chart.data", "params": {"id": ch, "categories": ["x", "y", "z"], "series": [{"name": "S", "values": [5, 6, 7]}]}},
+            {"command": "chart.options", "params": {"id": ch, "title": "New title"}},
             {"command": "text.set", "params": {"id": tbl, "cell": [1, 1], "text": "99"}},
             {"command": "table.insertRowBelow", "params": {"id": tbl, "row": 1}},
             {"slide": 1, "command": "slide.layout", "params": {"layout": "twoContent"}}
@@ -785,45 +786,45 @@ fn an_agent_reads_creates_edits_deletes_and_searches_a_real_deck() {
     assert!(by(&ch)["chart"]["type"].as_str().unwrap().to_lowercase().contains("bar"), "{}", by(&ch));
     assert_eq!(by(&tbl)["table"]["rows"], 3);
     assert_eq!(by(&tbl)["table"]["cells"][1][1], "99");
-    m.ok("go_to_slide", json!({"index": new_slide}));
-    let a_full = m.ok("run_command", json!({"command": "shape.inspect", "params": {"id": a}}));
+    m.ok("execute", json!({"command": "slide.go", "params": {"index": new_slide}}));
+    let a_full = m.ok("execute", json!({"command": "shape.inspect", "params": {"id": a}}));
     let a_json = serde_json::to_string(&a_full).unwrap();
     assert!(a_json.contains("\"bold\":true") && a_json.contains("\"size\":20"), "{a_json}");
-    let c_full = serde_json::to_string(&m.ok("run_command", json!({"command": "shape.inspect", "params": {"id": conn}}))).unwrap();
+    let c_full = serde_json::to_string(&m.ok("execute", json!({"command": "shape.inspect", "params": {"id": conn}}))).unwrap();
     assert!(c_full.contains("triangle") && c_full.to_lowercase().contains("dash"), "{c_full}");
-    assert_eq!(m.ok("inspect_document", json!({}))["slides"][1]["layout"], "Two Content");
+    assert_eq!(m.ok("inspect", json!({}))["slides"][1]["layout"], "Two Content");
 
     // SEARCH: find text across slides (slide + shape), then find and replace.
-    let f = m.ok("find_text", json!({"text": "Crane"}));
+    let f = m.ok("execute", json!({"command": "text.find", "params": {"text": "Crane"}}));
     assert!(f["count"].as_u64().unwrap() >= 2, "{f}");
     let hits: Vec<(u64, bool)> = f["matches"].as_array().unwrap().iter().map(|h| (h["slide"].as_u64().unwrap(), h["shape"].is_u64())).collect();
     assert!(hits.contains(&(1, true)) && hits.contains(&(2, true)), "{f}");
     // each paragraph a match is in, once, and each match names it (item 26 blind review: a copy per match)
     assert!(f["matches"].as_array().unwrap().iter().any(|h| h["p"].as_u64().is_some_and(|p| f["paragraphs"][p as usize] == "Crane")), "{f}");
-    let notes_hit = m.ok("find_text", json!({"text": "created notes"}));
+    let notes_hit = m.ok("execute", json!({"command": "text.find", "params": {"text": "created notes"}}));
     assert_eq!(notes_hit["matches"][0]["slide"], 5);
     assert!(notes_hit["matches"][0]["shape"].is_null(), "a notes match has no shape");
-    let rep = m.ok("replace_text", json!({"text": "Crane", "with": "Tower crane"}));
+    let rep = m.ok("execute", json!({"command": "text.replace", "params": {"text": "Crane", "with": "Tower crane"}}));
     assert!(rep["replaced"].as_u64().unwrap() >= 2, "{rep}");
-    assert_eq!(m.ok("find_text", json!({"text": "Tower crane"}))["count"], rep["replaced"]);
+    assert_eq!(m.ok("execute", json!({"command": "text.find", "params": {"text": "Tower crane"}}))["count"], rep["replaced"]);
 
     // DELETE: shapes (a table, a chart, a picture, a line), notes, slides.
-    m.ok("delete_shapes", json!({"ids": [tbl, ch, im, line], "slide": new_slide}));
+    m.ok("execute", json!({"command": "edit.delete", "params": {"ids": [tbl, ch, im, line]}, "slide": new_slide}));
     let left = shapes(&mut m, new_slide);
     for id in [&tbl, &ch, &im, &line] {
         assert!(!left.iter().any(|s| &s["id"] == id), "{id} deleted");
     }
-    m.ok("set_notes", json!({"text": "", "slide": new_slide}));
-    assert_eq!(m.ok("inspect_slide", json!({"index": new_slide}))["notes"], "");
-    m.ok("delete_slides", json!({"indices": [2, 3]}));
+    m.ok("execute", json!({"command": "slide.notes", "params": {"text": "", "index": new_slide}}));
+    assert_eq!(m.ok("inspect", json!({"slide": new_slide}))["notes"], "");
+    m.ok("execute", json!({"command": "slide.delete", "params": {"indices": [2, 3]}}));
     let after: Vec<String> =
-        m.ok("inspect_document", json!({}))["slides"].as_array().unwrap().iter().map(|s| s["title"].as_str().unwrap_or("").to_string()).collect();
+        m.ok("inspect", json!({}))["slides"].as_array().unwrap().iter().map(|s| s["title"].as_str().unwrap_or("").to_string()).collect();
     assert_eq!(after, ["Coverage", "Scope", "Plan", "Created"]);
 
     // And it all saves to a .pptx that opens again with the edits.
-    m.ok("save_presentation", json!({"path": "edited.pptx"}));
-    m.ok("close_presentation", json!({}));
-    m.ok("open_presentation", json!({"path": "edited.pptx"}));
+    m.ok("save", json!({"path": "edited.pptx"}));
+    m.ok("close", json!({}));
+    m.ok("open", json!({"path": "edited.pptx"}));
     let md = m.ok("export_markdown", json!({}))["markdown"].as_str().unwrap().to_string();
     assert!(md.contains("Tower crane") && md.contains("Edited text") && !md.contains("| Jan |"), "{md}");
     m.close();
@@ -841,14 +842,14 @@ fn put_before(xml: &str, before: &str, add: &str) -> String {
 /// colour from the system, presentation and view property extensions). Built from a DeckCraft deck
 /// whose parts are rewritten, so nothing in it comes from another application.
 fn customer_deck(m: &mut Mcp, dir: &Path) -> (PathBuf, Vec<u8>) {
-    m.ok("new_presentation", json!({}));
-    m.ok("add_slide", json!({"layout": "titleAndContent", "title": "Board update", "body": "Cost and programme"}));
-    m.ok("set_notes", json!({"text": "Say the cost first."}));
-    m.ok("add_slide", json!({"layout": "titleOnly", "title": "Approval route"}));
-    m.ok("add_text_box", json!({"x": 80, "y": 200, "w": 300, "text": "Package manager"}));
-    m.ok("set_notes", json!({"text": "Every change goes past the director."}));
-    m.ok("save_presentation", json!({"path": "made.pptx"}));
-    m.ok("close_presentation", json!({}));
+    m.ok("new", json!({}));
+    m.ok("execute", json!({"command": "slide.new", "params": {"layout": "titleAndContent", "title": "Board update", "body": "Cost and programme"}}));
+    m.ok("execute", json!({"command": "slide.notes", "params": {"text": "Say the cost first."}}));
+    m.ok("execute", json!({"command": "slide.new", "params": {"layout": "titleOnly", "title": "Approval route"}}));
+    m.ok("execute", json!({"command": "insert.textBox", "params": {"rect": [80, 200, 300, 30.0], "text": "Package manager"}}));
+    m.ok("execute", json!({"command": "slide.notes", "params": {"text": "Every change goes past the director."}}));
+    m.ok("save", json!({"path": "made.pptx"}));
+    m.ok("close", json!({}));
     let mut thumb = vec![];
     image::RgbImage::from_pixel(8, 6, image::Rgb([30, 90, 160]))
         .write_with_encoder(image::codecs::jpeg::JpegEncoder::new_with_quality(&mut thumb, 80))
@@ -930,15 +931,16 @@ fn editing_a_customer_deck_keeps_every_part_the_edit_did_not_touch() {
     let (customer, thumb) = customer_deck(&mut m, &dir);
 
     // Nothing a save would change.
-    let rc = m.ok("roundtrip_check", json!({"path": "customer.pptx"}));
-    assert_eq!(rc["lossless"], true, "{rc}");
+    let rc = m.ok("open", json!({"path": "customer.pptx"}));
+    assert!(rc.get("would_drop").is_none() && rc.get("save_check").is_none(), "{rc}");
+    m.ok("close", json!({}));
 
     // One text box edited.
-    m.ok("open_presentation", json!({"path": "customer.pptx"}));
+    m.ok("open", json!({"path": "customer.pptx"}));
     let box_id = shapes(&mut m, 2).into_iter().find(|s| s["text"] == "Package manager").unwrap()["id"].clone();
-    m.ok("go_to_slide", json!({"index": 2}));
-    m.ok("set_text", json!({"id": box_id, "text": "Package manager (rev B)"}));
-    m.ok("save_presentation", json!({"path": "edited.pptx", "caller": "Agent Smith"}));
+    m.ok("execute", json!({"command": "slide.go", "params": {"index": 2}}));
+    m.ok("execute", json!({"command": "text.set", "params": {"id": box_id, "text": "Package manager (rev B)"}}));
+    m.ok("save", json!({"path": "edited.pptx", "caller": "Agent Smith"}));
     let edited = dir.join("edited.pptx");
 
     let before = zip_names(&customer);
@@ -998,8 +1000,8 @@ fn editing_a_customer_deck_keeps_every_part_the_edit_did_not_touch() {
     assert!(zip_text(&edited, "ppt/theme/theme1.xml").contains("<a:sysClr val=\"windowText\""));
 
     // A notes page whose text is edited keeps its other placeholders.
-    m.ok("set_notes", json!({"slide": 1, "text": "Say the risk first."}));
-    m.ok("save_presentation", json!({"path": "edited2.pptx"}));
+    m.ok("execute", json!({"command": "slide.notes", "params": {"index": 1, "text": "Say the risk first."}}));
+    m.ok("save", json!({"path": "edited2.pptx"}));
     let e2 = dir.join("edited2.pptx");
     let notes_rel = zip_text(&e2, "ppt/slides/_rels/slide2.xml.rels");
     let notes_part = format!("ppt/notesSlides/{}", notes_rel.split("notesSlides/").nth(1).unwrap().split('"').next().unwrap());
@@ -1036,7 +1038,7 @@ fn corpus_deck(m: &mut Mcp, dir: &Path, name: &str, edit: &dyn Fn(&str, String) 
             "overwrite": true
         }),
     );
-    m.ok("close_presentation", json!({}));
+    m.ok("close", json!({}));
     let base = dir.join("base.pptx");
     let out = dir.join(name);
     let mut src = zip::ZipArchive::new(std::fs::File::open(&base).unwrap()).unwrap();
@@ -1071,9 +1073,9 @@ fn with_rels(rels: Option<String>, add: &str) -> String {
 
 /// Open `file`, save it under `saved` with no edit, and give the saved path.
 fn open_and_save(m: &mut Mcp, dir: &Path, file: &str, saved: &str) -> PathBuf {
-    m.ok("open_presentation", json!({"path": file}));
-    m.ok("save_presentation", json!({"path": saved}));
-    m.ok("close_presentation", json!({}));
+    m.ok("open", json!({"path": file}));
+    m.ok("save", json!({"path": saved}));
+    m.ok("close", json!({}));
     dir.join(saved)
 }
 
@@ -1209,10 +1211,10 @@ fn a_smartart_graphic_keeps_its_whole_data_model_and_parts_on_save() {
     ];
     let customer = corpus_deck(&mut m, &dir, "smartart.pptx", &edit, &parts);
     // The reader sees the graphic (its outline), so this is DeckCraft's SmartArt, not a kept blob.
-    m.ok("open_presentation", json!({"path": "smartart.pptx"}));
+    m.ok("open", json!({"path": "smartart.pptx"}));
     let frame = shapes(&mut m, 1).into_iter().find(|s| s["name"] == "Diagram 1").unwrap();
     assert_eq!(frame["kind"], "group", "{frame}");
-    m.ok("close_presentation", json!({}));
+    m.ok("close", json!({}));
 
     let saved = open_and_save(&mut m, &dir, "smartart.pptx", "smartart-saved.pptx");
     let data = zip_text(&saved, "ppt/diagrams/data1.xml");
@@ -1223,15 +1225,16 @@ fn a_smartart_graphic_keeps_its_whole_data_model_and_parts_on_save() {
     for part in ["ppt/slides/slide2.xml", "ppt/slides/_rels/slide2.xml.rels"] {
         assert_eq!(zip_bytes(&saved, part), zip_bytes(&customer, part), "{part}: the slide holding it is untouched too");
     }
-    let rc = m.ok("roundtrip_check", json!({"path": "smartart.pptx"}));
-    assert_eq!(rc["lossless"], true, "{rc}");
+    let rc = m.ok("open", json!({"path": "smartart.pptx"}));
+    assert!(rc.get("would_drop").is_none() && rc.get("save_check").is_none(), "{rc}");
+    m.ok("close", json!({}));
 
     // An edit of the outline still regenerates the graphic from it (DeckCraft's own data model).
-    m.ok("open_presentation", json!({"path": "smartart.pptx"}));
+    m.ok("open", json!({"path": "smartart.pptx"}));
     let id = shapes(&mut m, 1).into_iter().find(|s| s["name"] == "Diagram 1").unwrap()["id"].clone();
-    m.ok("go_to_slide", json!({"index": 1}));
-    m.ok("run_command", json!({"command": "smartArt.addNode", "params": {"id": id, "text": "Operate"}}));
-    m.ok("save_presentation", json!({"path": "smartart-edited.pptx"}));
+    m.ok("execute", json!({"command": "slide.go", "params": {"index": 1}}));
+    m.ok("execute", json!({"command": "smartArt.addNode", "params": {"id": id, "text": "Operate"}}));
+    m.ok("save", json!({"path": "smartart-edited.pptx"}));
     let edited = dir.join("smartart-edited.pptx");
     let data = zip_text(&edited, "ppt/diagrams/data1.xml");
     assert!(data.contains("Operate"), "{data}");
@@ -1246,9 +1249,9 @@ fn a_chart_keeps_its_theme_override_on_save() {
     let mut m = start(&dir);
     // The override: the deck's own theme, with another accent 1.
     let theme = {
-        m.ok("new_presentation", json!({}));
-        m.ok("save_presentation", json!({"path": "theme-source.pptx"}));
-        m.ok("close_presentation", json!({}));
+        m.ok("new", json!({}));
+        m.ok("save", json!({"path": "theme-source.pptx"}));
+        m.ok("close", json!({}));
         zip_text(&dir.join("theme-source.pptx"), "ppt/theme/theme1.xml")
     };
     let inner = |tag: &str| {
@@ -1300,8 +1303,9 @@ fn a_chart_keeps_its_theme_override_on_save() {
     for part in [chart, rels] {
         assert_eq!(zip_bytes(&saved, part), zip_bytes(&customer, part), "{part}: the chart is untouched");
     }
-    let rc = m.ok("roundtrip_check", json!({"path": "override.pptx"}));
-    assert_eq!(rc["lossless"], true, "{rc}");
+    let rc = m.ok("open", json!({"path": "override.pptx"}));
+    assert!(rc.get("would_drop").is_none() && rc.get("save_check").is_none(), "{rc}");
+    m.ok("close", json!({}));
     m.close();
 }
 
@@ -1373,15 +1377,16 @@ fn an_ole_object_keeps_its_legacy_drawing_and_preview_on_save() {
     ] {
         assert_eq!(zip_bytes(&saved, part), zip_bytes(&customer, part), "{part}: the part holding the object is untouched");
     }
-    let rc = m.ok("roundtrip_check", json!({"path": "ole.pptx"}));
-    assert_eq!(rc["lossless"], true, "{rc}");
+    let rc = m.ok("open", json!({"path": "ole.pptx"}));
+    assert!(rc.get("would_drop").is_none() && rc.get("save_check").is_none(), "{rc}");
+    m.ok("close", json!({}));
 
     // Edited elsewhere on the slide, the slide is written from the model: the object still names
     // its VML shape and the slide still links the drawing.
-    m.ok("open_presentation", json!({"path": "ole.pptx"}));
-    m.ok("go_to_slide", json!({"index": 3}));
-    m.ok("add_text_box", json!({"x": 80, "y": 400, "w": 300, "text": "Added"}));
-    m.ok("save_presentation", json!({"path": "ole-edited.pptx"}));
+    m.ok("open", json!({"path": "ole.pptx"}));
+    m.ok("execute", json!({"command": "slide.go", "params": {"index": 3}}));
+    m.ok("execute", json!({"command": "insert.textBox", "params": {"rect": [80, 400, 300, 30.0], "text": "Added"}}));
+    m.ok("save", json!({"path": "ole-edited.pptx"}));
     let edited = dir.join("ole-edited.pptx");
     let slide = zip_text(&edited, "ppt/slides/slide4.xml");
     assert!(slide.contains("Added") && slide.contains("spid=\"_x0000_s1026\""), "{slide}");

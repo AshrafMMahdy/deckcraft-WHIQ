@@ -228,6 +228,8 @@ pub struct DocState {
     /// WHIQ: parts of the opened file nothing refers to (`part`, bytes), dropped by the next save
     /// (which names them).
     pub unreferenced_parts: Vec<(String, u64)>,
+    /// WHIQ (item 29.8): how many times it was saved to its file, so an answer can say a call saved it.
+    pub saves: u64,
 }
 
 static NEXT_UID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -256,6 +258,7 @@ impl DocState {
             composition: None,
             compare: None,
             unreferenced_parts: Vec::new(),
+            saves: 0,
         }
     }
     pub fn is_dirty(&self) -> bool {

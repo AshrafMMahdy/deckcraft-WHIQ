@@ -28,7 +28,7 @@ fn err(s: &mut Server, name: &str, args: Value) -> (String, Value) {
 }
 
 fn slide(s: &mut Server) -> Value {
-    ok(s, "inspect_slide", json!({}))
+    ok(s, "execute", json!({"command": "slide.inspect", "params": {}}))
 }
 
 fn shape(s: &mut Server, id: u64) -> Value {
@@ -36,13 +36,16 @@ fn shape(s: &mut Server, id: u64) -> Value {
 }
 
 fn slides(s: &mut Server) -> usize {
-    ok(s, "inspect_document", json!({}))["slides"].as_array().unwrap().len()
+    ok(s, "inspect", json!({}))["slides"].as_array().unwrap().len()
 }
 
 fn with_shape() -> (Server, u64) {
     let mut s = Server::new(Box::new(Headless::new()));
-    ok(&mut s, "new_presentation", json!({}));
-    let id = ok(&mut s, "add_shape", json!({"preset": "rect", "x": 100, "y": 100, "w": 200, "h": 100, "text": "Box"}))["id"].as_u64().unwrap();
+    ok(&mut s, "new", json!({}));
+    let id =
+        ok(&mut s, "execute", json!({"command": "shape.insert", "params": {"preset": "rect", "rect": [100, 100, 200, 100], "text": "Box"}}))["id"]
+            .as_u64()
+            .unwrap();
     (s, id)
 }
 
@@ -51,12 +54,13 @@ fn format_shape_that_fails_half_way_keeps_nothing_and_says_so() {
     let (mut s, id) = with_shape();
     let before = shape(&mut s, id);
     // The fill and the line go through, then the text colour cannot: the fill used to stay.
-    let (text, e) = err(&mut s, "format_shape", json!({"id": id, "fill": "FF0000", "line": "00FF00", "color": "notacolor"}));
-    assert!(text.contains("nothing of this call was applied — send it again (fixed)"), "{text}");
+    let (text, e) =
+        err(&mut s, "execute", json!({"command": "format.shape", "params": {"ids": [id], "fill": "FF0000", "line": "00FF00", "color": "notacolor"}}));
+    assert!(text.contains("nothing of this command was applied"), "{text}");
     assert_eq!(e["code"], "invalid_argument", "{e}");
     assert_eq!(shape(&mut s, id), before, "the shape is as it was before the call");
     // The same call, fixed, applies whole.
-    ok(&mut s, "format_shape", json!({"id": id, "fill": "FF0000", "color": "0000FF"}));
+    ok(&mut s, "execute", json!({"command": "format.shape", "params": {"ids": [id], "fill": "FF0000", "color": "0000FF"}}));
     assert_ne!(shape(&mut s, id), before);
 }
 
@@ -64,8 +68,9 @@ fn format_shape_that_fails_half_way_keeps_nothing_and_says_so() {
 fn add_text_box_whose_formatting_fails_adds_nothing() {
     let (mut s, _) = with_shape();
     let n = slide(&mut s)["shapes"].as_array().unwrap().len();
-    let (text, _) = err(&mut s, "add_text_box", json!({"x": 10, "y": 10, "w": 200, "text": "Hello", "color": "notacolor"}));
-    assert!(text.contains("nothing of this call was applied"), "{text}");
+    let (text, _) =
+        err(&mut s, "execute", json!({"command": "insert.textBox", "params": {"rect": [10, 10, 200, 30.0], "text": "Hello", "color": "notacolor"}}));
+    assert!(text.contains("nothing of this command was applied"), "{text}");
     assert_eq!(slide(&mut s)["shapes"].as_array().unwrap().len(), n, "the box the call inserted is gone");
 }
 
@@ -78,16 +83,16 @@ fn a_batch_error_keeps_the_steps_before_it_and_nothing_of_the_failed_step() {
         &mut s,
         "batch",
         json!({"commands": [
-            {"tool": "add_slide", "args": {"title": "Kept"}},
-            {"tool": "format_shape", "args": {"id": id, "fill": "FF0000", "color": "notacolor"}, "slide": 0},
-            {"tool": "add_slide", "args": {"title": "Never run"}}
+            {"command": "slide.new", "params": {"title": "Kept"}},
+            {"command": "format.shape", "params": {"ids": [id], "fill": "FF0000", "color": "notacolor"}, "slide": 0},
+            {"command": "slide.new", "params": {"title": "Never run"}}
         ]}),
     );
     assert_eq!(slides(&mut s), n + 1, "the step before the error is kept, the one after it never ran");
-    ok(&mut s, "go_to_slide", json!({"index": 0}));
+    ok(&mut s, "execute", json!({"command": "slide.go", "params": {"index": 0}}));
     assert_eq!(shape(&mut s, id), before, "nothing of the failed step is applied");
     let reason = e["results"][1]["error"]["reason"].as_str().unwrap();
-    assert!(reason.contains("nothing of this step was applied"), "{reason}");
+    assert!(reason.contains("nothing of this command was applied"), "{reason}");
     assert!(text.contains("the steps before it were kept"), "{text}");
     // The description says the same.
     let line = json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}}).to_string();
@@ -107,10 +112,10 @@ fn hooked() -> (Server, std::path::PathBuf) {
 #[test]
 fn a_call_that_panics_after_its_work_is_undone_before_the_work_is_saved() {
     let (mut s, dir) = hooked();
-    ok(&mut s, "new_presentation", json!({}));
-    ok(&mut s, "add_slide", json!({"title": "Keep me"}));
+    ok(&mut s, "new", json!({}));
+    ok(&mut s, "execute", json!({"command": "slide.new", "params": {"title": "Keep me"}}));
     // `_panic` (test hooks): the call runs, then fails inside the server.
-    let (text, e) = err(&mut s, "add_slide", json!({"title": "Not me", "_panic": true}));
+    let (text, e) = err(&mut s, "execute", json!({"command": "slide.new", "params": {"title": "Not me"}, "_panic": true}));
     assert_eq!(e["code"], "internal", "{e}");
     assert_eq!(e["rolled_back"], true, "{e}");
     assert!(text.contains("nothing of this call was applied") && !text.contains("retry the call"), "{text}");
