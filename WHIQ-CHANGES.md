@@ -762,9 +762,16 @@ app only: headless nobody sees them, and the commands do the same work.
 - **insert.chart takes `title`**: the chart, then its title (chart.options), as one step. The tool insert_chart took a title and
   passed it to the command, which never read it: a title asked for was dropped silently (before item 29.8 too). Listed by
   list_commands with the other route parameters (found by the argument map of item 29.8).
-- **`documents_touched`** on every answer that opened, closed, saved or changed a presentation: `{opened, closed, saved: [{document,
+- **Found by the before/after jobs of item 29.8, fixed:**
+  - `draw.ink {points, tool?: pen|highlighter|eraser}`, a command of the MCP: the Draw tab's pens through points, as the tools
+    select_tool and pointer drew ink headless (they are listed with the desktop app only since item 29.8, and no command made ink).
+  - The instructions give the common commands' key parameters (text.set, chart.data, slide.notes, text.replace, edit.delete, …) and
+    say to look a family up with list_commands {filter: "chart."}, not the whole list (about 73,000 characters).
+- **`documents_touched`** on every answer that opened, closed, saved or changed a presentation: `{opened: [{document, path}], closed, saved: [{document,
   path}], changed}`, from each presentation's content and save count before and after the call (the engine counts saves:
   `DocState::saves`). The open job's result carries it too. The platform tracks presentations from it.
+  An opened presentation carries its file (`{document, path}`: none for a new or template-built one, the saved file for one built
+  with `path`; also on an open run as a job), so a supervisor knows which file a document is on from the answer.
 - **`would_drop`** (owner, D2 A): `open` of a .pptx, .potx or .ppsx says what a save would drop and how to proceed; nothing when
   nothing would (an open that runs as a job checks on its own thread, and the job's result says it). The check reads as not lost what
   a save leaves out that means nothing: a notes page with nothing on it (with its relationships), a relationships part (its

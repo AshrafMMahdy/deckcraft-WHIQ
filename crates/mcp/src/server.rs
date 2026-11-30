@@ -36,9 +36,12 @@ color, align}, insert.picture {path, x, y, w}, insert.table {rows, cols, data}, 
 {slide} to read back ids, boxes and text → render to look at the result → save. Shape ids are looked up on the current slide. An \
 inserted shape is selected; edit.select {ids: […]} selects others. format.* acts on the selected text or shapes; format.shape styles \
 a shape's fill, outline and text in one step; shape.fill, shape.line and the other commands whose params list `ids` act on those \
-shapes, else on the selected ones. Other commands that did a tool's job: text.find (each match's shape and paragraph), \
-text.replace, text.set, slide.notes, slide.delete {indices}, edit.delete {ids}, shape.sizePosition (a picture keeps its aspect \
-ratio unless lockAspect: false), chart.type / chart.data / chart.options, picture.overlay, design.adoptTemplate. Every answer \
+shapes, else on the selected ones. Other common ones: text.find {text} (each match's shape and paragraph) · text.replace {text, \
+with} (every match) · text.set {id, text} · slide.notes {text, index?} · slide.delete {indices} · edit.delete {ids} · \
+shape.sizePosition {ids, x?, y?, w?, h?} (a picture keeps its aspect ratio unless lockAspect: false) · chart.type {id, type} · \
+chart.data {id, categories?, series: [{name, values}]} · chart.options {id, title?, legend?} · shape.freeform {points, smooth?} · \
+draw.ink {points, tool?} · picture.overlay · design.adoptTemplate {path}. list_commands {filter: \"chart.\"} gives a family's full \
+params (filter: the whole list is long). Every answer \
 names in `documents_touched` the presentations the call opened, closed, saved or changed; open of a PowerPoint file says in \
 `would_drop` what a save would lose, when anything.";
 
@@ -177,7 +180,7 @@ struct DocMark {
     saves: u64,
 }
 
-/// (item 29.8) What a call did to the open presentations, from their marks before and after it: `{opened, closed, saved: [{document,
+/// (item 29.8) What a call did to the open presentations, from their marks before and after it: `{opened: [{document, path}], closed, saved: [{document,
 /// path}], changed}`, each only when not empty; None when nothing. A presentation's content is replaced, never edited in place, while a
 /// mark holds it, so a changed one is a different `doc`.
 fn touched(before: &[DocMark], after: &[DocMark]) -> Option<Value> {
@@ -192,7 +195,7 @@ fn touched(before: &[DocMark], after: &[DocMark]) -> Option<Value> {
                     changed.push(json!(handle_of(d.uid)));
                 }
             }
-            None => opened.push(json!(handle_of(d.uid))),
+            None => opened.push(json!({"document": handle_of(d.uid), "path": d.path.as_deref().map(absolute)})),
         }
     }
     for o in before {
@@ -967,7 +970,7 @@ impl Server {
                 "pass `command`: a command id from list_commands, e.g. slide.new",
             ));
         }
-        let ids: Vec<&str> = deckcraft_engine::command_specs().iter().map(|c| c.id).chain([crate::commands::FORMAT_SHAPE]).collect();
+        let ids: Vec<&str> = deckcraft_engine::command_specs().iter().map(|c| c.id).chain([crate::commands::FORMAT_SHAPE, crate::commands::DRAW_INK]).collect();
         // A connected app may know commands this build does not: pass unknown ids through then.
         if self.backend.has_ui() && !ids.contains(&id) {
             return Ok(id.to_string());
@@ -1354,7 +1357,7 @@ impl Server {
                             o.insert("index".into(), i);
                         }
                         o.insert("document".into(), json!(handle_of(d.uid)));
-                        o.insert("documents_touched".into(), json!({"opened": [handle_of(d.uid)]}));
+                        o.insert("documents_touched".into(), json!({"opened": [{"document": handle_of(d.uid), "path": d.path.as_deref().map(absolute)}]}));
                     }
                     if let (Some(Value::Object(extra)), Some(o)) = (check, v.as_object_mut()) {
                         o.extend(extra);

@@ -379,7 +379,7 @@ fn every_answer_names_the_presentations_it_touched() {
     let mut s = Server::new(Box::new(Headless::new()));
     let v = answer(&mut s, "new", json!({}));
     let h = v["document"].as_str().unwrap().to_string();
-    assert_eq!(v["documents_touched"], json!({"opened": [h]}), "{v}");
+    assert_eq!(v["documents_touched"], json!({"opened": [{"document": h, "path": null}]}), "a new presentation has no file: {v}");
     let v = answer(&mut s, "execute", json!({"command": "slide.new", "params": {"title": "Two"}}));
     assert_eq!(v["documents_touched"], json!({"changed": [h]}), "{v}");
     for (name, args) in [
@@ -402,7 +402,7 @@ fn every_answer_names_the_presentations_it_touched() {
     let v = answer(&mut s, "open", json!({"path": pptx.to_string_lossy()}));
     let h2 = v["document"].as_str().unwrap().to_string();
     assert_ne!(h2, h);
-    assert_eq!(v["documents_touched"], json!({"opened": [h2]}), "{v}");
+    assert_eq!(v["documents_touched"], json!({"opened": [{"document": h2, "path": pptx.to_string_lossy()}]}), "an opened one, its file: {v}");
     assert!(v.get("would_drop").is_none() && v.get("save_check").is_none(), "{v}");
     let v = answer(&mut s, "close", json!({"document": h2}));
     assert_eq!(v["documents_touched"], json!({"closed": [h2]}), "{v}");
@@ -488,6 +488,14 @@ fn the_commands_do_what_the_tools_they_replaced_did() {
     assert!(ch["id"].is_u64() && ch.get("warnings").is_none(), "{ch}");
     let chart = shape_on(&mut s, ch["id"].as_u64().unwrap());
     assert!(chart.to_string().contains("Package costs"), "{chart}");
+    // draw.ink: a pen stroke through points, as the tools select_tool and pointer drew one headless (they are the desktop app's now)
+    let ink = answer(&mut s, "execute", json!({"command": "draw.ink", "params": {"points": [[100, 100], [150, 120], [200, 100]]}}));
+    assert!(ink["ink"].is_u64() && ink["tool"] == "pen", "{ink}");
+    assert!(shape_on(&mut s, ink["ink"].as_u64().unwrap()).to_string().to_lowercase().contains("ink"), "an ink layer");
+    let e = refused(&mut s, "execute", json!({"command": "draw.ink", "params": {"points": [[1, 2]]}}));
+    assert!(e["reason"].as_str().unwrap().contains("at least two"), "{e}");
+    let l = answer(&mut s, "list_commands", json!({"filter": "draw.ink"}));
+    assert!(l.to_string().contains("highlighter"), "{l}");
     let v = answer(&mut s, "execute", json!({"command": "format.shape", "params": {"ids": [id], "fill": "none", "bold": true, "size": 20}}));
     assert_eq!(v["ids"], json!([id]), "{v}");
     assert_eq!(shape_on(&mut s, id)["fill"], "none");

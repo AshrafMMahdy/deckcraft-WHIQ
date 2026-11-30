@@ -45,6 +45,13 @@ none|triangle|stealth|diamond|oval|arrow (start of a line), tail? (its end), bol
 colour, align?: left|center|right|justify} — a shape's fill, outline and text in one step";
 const FORMAT_SHAPE_KEYS: &[&str] = &["ids", "id", "fill", "line", "lineWidth", "dash", "head", "tail", "bold", "italic", "size", "color", "align"];
 
+/// The command this MCP adds for the Draw tab's pens (item 29.8): a stroke of ink through points, as the pen tool draws one with the
+/// mouse (the tools `select_tool` and `pointer` did it headless; they are the desktop app's now).
+pub const DRAW_INK: &str = "draw.ink";
+const DRAW_INK_PARAMS: &str = "{points: [[x, y], …] slide pt (≥ 2: the stroke, in order), tool?: pen|highlighter|eraser (default pen: \
+black 2 pt; highlighter: yellow 10 pt; eraser: removes the strokes it passes over)} → {ink: id} — one ink layer per slide, as \
+PowerPoint's Draw tab; draw.inkToShape turns strokes into shapes";
+
 /// The parameters a command reads beyond the engine's own (the tool it replaced read them), and how list_commands shows them.
 const EXTRAS: &[(&str, &[&str], &str)] = &[
     ("shape.insert", &["fill", "line"], "fill?: #RRGGBB|accent1..6|none, line?: outline colour|none"),
@@ -71,6 +78,11 @@ pub fn listed(mut list: Vec<Value>) -> Vec<Value> {
     list.insert(
         pos,
         json!({"id": FORMAT_SHAPE, "label": "Format Shape", "menu": ["Shape Format"], "shortcut": null, "params": FORMAT_SHAPE_PARAMS, "enabled": true}),
+    );
+    let pos = list.iter().position(|c| c.get("id").and_then(Value::as_str).is_some_and(|i| i.starts_with("draw."))).unwrap_or(list.len());
+    list.insert(
+        pos,
+        json!({"id": DRAW_INK, "label": "Draw (pen, highlighter, eraser)", "menu": ["Draw"], "shortcut": null, "params": DRAW_INK_PARAMS, "enabled": true}),
     );
     list
 }
@@ -141,6 +153,8 @@ pub fn run(b: &mut dyn Backend, id: &str, params: Value) -> Result<Value, String
     typed_check(id, &params)?;
     let said = if id == FORMAT_SHAPE {
         check_format_shape(&params)?
+    } else if id == DRAW_INK {
+        check_ink(&params)?
     } else {
         let extra: &[&str] = EXTRAS.iter().find(|(c, _, _)| *c == id).map_or(&[], |(_, k, _)| k);
         deckcraft_engine::cmd::check_params(id, &without(&params, extra))
@@ -148,6 +162,7 @@ pub fn run(b: &mut dyn Backend, id: &str, params: Value) -> Result<Value, String
     };
     let mut v = match id {
         FORMAT_SHAPE => whole(b, |b| format_shape(b, &params))?,
+        DRAW_INK => whole(b, |b| draw_ink(b, &params))?,
         "text.find" => find(b, &params)?,
         "edit.delete" => delete_shapes(b, &params)?,
         "slide.delete" if given(&params, "indices") => whole(b, |b| delete_slides(b, &params))?,
@@ -204,6 +219,7 @@ fn typed(id: &str) -> Option<Value> {
         "chart.options" => json!({"id": i, "title": {"type": ["string", "null"]}}),
         "picture.overlay" => json!({"id": i, "overlays": a, "rows": a, "relativeTo": {"type": "string", "enum": ["box", "image"]}}),
         "design.adoptTemplate" => json!({"path": s}),
+        DRAW_INK => json!({"points": a, "tool": s}),
         FORMAT_SHAPE => {
             json!({"ids": ids, "id": i, "fill": s, "line": s, "lineWidth": n, "dash": s, "head": s, "tail": s, "bold": b, "italic": b, "size": n, "color": s, "align": s})
         }
@@ -394,6 +410,48 @@ fn size_position(b: &mut dyn Backend, p: &Value) -> Result<Value, String> {
         ([_], [one]) => one.clone(),
         (_, []) => json!({"ids": ids}),
         _ => json!({"ids": ids, "pictures": notes}),
+    })
+}
+
+/// `draw.ink`'s parameters: points of two numbers each, at least two; a tool the pens have; another key said.
+fn check_ink(p: &Value) -> Result<Vec<String>, String> {
+    let said = p
+        .as_object()
+        .into_iter()
+        .flat_map(|o| o.keys())
+        .filter(|k| !matches!(k.as_str(), "points" | "tool"))
+        .map(|k| format!("{DRAW_INK}: unknown param `{k}` ignored (the command takes: points, tool)"))
+        .collect();
+    let ok = p["points"].as_array().is_some_and(|a| a.len() >= 2 && a.iter().all(|pt| pt.as_array().is_some_and(|xy| xy.len() == 2 && xy.iter().all(Value::is_number))));
+    if !ok {
+        return Err(format!("{DRAW_INK}: `points` takes at least two [x, y] points in slide pt ([[100, 100], [160, 130]]), and {} was sent (nothing was done)", p["points"]));
+    }
+    if let Some(t) = p.get("tool").filter(|t| !t.is_null()) {
+        if !matches!(t.as_str(), Some("pen" | "highlighter" | "eraser")) {
+            return Err(format!("{DRAW_INK}: `tool` is pen, highlighter or eraser, and {t} was sent (nothing was done)"));
+        }
+    }
+    Ok(said)
+}
+
+/// `draw.ink`: the pen chosen, the stroke drawn through the points (down, drags, up), the pointer back to selecting.
+fn draw_ink(b: &mut dyn Backend, p: &Value) -> Result<Value, String> {
+    let tool = p.get("tool").and_then(Value::as_str).unwrap_or("pen");
+    let pts = p["points"].as_array().cloned().unwrap_or_default();
+    let ev = |kind: &str, pt: &Value| json!({"kind": kind, "x": pt[0], "y": pt[1]});
+    let mut events = vec![ev("down", &pts[0])];
+    events.extend(pts[1..].iter().map(|pt| ev("drag", pt)));
+    events.push(ev("up", &pts[pts.len() - 1]));
+    b.call("ui.tool.select", json!({"tool": tool}))?;
+    let r = b.call("ui.pointer", json!({"events": events}));
+    let _ = b.call("ui.tool.select", json!({"tool": "select"}));
+    let r = r?;
+    // the pointer answers each event; the ink layer is named by the stroke's last answer
+    let ink = r.get("result").and_then(|x| x.get("ink")).cloned().or_else(|| r.get("ink").cloned());
+    Ok(match ink {
+        Some(id) => json!({"ink": id, "tool": tool, "points": pts.len()}),
+        None if tool == "eraser" => json!({"tool": tool, "points": pts.len()}),
+        None => return Err(format!("{DRAW_INK}: the stroke drew nothing (is a slide open?)")),
     })
 }
 
