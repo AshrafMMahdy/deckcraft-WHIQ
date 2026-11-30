@@ -953,15 +953,24 @@ fn a_quick_call_gets_no_progress_with_its_answer() {
     let dir = scratch("quick-progress");
     let mut m = start(&dir, &[], &[]);
     m.ok("new", json!({}));
+    // (a call that runs over a second — the first on a cold machine — is told progress while it runs: that is right; what must
+    // not happen is a note after the answer: in the order received, each call's notes come before its answer, a later call
+    // reading any late)
+    let mut ids = Vec::new();
     for i in 0..5 {
         let id = m.send("tools/call", json!({"name": "inspect", "arguments": {}, "_meta": {"progressToken": format!("quick-{i}")}}));
         let r = m.recv(id, Duration::from_secs(10));
         assert_eq!(r["result"]["isError"], false, "{r}");
+        ids.push(id);
     }
-    let notes: Vec<&Value> = m
-        .seen
-        .iter()
-        .filter(|n| n["method"] == "notifications/progress" && n["params"]["progressToken"].as_str().is_some_and(|t| t.starts_with("quick-")))
-        .collect();
-    assert!(notes.is_empty(), "{notes:?}");
+    m.ok("server_status", json!({}));
+    let answered_at = |id: u64| m.seen.iter().position(|v| v["id"] == json!(id)).unwrap();
+    for (at, n) in m.seen.iter().enumerate() {
+        if n["method"] != "notifications/progress" {
+            continue;
+        }
+        if let Some(k) = n["params"]["progressToken"].as_str().and_then(|t| t.strip_prefix("quick-")).and_then(|k| k.parse::<usize>().ok()) {
+            assert!(at < answered_at(ids[k]), "a progress note for call {k} came after its answer: {n}");
+        }
+    }
 }
