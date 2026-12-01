@@ -213,7 +213,7 @@ fn touched(before: &[DocMark], after: &[DocMark]) -> Option<Value> {
 }
 
 /// The formats `save` saves the presentation in (it is on that file after); any other is a copy.
-const SAVES: &[&str] = &["pptx", "potx", "ppsx", "deckcraft"];
+const SAVES: &[&str] = &["pptx", "potx", "ppsx", "pptm", "potm", "ppsm", "deckcraft"];
 
 /// The format a `save` writes: `format`, else the path's extension (a path without one is a .deckcraft, as a save always took it;
 /// an extension DeckCraft does not write goes to the copy, which refuses it in words); None without either (a save where it is).
@@ -260,7 +260,7 @@ const COPY_ONLY: &[&str] = &[
 /// when nothing would. Only PowerPoint packages are checked.
 fn would_drop(path: &str, doc: &deckcraft_engine::model::Presentation) -> Result<Option<Value>, String> {
     let fmt = deckcraft_engine::cmd::file::format_for_path(path);
-    if !matches!(fmt, "pptx" | "potx" | "ppsx") {
+    if !deckcraft_engine::pptx::is_package(fmt) {
         return Ok(None);
     }
     let mut before = deckcraft_engine::io::open_file(path)?;
@@ -1164,7 +1164,7 @@ impl Server {
             .and_then(Value::as_str)
             .map(String::from)
             .unwrap_or_else(|| deckcraft_engine::cmd::file::format_for_path(&path).to_string());
-        if matches!(format.as_str(), "pptx" | "potx" | "ppsx") {
+        if deckcraft_engine::pptx::is_package(&format) {
             self.stamp_author(author);
         }
         let want_job = args.get("async").and_then(Value::as_bool).unwrap_or(false);
@@ -1257,7 +1257,7 @@ impl Server {
         let target = params.get("path").and_then(Value::as_str).map(String::from).or_else(|| ev.original.clone())?;
         let fmt = |p: &str| deckcraft_engine::cmd::file::format_for_path(p).to_string();
         let target_fmt = params.get("format").and_then(Value::as_str).map(String::from).unwrap_or_else(|| fmt(&target));
-        if target_fmt != fmt(&source) || !matches!(target_fmt.as_str(), "pptx" | "potx" | "ppsx" | "deckcraft") {
+        if target_fmt != fmt(&source) || !(deckcraft_engine::pptx::is_package(&target_fmt) || target_fmt == "deckcraft") {
             return None;
         }
         let roots = self.backend.automation_roots();

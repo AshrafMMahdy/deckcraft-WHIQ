@@ -240,6 +240,17 @@ pub struct ParaProps {
     pub bullet_color: Option<ColorRef>,
     /// Bullet size as a fraction of the text size.
     pub bullet_size: Option<f64>,
+    /// WHIQ (item 29.8.2): the bullet's colour, size and font set to follow the text's here (`buClrTx`, `buSzTx`, `buFontTx`), over
+    /// what the layout or master sets; an explicit `bullet_color`, `bullet_size` or `bullet_font` at the same level wins.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bullet_color_text: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bullet_size_text: Option<bool>,
+    /// WHIQ (item 29.8.2): the bullet's size in points (`buSzPts`), the third form of the size.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bullet_size_points: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bullet_font_text: Option<bool>,
     pub tabs: Option<Vec<TabStop>>,
     pub default_tab: Option<f64>,
     pub rtl: Option<bool>,
@@ -263,13 +274,21 @@ impl ParaProps {
         if self.bullet.is_none() {
             self.bullet.clone_from(&p.bullet);
         }
-        if self.bullet_font.is_none() {
+        // (item 29.8.2) each of the bullet's font, colour and size is one choice (its own, or the text's), taken whole from the
+        // nearest level that makes it
+        if self.bullet_font.is_none() && self.bullet_font_text.is_none() {
             self.bullet_font.clone_from(&p.bullet_font);
+            self.bullet_font_text = p.bullet_font_text;
         }
-        if self.bullet_color.is_none() {
+        if self.bullet_color.is_none() && self.bullet_color_text.is_none() {
             self.bullet_color.clone_from(&p.bullet_color);
+            self.bullet_color_text = p.bullet_color_text;
         }
-        self.bullet_size = self.bullet_size.or(p.bullet_size);
+        if self.bullet_size.is_none() && self.bullet_size_text.is_none() && self.bullet_size_points.is_none() {
+            self.bullet_size = p.bullet_size;
+            self.bullet_size_text = p.bullet_size_text;
+            self.bullet_size_points = p.bullet_size_points;
+        }
         if self.tabs.is_none() {
             self.tabs.clone_from(&p.tabs);
         }
@@ -326,6 +345,17 @@ pub enum Action {
         path: String,
     },
     PlayMedia,
+    /// WHIQ (item 29.8.2): PowerPoint's Action Settings ▸ Run macro (the macro is in the presentation's VBA project, kept in a
+    /// .pptm).
+    Macro {
+        name: String,
+    },
+    /// WHIQ (item 29.8.2): Action Settings ▸ Object action (the embedded object's verb: 0 open/play, 1 edit…).
+    ObjectAction {
+        verb: u32,
+    },
+    /// WHIQ (item 29.8.2): Action Settings ▸ None: a link that runs nothing (it can still play a sound or highlight).
+    NoAction,
 }
 
 fn custom_show_returns() -> bool {
@@ -395,12 +425,37 @@ pub struct RunProps {
     pub soft_edge: Option<f64>,
     /// Spelling/grammar errors are not flagged.
     pub no_proof: Option<bool>,
+    /// WHIQ (item 29.8.2): the underline's line and fill follow the text's (`uLnTx`, `uFillTx`), over what the paragraph, layout
+    /// or master sets; an explicit `underline_color` wins over the fill's.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub underline_line_text: Option<bool>,
+    /// WHIQ (item 29.8.2): the underline's own line (`uLn`: its width, dash, fill).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub underline_line: Option<crate::Line>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub underline_fill_text: Option<bool>,
+    /// WHIQ (item 29.8.2): the run has an effect list of its own (`a:effectLst`, even an empty one): its effects are the five above,
+    /// none from the paragraph, layout or master.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub effect_list: Option<bool>,
 }
 
 impl RunProps {
     pub fn inherit(&mut self, p: &RunProps) {
         macro_rules! take {
             ($($f:ident),*) => { $( if self.$f.is_none() { self.$f.clone_from(&p.$f); } )* };
+        }
+        // (item 29.8.2) an effect list of the run's own replaces the inherited one whole
+        if self.effect_list != Some(true) {
+            take!(shadow, inner_shadow, glow, reflection, soft_edge, effect_list);
+        }
+        if self.underline_color.is_none() && self.underline_fill_text.is_none() {
+            self.underline_color.clone_from(&p.underline_color);
+            self.underline_fill_text = p.underline_fill_text;
+        }
+        if self.underline_line.is_none() && self.underline_line_text.is_none() {
+            self.underline_line.clone_from(&p.underline_line);
+            self.underline_line_text = p.underline_line_text;
         }
         take!(
             font,
@@ -411,7 +466,6 @@ impl RunProps {
             bold,
             italic,
             underline,
-            underline_color,
             strike,
             baseline,
             caps,
@@ -423,11 +477,6 @@ impl RunProps {
             link,
             hover,
             lang,
-            shadow,
-            inner_shadow,
-            glow,
-            reflection,
-            soft_edge,
             no_proof
         );
     }
@@ -572,6 +621,10 @@ pub struct LevelStyle {
 pub struct ListStyle {
     /// Levels 1–9 (index 0–8); `None` = not specified.
     pub levels: Vec<Option<LevelStyle>>,
+    /// WHIQ (item 29.8.2): the default paragraph style (`a:defPPr`), as the file had it (PowerPoint's presentation default text
+    /// style carries the language there); kept and written back.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default: Option<LevelStyle>,
 }
 
 impl ListStyle {
@@ -588,7 +641,7 @@ impl ListStyle {
         }
     }
     pub fn is_empty(&self) -> bool {
-        self.levels.iter().all(Option::is_none)
+        self.levels.iter().all(Option::is_none) && self.default.is_none()
     }
 }
 

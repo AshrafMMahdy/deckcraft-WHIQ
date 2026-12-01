@@ -1057,6 +1057,22 @@ fn lock(s: &mut Session, p: &Value) -> Result<Value> {
 
 fn set_locked(sh: &mut deckcraft_model::Shape, to: bool, depth: usize) {
     sh.locked = to;
+    // (item 29.8.2) Lock sets, and Unlock clears, every attribute of PowerPoint's Lock, a file's own (a lone noMove) among them;
+    // the file's other locks (noSelect, noTextEdit) stay
+    const LOCK: &[&str] = &[
+        "noGrp",
+        "noUngrp",
+        "noRot",
+        "noMove",
+        "noResize",
+        "noEditPoints",
+        "noAdjustHandles",
+        "noChangeArrowheads",
+        "noChangeShapeType",
+        "noDrilldown",
+        "noCrop",
+    ];
+    sh.locks.retain(|k| !LOCK.contains(&k.as_str()));
     if depth > 64 {
         return;
     }
@@ -1148,6 +1164,8 @@ fn picture_change(s: &mut Session, p: &Value) -> Result<Value> {
             fill.media = media;
             fill.crop = [0.0; 4];
             fill.artistic = None;
+            // (item 29.8.2) the Mac PDF was of the picture replaced
+            fill.mac_pdf = None;
         }
         Ok(())
     })

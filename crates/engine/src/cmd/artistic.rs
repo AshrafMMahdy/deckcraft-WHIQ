@@ -188,6 +188,8 @@ fn artistic_effect(s: &mut Session, p: &Value) -> Result<Value> {
                     (Some(m), Some(e)) => {
                         fill.media = m;
                         fill.artistic = Some(Artistic { effect: e.clone(), original });
+                        // (item 29.8.2) the Mac PDF would show the picture without its effect
+                        fill.mac_pdf = None;
                     }
                     _ => {
                         fill.media = original;

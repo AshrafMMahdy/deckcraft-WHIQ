@@ -298,8 +298,7 @@ const PRES_KNOWN_RELS: &[&str] = &[
     "tags",
     "custom-properties",
     "classificationlabels",
-    // Macros cannot live in a .pptx; the writer never writes a macro-enabled package.
-    "vbaProject",
+    // WHIQ (item 29.8.2): not "vbaProject": the macros are kept, and written in a macro-enabled package (.pptm…)
 ];
 
 /// WHIQ: relationship kinds the reader models from a slide part (their targets are read into the
@@ -330,9 +329,7 @@ const SLIDE_KNOWN_RELS: &[&str] = &[
     "model3d",
     "customXml",
     "themeOverride",
-    "control",
-    "ctrlProp",
-    "activeXControlBinary",
+    // WHIQ (item 29.8.2): not "control" (ActiveX controls' parts are kept with the slide, and the controls with them)
     "slideUpdateInfo",
     "authors",
 ];
@@ -430,10 +427,26 @@ fn resolve_mc_rels(el: &mut El, depth: usize, rels: Option<&Rels>) {
                         req_ok && modelled
                     });
                     let branch = choice.or_else(|| ac.child("Fallback"));
+                    // WHIQ (item 29.8.2): PowerPoint for Mac's PDF of a picture (a choice that requires `ma`), kept on the fallback's
+                    // picture fill as a marker the picture reader takes
+                    let mac_pdf = if choice.is_none() {
+                        ac.children_named("Choice")
+                            .find(|ch| ch.attr("Requires").unwrap_or("").split_whitespace().any(|r| r == "ma"))
+                            .and_then(|ch| ch.find("blip"))
+                            .and_then(|b| b.attr("r:embed"))
+                            .map(str::to_string)
+                    } else {
+                        None
+                    };
                     if let Some(b) = branch {
                         for n in &b.children {
                             if let Node::El(e) = n {
                                 let mut e = e.clone();
+                                if let Some(rid) = &mac_pdf
+                                    && e.is("blipFill")
+                                {
+                                    e.children.push(Node::El(El { name: "whiqMacPdf".into(), attrs: vec![("r:embed".into(), rid.clone())], children: vec![] }));
+                                }
                                 // Carry namespace declarations from the branch onto its content.
                                 for (k, v) in b.attrs.iter().chain(ac.attrs.iter()) {
                                     if k.starts_with("xmlns") && !e.attrs.iter().any(|(a, _)| a == k) {
@@ -1301,8 +1314,9 @@ fn read_slide(imp: &mut Imp, part: &Part, doc: &Doc, id: SlideId, layout: Layout
             s.shapes = shapes::sp_tree(imp, part, &mut ctx, tree, 0);
         }
         if let Some(c) = csld.child("controls") {
-            let pics = shapes::controls(imp, part, &mut ctx, c);
+            let (pics, controls) = shapes::controls(imp, part, &mut ctx, c);
             s.shapes.extend(pics);
+            s.controls = controls;
         }
     }
     if let Some(t) = root.child("transition") {

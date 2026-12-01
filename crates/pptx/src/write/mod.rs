@@ -24,6 +24,33 @@ use crate::xml::{A, W};
 pub(crate) const CT_PRES: &str = "application/vnd.openxmlformats-officedocument.presentationml.presentation.main+xml";
 pub(crate) const CT_TEMPLATE: &str = "application/vnd.openxmlformats-officedocument.presentationml.template.main+xml";
 pub(crate) const CT_SHOW: &str = "application/vnd.openxmlformats-officedocument.presentationml.slideshow.main+xml";
+// WHIQ (item 29.8.2): the macro-enabled presentation, template and show (.pptm, .potm, .ppsm), as PowerPoint writes them
+pub(crate) const CT_PRES_MACRO: &str = "application/vnd.ms-powerpoint.presentation.macroEnabled.main+xml";
+pub(crate) const CT_TEMPLATE_MACRO: &str = "application/vnd.ms-powerpoint.template.macroEnabled.main+xml";
+pub(crate) const CT_SHOW_MACRO: &str = "application/vnd.ms-powerpoint.slideshow.macroEnabled.main+xml";
+
+/// WHIQ (item 29.8.2): the kept parts that are the presentation's macros: its VBA project and what that links (its signature,
+/// its data), lower-case. A macro-free package (.pptx, .potx, .ppsx) is written without them, as PowerPoint saves it.
+pub fn macro_parts(p: &Presentation) -> Vec<String> {
+    let mut names: Vec<String> =
+        p.kept_parts.iter().filter(|k| k.rel_type.ends_with("/vbaProject")).map(|k| k.name.to_ascii_lowercase()).collect();
+    let mut i = 0;
+    while let Some(n) = names.get(i).cloned() {
+        let rels = opc::rels_path(&n);
+        if let Some(r) = p.kept_parts.iter().find(|k| k.name.eq_ignore_ascii_case(&rels)) {
+            let mut add = vec![rels.to_ascii_lowercase()];
+            let bytes = if r.bytes.is_empty() { r.xml.as_bytes() } else { &r.bytes[..] };
+            add.extend(opc::rels_from_bytes(bytes, &n).items.iter().filter(|t| !t.external).map(|t| t.target.to_ascii_lowercase()));
+            for a in add {
+                if !names.contains(&a) {
+                    names.push(a);
+                }
+            }
+        }
+        i += 1;
+    }
+    names
+}
 const CT_SLIDE: &str = "application/vnd.openxmlformats-officedocument.presentationml.slide+xml";
 const CT_LAYOUT: &str = "application/vnd.openxmlformats-officedocument.presentationml.slideLayout+xml";
 const CT_MASTER: &str = "application/vnd.openxmlformats-officedocument.presentationml.slideMaster+xml";
@@ -275,7 +302,16 @@ fn background(w: &mut W, x: &mut Exp, o: &mut Out, bg: &Background) {
 
 type Tags = [(String, String)];
 
-fn csld(w: &mut W, x: &mut Exp, o: &mut Out, name: &str, bg: Option<&Background>, list: &[Shape], tags: &Tags) -> shapes::IdMap {
+fn csld(
+    w: &mut W,
+    x: &mut Exp,
+    o: &mut Out,
+    name: &str,
+    bg: Option<&Background>,
+    list: &[Shape],
+    tags: &Tags,
+    controls: &[deckcraft_model::SlideControl],
+) -> shapes::IdMap {
     w.open("p:cSld", A::new().o("name", (!name.is_empty()).then_some(name)));
     if let Some(bg) = bg {
         background(w, x, o, bg);
@@ -283,12 +319,52 @@ fn csld(w: &mut W, x: &mut Exp, o: &mut Out, name: &str, bg: Option<&Background>
     w.open0("p:spTree");
     shapes::tree_header(w);
     let mut ids = shapes::IdMap::build(list);
+    // WHIQ (item 29.8.2): an ActiveX control's picture is written inside its control, not in the tree
+    let in_control = |s: &Shape| matches!(s.kind, deckcraft_model::ShapeKind::Picture { .. }) && controls.iter().any(|c| c.shape == Some(s.id));
     {
         let mut cx = shapes::Ctx { ids: &mut ids, written: Default::default() };
-        shapes::shapes(w, x, o, &mut cx, list, 0);
+        if list.iter().any(in_control) {
+            let tree: Vec<Shape> = list.iter().filter(|s| !in_control(s)).cloned().collect();
+            shapes::shapes(w, x, o, &mut cx, &tree, 0);
+        } else {
+            shapes::shapes(w, x, o, &mut cx, list, 0);
+        }
     }
     w.close("p:spTree");
     cust_data(w, x, o, tags);
+    let live: Vec<(&deckcraft_model::SlideControl, Option<&Shape>)> = controls
+        .iter()
+        .filter_map(|c| match c.shape {
+            None => Some((c, None)),
+            // its picture deleted or grouped: the control goes with it
+            Some(id) => list.iter().find(|s| s.id == id && in_control(s)).map(|s| (c, Some(s))),
+        })
+        .collect();
+    if !live.is_empty() {
+        w.open0("p:controls");
+        for (c, pic) in live {
+            let xml = c.xml.trim_end();
+            match pic {
+                None => w.raw(xml),
+                Some(s) => {
+                    // the picture is the control's last child (after its extension list)
+                    let tag = xml.get(1..).unwrap_or("").split(|c: char| c.is_whitespace() || c == '>' || c == '/').next().unwrap_or("p:control");
+                    let (head, tail) = match xml.strip_suffix("/>") {
+                        Some(h) => (format!("{h}>"), format!("</{tag}>")),
+                        None => match xml.rfind("</") {
+                            Some(i) => (xml[..i].to_string(), xml[i..].to_string()),
+                            None => (xml.to_string(), String::new()),
+                        },
+                    };
+                    w.raw(&head);
+                    let mut cx = shapes::Ctx { ids: &mut ids, written: Default::default() };
+                    shapes::shapes(w, x, o, &mut cx, std::slice::from_ref(s), 0);
+                    w.raw(&tail);
+                }
+            }
+        }
+        w.close("p:controls");
+    }
     w.close("p:cSld");
     ids
 }
@@ -426,10 +502,17 @@ struct NotesMasterWrite {
     theme: Option<Theme>,
 }
 
+/// WHIQ (item 29.8.2): whether slide `s` gets a notes page: it has notes, or it had a notes page in the file it was read from (an
+/// empty one too: dropping it made every slide that links it fail the keep-as-is check and be written from the model, which drops
+/// what the model does not hold — a shape's partial locks, bullets that follow the text, animations).
+fn writes_notes(p: &Presentation, s: &deckcraft_model::Slide) -> bool {
+    !s.notes.is_empty() || p.source.get().is_some_and(|src| src.names.notes.contains_key(&s.id))
+}
+
 fn notes_master_write(p: &Presentation) -> Option<NotesMasterWrite> {
     let nm = p.notes_master.as_deref();
     let kept = nm.filter(|m| !m.shapes.is_empty());
-    let has_notes = p.slides.iter().any(|s| !s.notes.is_empty());
+    let has_notes = p.slides.iter().any(|s| writes_notes(p, s));
     if !has_notes && nm.is_none() {
         return None;
     }
@@ -498,13 +581,19 @@ fn valid_date(s: &str) -> bool {
 }
 
 /// A copy of the presentation with every slide pointing at a layout that exists.
-fn sanitized(p: &Presentation) -> std::borrow::Cow<'_, Presentation> {
+fn sanitized<'a>(p: &'a Presentation, main_ct: &str) -> std::borrow::Cow<'a, Presentation> {
     let mut need = p.masters.is_empty() || p.masters.iter().any(|m| m.layouts.is_empty());
     need |= p.slides.iter().any(|s| p.layout(s.layout).is_none());
-    if !need {
+    // WHIQ (item 29.8.2): a macro-free package is written without the macros
+    let drop_macros = !main_ct.contains(".macroEnabled.") && p.kept_parts.iter().any(|k| k.rel_type.ends_with("/vbaProject"));
+    if !need && !drop_macros {
         return std::borrow::Cow::Borrowed(p);
     }
     let mut q = p.clone();
+    if drop_macros {
+        let m = macro_parts(&q);
+        q.kept_parts.retain(|k| !m.contains(&k.name.to_ascii_lowercase()));
+    }
     if q.masters.is_empty() {
         let (m, next) = defaults::build_master(q.slide_size, Default::default(), q.next_id.max(1));
         q.next_id = next;
@@ -569,7 +658,7 @@ fn build_package(p: &Presentation, main_ct: &str, on: &mut dyn FnMut(&'static st
     let kept = keep::pass_through(&mut pkg, &then, names);
     // A notes page whose text changed keeps its other shapes.
     for (sid, nname) in &names.notes {
-        if kept.iter().any(|k| k.eq_ignore_ascii_case(nname)) || !p.slides.iter().any(|s| s.id == *sid && !s.notes.is_empty()) {
+        if kept.iter().any(|k| k.eq_ignore_ascii_case(nname)) || !p.slides.iter().any(|s| s.id == *sid && writes_notes(p, s)) {
             continue;
         }
         let (Some(orig), Some(fresh)) = (names.parts.get(nname), pkg.bytes_of(nname)) else { continue };
@@ -587,6 +676,7 @@ fn build_package(p: &Presentation, main_ct: &str, on: &mut dyn FnMut(&'static st
             pkg.replace(&opc::rels_path(nname), orig_rels.clone());
         }
     }
+    keep::drop_unreachable(&mut pkg, names);
     Ok(pkg)
 }
 
@@ -594,7 +684,7 @@ fn build_written(p: &Presentation, main_ct: &str, on: &mut dyn FnMut(&'static st
     let source_names = p.source.get().map(|s| s.names.clone());
     let src_names = source_names.as_deref();
     let namer = keep::Namer::new(p);
-    let p = sanitized(p);
+    let p = sanitized(p, main_ct);
     let p: &Presentation = &p;
     let mut x = Exp {
         p,
@@ -625,7 +715,7 @@ fn build_written(p: &Presentation, main_ct: &str, on: &mut dyn FnMut(&'static st
         x.slide_parts.insert(s.id, x.namer.name(src_names.and_then(|n| n.slides.get(&s.id)), "ppt/slides/slide"));
     }
     let mut notes_names: HashMap<deckcraft_model::SlideId, String> = HashMap::new();
-    for s in p.slides.iter().filter(|s| !s.notes.is_empty()) {
+    for s in p.slides.iter().filter(|s| writes_notes(p, s)) {
         notes_names.insert(s.id, x.namer.name(src_names.and_then(|n| n.notes.get(&s.id)), "ppt/notesSlides/notesSlide"));
     }
     let mut pres = Out::new("ppt/presentation.xml");
@@ -707,7 +797,7 @@ fn build_written(p: &Presentation, main_ct: &str, on: &mut dyn FnMut(&'static st
         x.pkg.rels(&tname, &to.rels);
         let mut w = W::new();
         root_open(&mut w, "p:notesMaster", A::new());
-        csld(&mut w, &mut x, &mut no, "", nm.background.as_ref(), &nm.shapes, &[]);
+        csld(&mut w, &mut x, &mut no, "", nm.background.as_ref(), &nm.shapes, &[], &[]);
         clr_map(&mut w, &nm.color_map);
         dml::list_style(&mut w, &mut x, &mut no, "p:notesStyle", &nm.style);
         w.close("p:notesMaster");
@@ -732,7 +822,7 @@ fn build_written(p: &Presentation, main_ct: &str, on: &mut dyn FnMut(&'static st
         x.pkg.rels(&tname, &to.rels);
         let mut w = W::new();
         root_open(&mut w, "p:handoutMaster", A::new());
-        csld(&mut w, &mut x, &mut ho, &hm.name, hm.background.as_ref(), &hm.shapes, &[]);
+        csld(&mut w, &mut x, &mut ho, &hm.name, hm.background.as_ref(), &hm.shapes, &[], &[]);
         clr_map(&mut w, &hm.color_map);
         w.close("p:handoutMaster");
         x.pkg.xml_part(handout_path, CT_HANDOUT_MASTER, w.finish());
@@ -742,7 +832,6 @@ fn build_written(p: &Presentation, main_ct: &str, on: &mut dyn FnMut(&'static st
 
     // Comment authors.
     let mut authors: Vec<(String, String, u32)> = vec![];
-    let mut n_comments = 0u32;
 
     // Slides.
     let mut slide_rids = vec![];
@@ -765,13 +854,16 @@ fn build_written(p: &Presentation, main_ct: &str, on: &mut dyn FnMut(&'static st
         } else {
             let mut c = s.as_ref().clone();
             c.raw_ext = c.raw_ext.as_deref().map(|r| renumber_refs(r, &renumbered));
+            for k in &mut c.controls {
+                k.xml = renumber_refs(&k.xml, &renumbered);
+            }
             patched = c;
             &patched
         };
         if let Some(lp) = layout_parts.get(&s.layout) {
             so.rels.add("slideLayout", &opc::relative(&sname, lp), false);
         }
-        if !s.notes.is_empty() {
+        if writes_notes(p, s) {
             let nname = notes_names.get(&s.id).cloned().unwrap_or_else(|| format!("ppt/notesSlides/notesSlide{}.xml", i + 1));
             so.rels.add("notesSlide", &opc::relative(&sname, &nname), false);
             let mut no = Out::new(&nname);
@@ -783,14 +875,15 @@ fn build_written(p: &Presentation, main_ct: &str, on: &mut dyn FnMut(&'static st
         }
         let mut comment_rel = None;
         if !s.comments.is_empty() {
-            n_comments += 1;
-            let cname = format!("ppt/comments/comment{n_comments}.xml");
+            // (item 29.8.2) the names the comment parts had in the file
+            let had = src_names.and_then(|n| n.comments.get(&s.id));
+            let cname = x.namer.name(had.and_then(|h| h.0.as_ref()), "ppt/comments/comment");
             so.rels.add("comments", &opc::relative(&sname, &cname), false);
             x.pkg.xml_part(&cname, CT_COMMENTS, comments_xml(&s.comments, &mut authors));
             // The modern threaded part next to the flattened legacy one (issue #70):
             // PowerPoint 2021+ and DeckCraft read replies and resolved state from it,
             // older readers keep the legacy part.
-            let mname = format!("ppt/comments/modernComment{n_comments}.xml");
+            let mname = x.namer.name(had.and_then(|h| h.1.as_ref()), "ppt/comments/modernComment");
             let rid = so.rels.add(RT_COMMENTS_MODERN, &opc::relative(&sname, &mname), false);
             x.pkg.xml_part(&mname, CT_COMMENTS_MODERN, modern_comments_xml(&s.comments, &cname, &mut authors));
             comment_rel = Some(rid);
@@ -801,7 +894,13 @@ fn build_written(p: &Presentation, main_ct: &str, on: &mut dyn FnMut(&'static st
         slide_rids.push(pres.rels.add("slide", &opc::relative("ppt/presentation.xml", &sname), false));
     }
     if !authors.is_empty() {
-        let name = "ppt/commentAuthors.xml";
+        let had = src_names.map(|n| &n.comment_authors);
+        let name_owned = match had.and_then(|h| h.0.as_ref()) {
+            Some(o) => x.namer.name(Some(o), "ppt/commentAuthors"),
+            None if x.namer.claim("ppt/commentAuthors.xml") => "ppt/commentAuthors.xml".to_string(),
+            None => x.namer.name(None, "ppt/commentAuthors"),
+        };
+        let name = name_owned.as_str();
         let mut w = W::new();
         root_open(&mut w, "p:cmAuthorLst", A::new());
         for (i, (n, ini, last)) in authors.iter().enumerate() {
@@ -809,7 +908,7 @@ fn build_written(p: &Presentation, main_ct: &str, on: &mut dyn FnMut(&'static st
         }
         w.close("p:cmAuthorLst");
         x.pkg.xml_part(name, CT_AUTHORS, w.finish());
-        pres.rels.add("commentAuthors", "commentAuthors.xml", false);
+        pres.rels.add("commentAuthors", &opc::relative("ppt/presentation.xml", name), false);
         // The modern authors part the threaded comments' authorId GUIDs point at.
         let mut w = W::new();
         w.open("p188:authorLst", A::new().a("xmlns:p188", NS_P188));
@@ -817,8 +916,13 @@ fn build_written(p: &Presentation, main_ct: &str, on: &mut dyn FnMut(&'static st
             w.empty("p188:author", A::new().a("id", author_guid(n)).a("name", n).a("initials", ini).a("userId", "").a("providerId", "None"));
         }
         w.close("p188:authorLst");
-        x.pkg.xml_part("ppt/authors.xml", CT_AUTHORS_MODERN, w.finish());
-        pres.rels.add(RT_AUTHORS_MODERN, "authors.xml", false);
+        let modern = match had.and_then(|h| h.1.as_ref()) {
+            Some(o) => x.namer.name(Some(o), "ppt/authors"),
+            None if x.namer.claim("ppt/authors.xml") => "ppt/authors.xml".to_string(),
+            None => x.namer.name(None, "ppt/authors"),
+        };
+        x.pkg.xml_part(&modern, CT_AUTHORS_MODERN, w.finish());
+        pres.rels.add(RT_AUTHORS_MODERN, &opc::relative("ppt/presentation.xml", &modern), false);
     }
 
     // Presentation-level parts.
@@ -982,7 +1086,7 @@ fn layout_xml(x: &mut Exp, o: &mut Out, l: &Layout) -> Vec<u8> {
         "p:sldLayout",
         A::new().o("showMasterSp", (!l.show_master_shapes).then_some("0")).a("type", l.kind.xml()).t("preserve", l.preserve),
     );
-    csld(&mut w, x, o, &l.name, l.background.as_ref(), &l.shapes, &[]);
+    csld(&mut w, x, o, &l.name, l.background.as_ref(), &l.shapes, &[], &[]);
     clr_map_ovr(&mut w, l.color_map.as_deref());
     ext_list(&mut w, ext_children(l.raw_ext.as_deref()).as_deref());
     w.close("p:sldLayout");
@@ -992,7 +1096,7 @@ fn layout_xml(x: &mut Exp, o: &mut Out, l: &Layout) -> Vec<u8> {
 fn master_xml(x: &mut Exp, o: &mut Out, m: &Master, layouts: &[(u64, String)]) -> Vec<u8> {
     let mut w = W::new();
     root_open(&mut w, "p:sldMaster", A::new().t("preserve", m.preserve));
-    csld(&mut w, x, o, &m.name, m.background.as_ref(), &m.shapes, &[]);
+    csld(&mut w, x, o, &m.name, m.background.as_ref(), &m.shapes, &[], &[]);
     clr_map(&mut w, &m.color_map);
     w.open0("p:sldLayoutIdLst");
     for (id, rid) in layouts {
@@ -1014,7 +1118,7 @@ fn master_xml(x: &mut Exp, o: &mut Out, m: &Master, layouts: &[(u64, String)]) -
 fn slide_xml(x: &mut Exp, o: &mut Out, s: &Slide, comment_rel: Option<&str>) -> Vec<u8> {
     let mut w = W::new();
     root_open(&mut w, "p:sld", A::new().o("showMasterSp", (!s.show_master_shapes).then_some("0")).o("show", s.hidden.then_some("0")));
-    let ids = csld(&mut w, x, o, &s.name, s.background.as_ref(), &s.shapes, &s.tags);
+    let ids = csld(&mut w, x, o, &s.name, s.background.as_ref(), &s.shapes, &s.tags, &s.controls);
     clr_map_ovr(&mut w, s.color_map.as_deref());
     if let Some(t) = &s.transition {
         timing::transition(&mut w, x, o, t);
@@ -1045,7 +1149,7 @@ fn notes_xml(x: &mut Exp, o: &mut Out, notes: &TextBody) -> Vec<u8> {
         text: Some(tb),
         ..Default::default()
     };
-    csld(&mut w, x, o, "", None, &[img, body], &[]);
+    csld(&mut w, x, o, "", None, &[img, body], &[], &[]);
     w.open0("p:clrMapOvr");
     w.empty0("a:masterClrMapping");
     w.close("p:clrMapOvr");
@@ -1479,7 +1583,7 @@ fn app_xml(p: &Presentation) -> Vec<u8> {
     );
     w.elt("Application", "DeckCraft");
     w.elt("Slides", &p.slides.len().to_string());
-    w.elt("Notes", &p.slides.iter().filter(|s| !s.notes.is_empty()).count().to_string());
+    w.elt("Notes", &p.slides.iter().filter(|s| writes_notes(p, s)).count().to_string());
     w.elt("HiddenSlides", &p.slides.iter().filter(|s| s.hidden).count().to_string());
     if !p.props.company.is_empty() {
         w.elt("Company", &p.props.company);

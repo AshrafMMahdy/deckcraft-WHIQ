@@ -1395,6 +1395,9 @@ fn body(app: &mut SlideApp, ui: &mut Ui, d: &mut Dialog) -> bool {
                 Some(Action::Url { url }) => ("url", url.clone()),
                 Some(Action::CustomShow { name, .. }) => ("customShow", name.clone()),
                 Some(Action::Program { path }) => ("program", path.clone()),
+                Some(Action::Macro { name }) => ("macro", name.clone()),
+                Some(Action::ObjectAction { verb }) => ("objectAction", verb.to_string()),
+                Some(Action::NoAction) => ("none", String::new()),
                 Some(Action::Slide { slide }) => ("slide", slides.iter().position(|(id, _)| id == slide).unwrap_or(0).to_string()),
             };
             ui.horizontal(|ui| {

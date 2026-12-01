@@ -799,3 +799,44 @@ app only: headless nobody sees them, and the commands do the same work.
   `the_commands_do_what_the_tools_they_replaced_did`, `a_command_that_only_reads_pages_like_a_read`,
   `roundtrip::what_a_save_leaves_out_that_means_nothing_is_not_a_loss`, `cmd::tests::an_open_list_of_values_takes_any_and_a_closed_one_refuses`,
   contract `open_says_what_a_save_would_drop`; every earlier test rewritten to the tools and commands above, its assertions kept.
+
+## Item 29.8.2: what a save dropped from a PowerPoint file (2026-12-01)
+
+Found by the corpus sweep of item 29.8 (`open`'s `would_drop`); the 31-deck sweep now finds nothing a save drops, except the macros
+of a macro-enabled deck named .pptx, which a .pptx cannot hold (below).
+- **An unchanged save rewrote slides it should have kept**: every slide linking a notes page with no text failed the keep check
+  (those notes pages were not written), so it was written from the model and lost what the model does not hold. Notes pages the
+  file had are written now (`writes_notes`). Comment parts keep their names and are kept as they were; a new part nothing links is
+  not written (`keep::drop_unreachable`).
+- **What an edited slide lost** (written from the model), now held by it: the locking attributes beyond PowerPoint's Lock
+  (`Shape::locks`: noSelect, noTextEdit, a lone noMove…); a bullet's font, colour and size that follow the text (buFontTx, buClrTx,
+  buSzTx) and an underline that does (uLnTx, uFillTx), each one choice with its explicit form, as DrawingML inherits them, and
+  the explicit forms that were not held (a bullet size in points, buSzPts; an underline's own line, uLn); a run's
+  own effect list, even an empty one ("no effects", over the layout's); Action Settings' Run macro, Object action and None
+  (`Action::Macro`, `ObjectAction`, `NoAction`, also in shape.action); the shape properties' extensions (Office 2010's hidden fill,
+  line and effects); a custom geometry as written (its guides, handles, connection sites, arcs) while its outline is unchanged
+  (`Shape::kept_geom`); the effect's behaviours PowerPoint wrote (Zoom "slightly", Boomerang… re-expressed as DeckCraft's own or a
+  fade), kept per paragraph of a build and written back while nothing they animate changed (`Animation::kept`; a changed effect is
+  written from the model); how a build's later paragraphs start (`build_next`: on click where PowerPoint had it); the presentation's
+  default paragraph style (`defPPr`).
+- **ActiveX controls** are kept in a .pptx, as PowerPoint keeps them: their parts with the slide, the controls themselves
+  (`Slide::controls`); a control's picture is written inside it, and a control whose picture was deleted goes with it.
+- **Macros**: .pptm, .potm and .ppsm open and save (format `pptm`…) and keep the VBA project; a save as .pptx, .potx or .ppsx drops
+  it, as PowerPoint does, and the answer says so (`macrosDropped`, naming the format that keeps it).
+- **The Mac PDF of a picture** (PowerPoint for Mac's `mc:Choice Requires="ma"`) is kept (`PictureFill::mac_pdf`) and written back
+  around the picture every other reader shows.
+- Not kept for an edited slide, by choice: the ids PowerPoint regenerates (a shape's `a16:creationId`, a table's row and column
+  ids: were they kept, a duplicated shape or row would carry the same id), and elements that say nothing (an empty locking element, a
+  paragraph property with only an empty default run, an empty tile rectangle, a transition with no effect, sound or timing).
+- **From the blind review, fixed:** the Mac PDF is one of the deck's pictures (copied with a reused slide, kept by a deck made from
+  a template) and goes when the picture is changed, given an artistic effect or its background removed; the comment parts and
+  their authors parts are kept as they were together or written together (kept apart, a comment named an author id the rewritten
+  authors part no longer had); a duplicated, pasted or reused slide's controls follow their pictures' new ids and its effects keep
+  their behaviours (the shape's id is filled in when written); a build's later-paragraph start is kept only where it differs from
+  DeckCraft's own; a bullet size given replaces the file's size in points, and a size in points is drawn only when no percentage is
+  set (as written); Lock and Unlock set and clear every attribute of PowerPoint's Lock, a file's lone noMove among them.
+- Tests: `tests/whiq_fidelity.rs` (an unchanged .pptm save keeps the slide and the macros as they were; an edited slide keeps all
+  of the above; a .pptx save drops the macros and keeps the controls; a changed effect and a deleted control picture are written
+  from the model; a duplicated slide keeps its controls and effects, Lock/Unlock; comments keep naming their own authors when a new
+  author comments — it fails without the fix); `tests/roundtrip.rs` literal.
+

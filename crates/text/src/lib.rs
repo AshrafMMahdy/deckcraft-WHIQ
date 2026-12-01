@@ -764,7 +764,11 @@ fn shape_para(ctx: &Ctx, shape: &Shape, body: &TextBody, pi: usize, scale: f64, 
             if let Some(c) = &props.bullet_color {
                 rp.fill = Some(Fill::solid(c.clone()));
             }
-            rp.size = Some(lead.size.unwrap_or(18.0) * props.bullet_size.unwrap_or(1.0));
+            rp.size = Some(match (props.bullet_size, props.bullet_size_points) {
+                (Some(f), _) => lead.size.unwrap_or(18.0) * f,
+                (None, Some(pts)) => pts,
+                (None, None) => lead.size.unwrap_or(18.0),
+            });
             rp.underline = None;
             rp.strike = None;
             rp.highlight = None;
@@ -791,7 +795,11 @@ fn shape_para(ctx: &Ctx, shape: &Shape, body: &TextBody, pi: usize, scale: f64, 
             if let Some(c) = &props.bullet_color {
                 rp.fill = Some(Fill::solid(c.clone()));
             }
-            rp.size = Some(lead.size.unwrap_or(18.0) * props.bullet_size.unwrap_or(1.0));
+            rp.size = Some(match (props.bullet_size, props.bullet_size_points) {
+                (Some(f), _) => lead.size.unwrap_or(18.0) * f,
+                (None, Some(pts)) => pts,
+                (None, None) => lead.size.unwrap_or(18.0),
+            });
             rp.underline = None;
             let mut st = make_style(ctx, &rp, scale, opts.prompt_color);
             let label = autonum(scheme, start_at.saturating_sub(1).saturating_add(number.unwrap_or(1)));

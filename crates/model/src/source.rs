@@ -28,6 +28,10 @@ pub struct PackageNames {
     pub handout_master: Option<(String, Option<String>)>,
     /// The presentation part.
     pub presentation: String,
+    /// WHIQ (item 29.8.2): each slide's comment parts (legacy, modern) and the presentation's comment authors parts (legacy,
+    /// modern): a save names them so again, and keeps them as they were while the comments are unchanged.
+    pub comments: HashMap<SlideId, (Option<String>, Option<String>)>,
+    pub comment_authors: (Option<String>, Option<String>),
     /// Original bytes of the parts that can be written back as they were, and of their
     /// relationship parts (`…/_rels/….rels`), by part name.
     pub parts: HashMap<String, Arc<Vec<u8>>>,
@@ -81,6 +85,8 @@ impl Source {
             notes_master: n.notes_master.clone(),
             handout_master: n.handout_master.clone(),
             presentation: n.presentation.clone(),
+            comments: n.comments.clone(),
+            comment_authors: n.comment_authors.clone(),
             parts: n.parts.clone(),
             entries: n.entries.clone(),
             media: n.media.clone(),

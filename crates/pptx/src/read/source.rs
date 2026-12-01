@@ -67,6 +67,20 @@ impl SourceBuilder {
             self.keep(pkg, &t);
         }
         self.names.slides.insert(id, name);
+        // WHIQ (item 29.8.2): its comment parts (the legacy and the modern one)
+        let mut both: (Option<String>, Option<String>) = (None, None);
+        for r in pkg.rels(part).items.iter().filter(|r| !r.external) {
+            // (the modern part's relationship type also ends in "comments": its content type tells them apart)
+            let modern = r.kind == "comments" && pkg.content_type(&r.target).as_deref() == Some(crate::write::CT_COMMENTS_MODERN);
+            if r.kind == "comments" {
+                let t = r.target.clone();
+                let n = self.keep(pkg, &t);
+                if modern { both.1 = Some(n) } else { both.0 = Some(n) }
+            }
+        }
+        if both.0.is_some() || both.1.is_some() {
+            self.names.comments.insert(id, both);
+        }
         if let Some(n) = notes {
             let nname = self.keep(pkg, n);
             self.names.notes.insert(id, nname);
@@ -102,6 +116,15 @@ impl SourceBuilder {
                 let t = r.target.clone();
                 self.keep(pkg, &t);
             }
+        }
+        // WHIQ (item 29.8.2): the comment authors parts (legacy, modern)
+        if let Some(r) = pres_rels.first_of("commentAuthors") {
+            let t = r.target.clone();
+            self.names.comment_authors.0 = Some(self.keep(pkg, &t));
+        }
+        if let Some(r) = pres_rels.first_of("authors") {
+            let t = r.target.clone();
+            self.names.comment_authors.1 = Some(self.keep(pkg, &t));
         }
         p.source = Source(Some(Arc::new(PackageSource { names: Arc::new(self.names), pristine: None })));
         snapshot(p);

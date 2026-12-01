@@ -792,6 +792,9 @@ fn bullets(s: &mut Session, p: &Value) -> Result<Value> {
             }
             if size.is_some() {
                 para.props.bullet_size = size;
+                // (item 29.8.2) the size given replaces the file's other forms of it
+                para.props.bullet_size_points = None;
+                para.props.bullet_size_text = None;
             }
             if para.props.indent.is_none_or(|i| i >= 0.0) && para.props.margin_left.is_none_or(|m| m == 0.0) {
                 para.props.margin_left = Some(18.0 + 36.0 * para.level as f64);
@@ -820,6 +823,9 @@ fn numbering(s: &mut Session, p: &Value) -> Result<Value> {
             }
             if size.is_some() {
                 para.props.bullet_size = size;
+                // (item 29.8.2) the size given replaces the file's other forms of it
+                para.props.bullet_size_points = None;
+                para.props.bullet_size_text = None;
             }
             para.props.margin_left = Some(27.0 + 36.0 * para.level as f64);
             para.props.indent = Some(-27.0);

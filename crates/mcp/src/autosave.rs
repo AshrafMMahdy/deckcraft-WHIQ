@@ -37,6 +37,10 @@ pub(crate) fn recovered_format(original: Option<&str>) -> &'static str {
         "deckcraft" => "deckcraft",
         "potx" => "potx",
         "ppsx" => "ppsx",
+        // (item 29.8.2) a macro-enabled original's copy keeps its macros
+        "pptm" => "pptm",
+        "potm" => "potm",
+        "ppsm" => "ppsm",
         _ => "pptx",
     }
 }

@@ -207,6 +207,14 @@ impl Geom {
     }
 }
 
+/// WHIQ (item 29.8.2): [`Shape::kept_geom`]: the `a:custGeom` element as written and the outline read from it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct KeptGeom {
+    pub xml: String,
+    pub basis: Vec<CustomPath>,
+}
+
 /// One sub-path of a custom geometry: SVG-like commands in path units.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
@@ -344,6 +352,14 @@ pub struct Shape {
     pub text: Option<TextBody>,
     pub hidden: bool,
     pub locked: bool,
+    /// WHIQ (item 29.8.2): the custom geometry as the file wrote it (its guides, adjust handles, connection sites, arcs), written
+    /// back while the outline read from it (`geom`) is unchanged.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kept_geom: Option<KeptGeom>,
+    /// WHIQ (item 29.8.2): the locking attributes the file set beyond PowerPoint's Lock (`noSelect`, `noTextEdit`, a lone `noMove`
+    /// …), kept and written back.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub locks: Vec<String>,
     /// Text box (`txBox="1"`): no fill, autosize, wrap off by default.
     pub text_box: bool,
     /// Alt text.
@@ -432,6 +448,8 @@ impl Default for Shape {
             text: None,
             hidden: false,
             locked: false,
+            kept_geom: None,
+            locks: vec![],
             text_box: false,
             descr: String::new(),
             title: String::new(),
@@ -641,6 +659,22 @@ pub struct Slide {
     /// (with their own related parts) and linked again on save.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub kept_parts: Vec<KeptPart>,
+    /// WHIQ (item 29.8.2): the slide's ActiveX controls (`p:controls`), kept and written back as PowerPoint keeps them in a .pptx.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub controls: Vec<SlideControl>,
+}
+
+/// WHIQ (item 29.8.2): an ActiveX control of a slide (`p:control`, its own part kept among the slide's `kept_parts`).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SlideControl {
+    /// The `p:control` element as the file had it, without its picture.
+    pub xml: String,
+    /// The picture PowerPoint shows for it, one of the slide's shapes; written back inside the control while it is a picture
+    /// at the top of the slide (deleted, or grouped, the control goes with it). None: a control the slide's legacy drawing
+    /// draws (by `spid`), written back as it was.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shape: Option<ShapeId>,
 }
 
 impl Default for Slide {
@@ -661,6 +695,7 @@ impl Default for Slide {
             tags: vec![],
             raw_ext: None,
             kept_parts: vec![],
+            controls: vec![],
         }
     }
 }

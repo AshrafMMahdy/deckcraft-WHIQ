@@ -213,10 +213,14 @@ fn export(doc: &Presentation, current: usize, p: &Value) -> Result<Value, String
             let (_, bytes) = f::gif_to_path(doc, &opts, &path).map_err(|e| e.to_string())?;
             Ok(json!({"path": path, "bytes": bytes}))
         }
-        "pptx" | "potx" | "ppsx" | "deckcraft" | "outline" | "txt" => {
+        fmt if deckcraft_engine::pptx::is_package(fmt) || matches!(fmt, "deckcraft" | "outline" | "txt") => {
             // WHIQ: streamed into the file (spilled media from disk), never whole in memory.
             let bytes = f::save_to_path(doc, &format, &path).map_err(|e| e.to_string())?;
-            Ok(json!({"path": path, "bytes": bytes}))
+            let mut out = json!({"path": path, "bytes": bytes});
+            if let Some(n) = f::macros_dropped(doc, &format) {
+                out["macrosDropped"] = json!(n);
+            }
+            Ok(out)
         }
         other => Err(format!("file.export: unknown format `{other}`")),
     }

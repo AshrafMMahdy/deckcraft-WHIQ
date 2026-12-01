@@ -175,6 +175,8 @@ fn remove_background(s: &mut Session, p: &Value) -> Result<Value> {
                 && let ShapeKind::Picture { fill } = &mut sh.kind
             {
                 fill.media = media;
+                // (item 29.8.2) the Mac PDF still has the background
+                fill.mac_pdf = None;
             }
         }
         Ok(())

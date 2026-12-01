@@ -94,6 +94,32 @@ fn max_dur(e: &El, depth: usize) -> Option<u32> {
     best
 }
 
+/// WHIQ (item 29.8.2): the effect node `c`'s behaviours as written, its timing nodes' ids `WHIQ_CTN` and its shape's id
+/// `WHIQ_SPID`; None when they link a part (a sound) or animate another shape.
+fn kept_behaviours(part: &Part, c: &El, file_id: u32) -> Option<String> {
+    fn walk(e: &mut El, file_id: u32, depth: usize) -> bool {
+        if depth > crate::xml::MAX_DEPTH {
+            return false;
+        }
+        if e.is("cTn") && e.has_attr("id") {
+            e.set_attr("id", "WHIQ_CTN");
+        }
+        if e.has_attr("spid") {
+            if e.u32("spid") != Some(file_id) {
+                return false;
+            }
+            e.set_attr("spid", "WHIQ_SPID");
+        }
+        e.elements_mut().all(|c| walk(c, file_id, depth + 1))
+    }
+    let list = c.child("childTnLst")?;
+    if !super::rel_refs(list).is_empty() {
+        return None;
+    }
+    let mut l = list.clone();
+    walk(&mut l, file_id, 0).then(|| l.elements().map(|e| part.keep(e)).collect())
+}
+
 /// Flatten the timing tree into the Animation Pane list.
 pub fn animations(imp: &mut Imp, part: &Part, ctx: &IdCtx, timing: &El, _shapes: &[Shape]) -> Vec<Animation> {
     let _ = (imp, part);
@@ -111,6 +137,9 @@ pub fn animations(imp: &mut Imp, part: &Part, ctx: &IdCtx, timing: &El, _shapes:
         })
         .unwrap_or_default();
     let mut out: Vec<(Animation, u32, String)> = vec![];
+    let mut kept: Vec<Option<Vec<(Option<u32>, String)>>> = vec![];
+    // the second paragraph of the build being read was seen (its start is the build's later paragraphs')
+    let mut seen_next = false;
     for f in found {
         let c = f.ctn;
         let class = AnimClass::from_xml(c.attr("presetClass").unwrap_or("entr"));
@@ -172,15 +201,44 @@ pub fn animations(imp: &mut Imp, part: &Part, ctx: &IdCtx, timing: &El, _shapes:
             a.color = dml::color(clr);
         }
         let grp = c.attr("grpId").unwrap_or("0").to_string();
+        // WHIQ (item 29.8.2): the behaviours as PowerPoint wrote them, each paragraph's of a build
+        let xml = kept_behaviours(part, c, file_id);
         // Collapse a paragraph-by-paragraph build into one animation.
         if paragraph.is_some() && by_para.iter().any(|(s, g)| *s == file_id && *g == grp) {
             if out.last().is_some_and(|(l, lf, lg)| *lf == file_id && *lg == grp && l.text_build == TextBuild::ByParagraph) {
+                // (item 29.8.2) how the paragraphs after the first start
+                // (kept only where it differs from what DeckCraft writes otherwise: on click after a build started on click, else
+                // after the previous)
+                if let Some((l, _, _)) = out.last_mut()
+                    && l.build_next.is_none()
+                    && !seen_next
+                {
+                    let usual = if l.start == AnimStart::OnClick { AnimStart::OnClick } else { AnimStart::AfterPrevious };
+                    l.build_next = (start != usual).then_some(start);
+                }
+                seen_next = true;
+                if let Some(k) = kept.last_mut() {
+                    match (k.as_mut(), xml) {
+                        (Some(v), Some(x)) => v.push((paragraph, x)),
+                        _ => *k = None,
+                    }
+                }
                 continue;
             }
             a.text_build = TextBuild::ByParagraph;
             a.paragraph = None;
+            seen_next = false;
         }
+        kept.push(xml.map(|x| vec![(paragraph, x)]));
         out.push((a, file_id, grp));
     }
-    out.into_iter().map(|(a, _, _)| a).collect()
+    out.into_iter()
+        .zip(kept)
+        .map(|((mut a, _, _), k)| {
+            if let Some(effects) = k {
+                a.kept = Some(deckcraft_model::anim::KeptBehaviours { effects, basis: Box::new(a.clone()) });
+            }
+            a
+        })
+        .collect()
 }

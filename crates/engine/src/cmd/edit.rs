@@ -219,6 +219,13 @@ pub(crate) fn reid(cmd: &str, doc: &mut deckcraft_model::Presentation, shapes: &
 
 /// Point copied animations at the copies: targets and triggers in `map` follow it; an animation
 /// whose target wasn't copied is dropped, and a trigger that wasn't copied is cleared.
+/// (item 29.8.2) A copied slide's ActiveX controls follow their pictures' new ids.
+pub(crate) fn remap_controls(controls: &mut [deckcraft_model::SlideControl], map: &HashMap<ShapeId, ShapeId>) {
+    for c in controls {
+        c.shape = c.shape.and_then(|id| map.get(&id).copied());
+    }
+}
+
 pub(crate) fn remap_animations(anims: &mut Vec<deckcraft_model::Animation>, map: &HashMap<ShapeId, ShapeId>) {
     anims.retain_mut(|a| {
         let Some(n) = map.get(&a.shape) else { return false };
@@ -322,6 +329,7 @@ fn paste(s: &mut Session, p: &Value) -> Result<Value> {
                 sl.id = SlideId(doc.alloc_id().ok_or_else(|| bad("edit.paste", NO_ID_SPACE))?);
                 let map = reid("edit.paste", doc, &mut sl.shapes)?;
                 remap_animations(&mut sl.animations, &map);
+                remap_controls(&mut sl.controls, &map);
                 remap_media(&mut sl.shapes, &media);
                 if let Some(deckcraft_model::Background::Fill { fill: deckcraft_model::Fill::Picture(pf) }) = &mut sl.background
                     && let Some(n) = media.get(&pf.media)

@@ -200,11 +200,42 @@ fn locks(w: &mut W, tag: &str, s: &Shape, extra: A) {
             if tag == "a:picLocks" { a.t("noCrop", s.locked) } else { a }
         }
     };
+    let a = other_locks(a, s);
     if a.v.is_empty() {
         return;
     }
     w.empty(tag, a);
 }
+
+/// WHIQ (item 29.8.2): `a` with the file's other locks ([`Shape::locks`]: the attributes the schema has for some locking element).
+fn other_locks(mut a: A, s: &Shape) -> A {
+    for k in &s.locks {
+        if let Some(name) = LOCK_ATTRS.iter().find(|n| **n == k.as_str())
+            && !a.v.iter().any(|(n, _)| n == name)
+        {
+            a = a.a(name, "1");
+        }
+    }
+    a
+}
+
+/// Every locking attribute of DrawingML's locking elements (shape, picture, group, connector, graphic frame).
+const LOCK_ATTRS: &[&str] = &[
+    "noGrp",
+    "noUngrp",
+    "noSelect",
+    "noRot",
+    "noChangeAspect",
+    "noMove",
+    "noResize",
+    "noEditPoints",
+    "noAdjustHandles",
+    "noChangeArrowheads",
+    "noChangeShapeType",
+    "noTextEdit",
+    "noCrop",
+    "noDrilldown",
+];
 
 fn style(w: &mut W, st: &ShapeStyle) {
     style_tag(w, st, "p:style");
@@ -243,7 +274,11 @@ fn sp_pr_tag(w: &mut W, x: &mut Exp, o: &mut Out, s: &Shape, geom: bool, tag: &s
         dml::xfrm(w, "a:xfrm", xf, None);
     }
     if geom && (s.xfrm.is_some() || s.ph.is_none() || !matches!(&s.geom, Geom::Preset { name, adj } if name == "rect" && adj.is_empty())) {
-        geometry(w, &s.geom);
+        match (&s.geom, &s.kept_geom) {
+            // WHIQ (item 29.8.2): the custom geometry as the file wrote it, its outline unchanged
+            (Geom::Custom { paths }, Some(k)) if *paths == k.basis => w.raw(&k.xml),
+            _ => geometry(w, &s.geom),
+        }
     }
     if let Some(f) = &s.fill {
         dml::fill(w, x, o, f);
@@ -259,7 +294,17 @@ fn sp_pr_tag(w: &mut W, x: &mut Exp, o: &mut Out, s: &Shape, geom: bool, tag: &s
             w.raw(&xml);
         }
     }
+    sp_pr_ext(w, s);
     w.close(tag);
+}
+
+/// WHIQ (item 29.8.2): the shape properties' extensions as the file wrote them.
+fn sp_pr_ext(w: &mut W, s: &Shape) {
+    if let Some(r) = s.raw_ext.as_deref().filter(|r| !r.trim().is_empty()) {
+        w.open0("a:extLst");
+        w.raw(r);
+        w.close("a:extLst");
+    }
 }
 
 /// Write the children of a shape tree.
@@ -336,6 +381,7 @@ pub fn shape(w: &mut W, x: &mut Exp, o: &mut Out, cx: &mut Ctx, s: &Shape, depth
             if let Some(fx) = &s.effects {
                 dml::effects(w, fx);
             }
+            sp_pr_ext(w, s);
             w.close("p:grpSpPr");
             shapes(w, x, o, cx, children, depth + 1);
             w.close("p:grpSp");
@@ -347,7 +393,7 @@ pub fn shape(w: &mut W, x: &mut Exp, o: &mut Out, cx: &mut Ctx, s: &Shape, depth
             cnvpr(w, x, o, id, s);
             let st = start.and_then(|(sid, site)| cx.ids.get(sid).map(|i| (i, site)));
             let en = end.and_then(|(sid, site)| cx.ids.get(sid).map(|i| (i, site)));
-            if st.is_none() && en.is_none() && !s.locked {
+            if st.is_none() && en.is_none() && !s.locked && s.locks.is_empty() {
                 w.empty0("p:cNvCxnSpPr");
             } else {
                 w.open0("p:cNvCxnSpPr");
@@ -725,7 +771,7 @@ fn sp(w: &mut W, x: &mut Exp, o: &mut Out, id: u32, s: &Shape, math: bool) {
     if s.text_box {
         cnv = cnv.a("txBox", "1");
     }
-    let lock = s.ph.is_some() || s.locked;
+    let lock = s.ph.is_some() || s.locked || !s.locks.is_empty();
     if lock {
         w.open("p:cNvSpPr", cnv);
         locks(w, "a:spLocks", s, A::new());
@@ -767,7 +813,8 @@ fn frame_open(w: &mut W, x: &mut Exp, o: &mut Out, id: u32, s: &Shape) {
     w.open0("p:nvGraphicFramePr");
     cnvpr(w, x, o, id, s);
     w.open0("p:cNvGraphicFramePr");
-    w.empty("a:graphicFrameLocks", A::new().a("noGrp", "1").t("noDrilldown", s.locked).t("noMove", s.locked).t("noResize", s.locked));
+    // (item 29.8.2) with the file's other locks
+    w.empty("a:graphicFrameLocks", other_locks(A::new().a("noGrp", "1").t("noDrilldown", s.locked).t("noMove", s.locked).t("noResize", s.locked), s));
     w.close("p:cNvGraphicFramePr");
     nv_pr(w, x, o, s);
     w.close("p:nvGraphicFramePr");
@@ -882,7 +929,7 @@ fn media(w: &mut W, x: &mut Exp, o: &mut Out, id: u32, s: &Shape, m: &deckcraft_
     }
     cnvpr(w, x, o, id, &s2);
     w.open0("p:cNvPicPr");
-    w.empty("a:picLocks", A::new().a("noChangeAspect", "1"));
+    locks(w, "a:picLocks", s, A::new().a("noChangeAspect", "1"));
     w.close("p:cNvPicPr");
     w.open0("p:nvPr");
     if let Some(ph) = &s.ph {

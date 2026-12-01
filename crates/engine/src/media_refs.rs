@@ -31,6 +31,10 @@ macro_rules! walkers {
             if let Some(a) = &$($m)? p.artistic {
                 f(&$($m)? a.original);
             }
+            // (item 29.8.2) PowerPoint for Mac's PDF of the picture
+            if let Some(m) = &$($m)? p.mac_pdf {
+                f(m);
+            }
         }
 
         pub fn fill(x: &$($m)? Fill, f: &mut F) {

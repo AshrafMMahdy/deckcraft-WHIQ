@@ -95,6 +95,27 @@ pub fn fill(w: &mut W, x: &mut Exp, o: &mut Out, f: &Fill) {
 
 /// `a:blipFill` / `p:blipFill`.
 pub fn blip_fill(w: &mut W, x: &mut Exp, o: &mut Out, tag: &str, pf: &PictureFill) {
+    // WHIQ (item 29.8.2): a picture with PowerPoint for Mac's PDF beside it: the PDF in a choice only Mac PowerPoint takes, the
+    // picture as the fallback every other reader shows
+    if let Some(pdf) = pf.mac_pdf
+        && tag == "p:blipFill"
+    {
+        let mut alt = pf.clone();
+        alt.media = pdf;
+        alt.mac_pdf = None;
+        alt.artistic = None;
+        let mut plain = pf.clone();
+        plain.mac_pdf = None;
+        w.open("mc:AlternateContent", A::new().a("xmlns:mc", "http://schemas.openxmlformats.org/markup-compatibility/2006"));
+        w.open("mc:Choice", A::new().a("xmlns:ma", "http://schemas.microsoft.com/office/mac/drawingml/2008/main").a("Requires", "ma"));
+        blip_fill(w, x, o, tag, &alt);
+        w.close("mc:Choice");
+        w.open0("mc:Fallback");
+        blip_fill(w, x, o, tag, &plain);
+        w.close("mc:Fallback");
+        w.close("mc:AlternateContent");
+        return;
+    }
     // An image that lives outside the package is a linked picture: `a:blip` names it through
     // `r:link`; `r:embed` may only reference a part inside the package.
     let linked = x.p.media(pf.media).is_some_and(|m| !m.has_bytes() && m.link.is_some());
@@ -421,6 +442,10 @@ pub fn hyperlink(w: &mut W, x: &mut Exp, o: &mut Out, tag: &str, h: &Hyperlink) 
             (o.rels.add("hyperlink", path, true), Some("ppaction://program".into()))
         }
         Action::PlayMedia => (String::new(), Some("ppaction://media".into())),
+        // (item 29.8.2)
+        Action::Macro { name } => (String::new(), Some(format!("ppaction://macro?name={name}"))),
+        Action::ObjectAction { verb } => (String::new(), Some(format!("ppaction://ole?verb={verb}"))),
+        Action::NoAction => (String::new(), Some("ppaction://noaction".into())),
     };
     let attrs = A::new()
         .a("r:id", rid)
@@ -534,6 +559,10 @@ pub fn ppr(w: &mut W, x: &mut Exp, o: &mut Out, tag: &str, level: Option<u8>, p:
         || p.bullet_font.is_some()
         || p.bullet_color.is_some()
         || p.bullet_size.is_some()
+        || p.bullet_color_text == Some(true)
+        || p.bullet_size_text == Some(true)
+        || p.bullet_size_points.is_some()
+        || p.bullet_font_text == Some(true)
         || p.tabs.is_some()
         || def.is_some();
     if !has_kids {
@@ -554,12 +583,20 @@ pub fn ppr(w: &mut W, x: &mut Exp, o: &mut Out, tag: &str, level: Option<u8>, p:
         w.open0("a:buClr");
         color(w, c);
         w.close("a:buClr");
+    } else if p.bullet_color_text == Some(true) {
+        w.empty0("a:buClrTx");
     }
     if let Some(s) = p.bullet_size {
         w.val("a:buSzPct", pct(s.clamp(0.25, 4.0)));
+    } else if let Some(pts) = p.bullet_size_points {
+        w.val("a:buSzPts", (pts.clamp(1.0, 4000.0) * 100.0).round() as i64);
+    } else if p.bullet_size_text == Some(true) {
+        w.empty0("a:buSzTx");
     }
     if let Some(f) = &p.bullet_font {
         w.empty("a:buFont", A::new().a("typeface", f));
+    } else if p.bullet_font_text == Some(true) {
+        w.empty0("a:buFontTx");
     }
     match &p.bullet {
         Some(Bullet::None) => w.empty0("a:buNone"),
@@ -634,12 +671,20 @@ pub fn rpr(w: &mut W, x: &mut Exp, o: &mut Out, tag: &str, r: &RunProps) {
         .o("spc", r.spacing.map(|s| (s.clamp(-4000.0, 4000.0) * 100.0).round() as i64))
         .o("baseline", r.baseline.map(|b| pct(b.clamp(-10.0, 10.0))))
         .b("noProof", r.no_proof);
-    let has_fx = r.shadow.is_some() || r.inner_shadow.is_some() || r.glow.is_some() || r.reflection.is_some() || r.soft_edge.is_some();
+    let has_fx = r.shadow.is_some()
+        || r.inner_shadow.is_some()
+        || r.glow.is_some()
+        || r.reflection.is_some()
+        || r.soft_edge.is_some()
+        || r.effect_list == Some(true);
     let has_kids = r.outline.is_some()
         || r.fill.is_some()
         || has_fx
         || r.highlight.is_some()
         || r.underline_color.is_some()
+        || r.underline_fill_text == Some(true)
+        || r.underline_line_text == Some(true)
+        || r.underline_line.is_some()
         || r.font.is_some()
         || r.font_ea.is_some()
         || r.font_cs.is_some()
@@ -679,10 +724,17 @@ pub fn rpr(w: &mut W, x: &mut Exp, o: &mut Out, tag: &str, r: &RunProps) {
         color(w, h);
         w.close("a:highlight");
     }
+    if let Some(l) = &r.underline_line {
+        line(w, x, o, "a:uLn", l);
+    } else if r.underline_line_text == Some(true) {
+        w.empty0("a:uLnTx");
+    }
     if let Some(c) = &r.underline_color {
         w.open0("a:uFill");
         solid(w, c);
         w.close("a:uFill");
+    } else if r.underline_fill_text == Some(true) {
+        w.empty0("a:uFillTx");
     }
     typeface(w, "a:latin", &r.font);
     typeface(w, "a:ea", &r.font_ea);
@@ -705,6 +757,11 @@ pub fn list_style(w: &mut W, x: &mut Exp, o: &mut Out, tag: &str, ls: &ListStyle
         return;
     }
     w.open0(tag);
+    // (item 29.8.2) the default paragraph style first, as the schema orders it
+    if let Some(l) = &ls.default {
+        let def = (l.run != RunProps::default()).then_some(&l.run);
+        ppr(w, x, o, "a:defPPr", None, &l.para, def);
+    }
     for (i, l) in ls.levels.iter().enumerate().take(9) {
         if let Some(l) = l {
             let t = format!("a:lvl{}pPr", i + 1);

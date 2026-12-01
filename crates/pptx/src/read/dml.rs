@@ -126,6 +126,8 @@ pub fn blip_fill(imp: &mut Imp, part: &Part, bf: &El) -> Option<PictureFill> {
     let media = blip.and_then(|b| media_ref(imp, part, b));
     let media = media?;
     let mut pf = PictureFill { media, upright: !bf.bool("rotWithShape").unwrap_or(true), ..Default::default() };
+    // (item 29.8.2) PowerPoint for Mac's PDF of the picture (see read::resolve_mc)
+    pf.mac_pdf = bf.child("whiqMacPdf").and_then(|m| media_ref(imp, part, m));
     if let Some(layer) = blip.and_then(|b| b.child("extLst")).and_then(|x| x.find("imgLayer"))
         && let Some(effect) = layer
             .elements()
@@ -428,6 +430,11 @@ pub fn ppr(imp: &mut Imp, part: &Part, p: &El) -> (Option<u8>, ParaProps, Option
             "buFont" => pp.bullet_font = e.attr("typeface").map(String::from),
             "buClr" => pp.bullet_color = color(e),
             "buSzPct" => pp.bullet_size = pct(e, "val").map(|v| v.clamp(0.25, 4.0)),
+            // (item 29.8.2) the bullet follows the text
+            "buFontTx" => pp.bullet_font_text = Some(true),
+            "buClrTx" => pp.bullet_color_text = Some(true),
+            "buSzTx" => pp.bullet_size_text = Some(true),
+            "buSzPts" => pp.bullet_size_points = e.f64("val").map(|v| (v / 100.0).clamp(1.0, 4000.0)),
             "tabLst" => {
                 pp.tabs = Some(
                     e.children_named("tab")
@@ -468,6 +475,13 @@ pub fn hyperlink(imp: &mut Imp, part: &Part, h: &El) -> Option<Hyperlink> {
         Action::Program { path: rel.map(|r| r.target.clone()).unwrap_or_default() }
     } else if action.starts_with("ppaction://media") {
         Action::PlayMedia
+    } else if let Some(q) = action.strip_prefix("ppaction://macro?") {
+        // (item 29.8.2)
+        Action::Macro { name: q.split('&').find_map(|kv| kv.strip_prefix("name=")).unwrap_or("").to_string() }
+    } else if let Some(q) = action.strip_prefix("ppaction://ole?") {
+        Action::ObjectAction { verb: q.split('&').find_map(|kv| kv.strip_prefix("verb=")).and_then(|v| v.parse().ok()).unwrap_or(0) }
+    } else if action.starts_with("ppaction://noaction") || (action.is_empty() && rid.is_empty()) {
+        Action::NoAction
     } else if action.is_empty() || action.starts_with("ppaction://hlinkfile") {
         let r = rel?;
         if r.target.is_empty() {
@@ -522,6 +536,7 @@ pub fn rpr(imp: &mut Imp, part: &Part, r: &El) -> RunProps {
             n if FILL_NAMES.contains(&n) => p.fill = fill_el(imp, part, e),
             "effectLst" => {
                 let fx = effects(e);
+                p.effect_list = Some(true);
                 p.shadow = fx.outer_shadow;
                 p.inner_shadow = fx.inner_shadow;
                 p.glow = fx.glow;
@@ -530,6 +545,10 @@ pub fn rpr(imp: &mut Imp, part: &Part, r: &El) -> RunProps {
             }
             "highlight" => p.highlight = color(e),
             "uFill" => p.underline_color = e.child("solidFill").and_then(color),
+            // (item 29.8.2) the underline follows the text
+            "uFillTx" => p.underline_fill_text = Some(true),
+            "uLnTx" => p.underline_line_text = Some(true),
+            "uLn" => p.underline_line = Some(line(imp, part, e)),
             "latin" => p.font = e.attr("typeface").filter(|t| !t.is_empty()).map(String::from),
             "ea" => p.font_ea = e.attr("typeface").filter(|t| !t.is_empty()).map(String::from),
             "cs" => p.font_cs = e.attr("typeface").filter(|t| !t.is_empty()).map(String::from),
@@ -547,6 +566,12 @@ pub fn list_style(imp: &mut Imp, part: &Part, ls: &El) -> ListStyle {
     let mut out = ListStyle::default();
     for e in ls.elements() {
         let n = e.local();
+        // (item 29.8.2) the default paragraph style
+        if n == "defPPr" {
+            let (_, para, run) = ppr(imp, part, e);
+            out.default = Some(LevelStyle { para, run: run.unwrap_or_default() });
+            continue;
+        }
         let Some(l) = n.strip_prefix("lvl").and_then(|r| r.strip_suffix("pPr")).and_then(|d| d.parse::<u8>().ok()) else { continue };
         if !(1..=9).contains(&l) {
             continue;

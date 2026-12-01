@@ -17,7 +17,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Preview Page",
             [],
             None,
-            "{path?: a .pptx/.potx/.ppsx/.deckcraft to read (not opened; else the active presentation), slideStart?: 0-based (0), slideCount?: slides (all, or as many as maxBytes holds), out?: .html file to write the page to, notes?: bool (true), maxBytes?: largest page as JSON string bytes when it is returned} → {html | out, bytes, slide_count, slide_size, slide_start, slides_rendered, next_slide_start, complete, slides, pictures, warnings}: one self-contained HTML page, each slide drawn as vector SVG",
+            "{path?: a PowerPoint file (.pptx, .potx, .ppsx, .pptm, .potm, .ppsm) or .deckcraft to read (not opened; else the active presentation), slideStart?: 0-based (0), slideCount?: slides (all, or as many as maxBytes holds), out?: .html file to write the page to, notes?: bool (true), maxBytes?: largest page as JSON string bytes when it is returned} → {html | out, bytes, slide_count, slide_size, slide_start, slides_rendered, next_slide_start, complete, slides, pictures, warnings}: one self-contained HTML page, each slide drawn as vector SVG",
             always,
             render_preview
         ),

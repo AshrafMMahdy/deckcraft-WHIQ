@@ -284,6 +284,48 @@ pub struct Animation {
     pub smooth_end: f64,
     pub bounce_end: f64,
     pub auto_reverse: bool,
+    /// WHIQ (item 29.8.2): how a by-paragraph build's paragraphs after the first start, as the file had them (PowerPoint's Text
+    /// Animation ▸ "Automatically after" unticked: on click). None: on click when the build starts on click, else after the
+    /// previous.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub build_next: Option<AnimStart>,
+    /// WHIQ (item 29.8.2): the effect's behaviours as the file wrote them, written back while what they animate is unchanged
+    /// ([`Animation::kept_behaviours`]); a changed effect is written from the fields above.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub kept: Option<KeptBehaviours>,
+}
+
+/// WHIQ (item 29.8.2): an effect's behaviours (`p:childTnLst` of its node) as PowerPoint wrote them, one per paragraph of a
+/// by-paragraph build (the paragraph; None for the whole shape): the timing nodes' ids are `WHIQ_CTN` and the shape's id
+/// `WHIQ_SPID`, filled in when written.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct KeptBehaviours {
+    pub effects: Vec<(Option<u32>, String)>,
+    /// The animation as read.
+    pub basis: Box<Animation>,
+}
+
+impl Animation {
+    /// WHIQ (item 29.8.2): the kept behaviours, while nothing they animate has changed since the file was read (the effect and
+    /// its option, duration, paragraph, build, path, amount, colour, after-effect and sound; its start, delay, trigger, repeat
+    /// and smoothing are written around them, and the shape's id is filled in, so a copied slide keeps them).
+    pub fn kept_behaviours(&self) -> Option<&KeptBehaviours> {
+        let k = self.kept.as_ref()?;
+        let b = &k.basis;
+        (self.class == b.class
+            && self.effect == b.effect
+            && self.option == b.option
+            && self.duration_ms == b.duration_ms
+            && self.paragraph == b.paragraph
+            && self.text_build == b.text_build
+            && self.path == b.path
+            && self.amount == b.amount
+            && self.color == b.color
+            && self.after == b.after
+            && self.sound == b.sound)
+            .then_some(k)
+    }
 }
 
 impl Default for Animation {
@@ -312,6 +354,8 @@ impl Default for Animation {
             smooth_end: 0.0,
             bounce_end: 0.0,
             auto_reverse: false,
+            build_next: None,
+            kept: None,
         }
     }
 }

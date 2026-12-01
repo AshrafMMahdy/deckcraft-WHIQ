@@ -319,11 +319,12 @@ fn report_damage(s: &mut Session, damaged: &[String]) -> Result<()> {
     Ok(())
 }
 
-/// Encode the presentation in `format` (`deckcraft`, `pptx`, `potx`, `ppsx`, `outline`, `pdf`, `gif`).
+/// Encode the presentation in `format` (`deckcraft`, a PowerPoint package (`pptx`, `potx`, `ppsx`, `pptm`, `potm`, `ppsm`),
+/// `outline`, `pdf`, `gif`).
 pub fn save_bytes(doc: &Presentation, format: &str) -> Result<Vec<u8>> {
     match format {
         // WHIQ: progress per slide written and per byte compressed, with a safe point at each.
-        f @ ("pptx" | "potx" | "ppsx") => {
+        f if deckcraft_pptx::is_package(f) => {
             let mut last = "";
             let mut on = |stage: &'static str, done: usize, total: usize| {
                 if stage != last {
@@ -470,7 +471,8 @@ pub fn pdf_bytes(doc: &Presentation, p: &Value) -> Result<Vec<u8>> {
 }
 
 /// The output extensions [`format_for_path`] maps to a writer of that format.
-pub const WRITABLE_EXTENSIONS: &[&str] = &["deckcraft", "pptx", "potx", "ppsx", "pdf", "png", "jpg", "jpeg", "gif", "txt", "md"];
+pub const WRITABLE_EXTENSIONS: &[&str] =
+    &["deckcraft", "pptx", "potx", "ppsx", "pptm", "potm", "ppsm", "pdf", "png", "jpg", "jpeg", "gif", "txt", "md"];
 
 /// The format a file named `path` is written in, or `None` when its extension names no format
 /// DeckCraft writes (`.odp`, `.svg`, no extension …): [`format_for_path`] would save
@@ -523,6 +525,12 @@ pub fn format_for_path(path: &str) -> &'static str {
         "potx"
     } else if l.ends_with(".ppsx") {
         "ppsx"
+    } else if l.ends_with(".pptm") {
+        "pptm"
+    } else if l.ends_with(".potm") {
+        "potm"
+    } else if l.ends_with(".ppsm") {
+        "ppsm"
     } else if l.ends_with(".png") {
         "png"
     } else if l.ends_with(".jpg") || l.ends_with(".jpeg") {
@@ -574,19 +582,35 @@ fn save(s: &mut Session, p: &Value) -> Result<Value> {
     let dropped = std::mem::take(&mut s.doc_mut()?.unreferenced_parts);
     mark_saved(s, Some(path.clone()))?;
     let mut out = json!({"path": path, "bytes": bytes});
-    if !dropped.is_empty() && matches!(format, "pptx" | "potx" | "ppsx") {
+    if !dropped.is_empty() && deckcraft_pptx::is_package(format) {
         out["unreferencedPartsDropped"] = unreferenced_json(&dropped);
+    }
+    if let Some(n) = macros_dropped(&s.doc()?.doc, format) {
+        out["macrosDropped"] = json!(n);
     }
     Ok(out)
 }
 
-/// WHIQ: write `doc` as `format` to `path`. A package (`pptx`, `potx`, `ppsx`, `deckcraft`) is
+/// WHIQ (item 29.8.2): what a save as `format` says when it drops the presentation's macros (a macro-free PowerPoint package), as
+/// PowerPoint warns on the same save.
+pub fn macros_dropped(doc: &Presentation, format: &str) -> Option<String> {
+    (deckcraft_pptx::is_package(format) && !deckcraft_pptx::keeps_macros(format) && deckcraft_pptx::has_macros(doc)).then(|| {
+        let keep = match format {
+            "potx" => ".potm",
+            "ppsx" => ".ppsm",
+            _ => ".pptm",
+        };
+        format!("the presentation's macros (its VBA project) are not in this .{format}, as PowerPoint saves it; save it as a {keep} to keep them")
+    })
+}
+
+/// WHIQ: write `doc` as `format` to `path`. A package (a PowerPoint package, `deckcraft`) is
 /// streamed into the file: it is never held whole in memory, and media kept on disk is copied
 /// from its spill file. Other formats are encoded in memory first. Returns the file's bytes.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn save_to_path(doc: &Presentation, format: &str, path: &str) -> Result<u64> {
     match format {
-        f @ ("pptx" | "potx" | "ppsx") => {
+        f if deckcraft_pptx::is_package(f) => {
             let mut last = "";
             let mut on = |stage: &'static str, done: usize, total: usize| {
                 if stage != last {
@@ -814,9 +838,13 @@ fn export(s: &mut Session, p: &Value) -> Result<Value> {
                 "secondsPerSlide": f64::from(out.delay_cs) / 100.0,
             }))
         }
-        "pptx" | "potx" | "ppsx" | "deckcraft" | "outline" | "txt" => {
+        f if deckcraft_pptx::is_package(f) || matches!(f, "deckcraft" | "outline" | "txt") => {
             let bytes = save_to_path(&st.doc, &format, &path)?;
-            Ok(json!({"path": path, "bytes": bytes}))
+            let mut out = json!({"path": path, "bytes": bytes});
+            if let Some(n) = macros_dropped(&st.doc, &format) {
+                out["macrosDropped"] = json!(n);
+            }
+            Ok(out)
         }
         other => Err(bad("file.export", format!("unknown format `{other}`"))),
     }

@@ -661,6 +661,13 @@ impl PackageOut {
         })
     }
     /// WHIQ: the names of the parts written so far.
+    /// WHIQ (item 29.8.2): leave a part out of the package (and its content-type override).
+    pub fn remove(&mut self, name: &str) {
+        let l = name.trim_start_matches('/').to_ascii_lowercase();
+        self.files.retain(|(n, _, _)| n.trim_start_matches('/').to_ascii_lowercase() != l);
+        self.overrides.retain(|(n, _)| n.trim_start_matches('/').to_ascii_lowercase() != l);
+    }
+
     pub fn names(&self) -> impl Iterator<Item = &str> {
         self.files.iter().map(|(n, ..)| n.as_str())
     }

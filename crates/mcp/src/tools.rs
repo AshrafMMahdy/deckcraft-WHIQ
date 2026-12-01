@@ -192,7 +192,9 @@ pub fn read_only(name: &str) -> bool {
 
 /// `save`'s description: one tool writes the presentation to any file (item 29.8: save_presentation and export were two).
 const SAVE_DESC: &str = "Write the presentation to a file; the format is `format`, else the path's extension. .pptx, .potx (a \
-template), .ppsx and .deckcraft save the presentation: it is on that file after (without `path`, it is saved where it is). Any \
+template), .ppsx (a show), their macro-enabled .pptm, .potm, .ppsm and .deckcraft save the presentation: it is on that file after \
+(without `path`, it is saved where it is); a presentation with macros saved as .pptx, .potx or .ppsx loses them, as in PowerPoint \
+(the answer's macrosDropped says so). Any \
 other format writes a copy and the presentation stays on its file: png / jpeg pictures (the slide `slide`, or every slide with all: \
 true), pdf (slides, notes pages or handouts), an animated gif (one frame per slide), outline text (.txt / .md). A pdf, a gif or every \
 slide as pictures of a large deck runs as a job (the answer is a job_id; poll job_status). An existing file is never silently \
@@ -266,7 +268,7 @@ pub fn tool_definitions() -> Vec<Value> {
         tool(
             "open",
             "Open presentation",
-            "Open a .deckcraft, .pptx, .potx or .ppsx file by path (relative paths are inside the write root) and make it active; the answer gives its `document` handle. A PowerPoint file is also checked for what a save would drop (`would_drop`: said only when something would). A very large file opens as a job: the answer is a job_id; poll job_status.",
+            "Open a .deckcraft or PowerPoint file (.pptx, .potx, .ppsx, or macro-enabled .pptm, .potm, .ppsm) by path (relative paths are inside the write root) and make it active; the answer gives its `document` handle. A PowerPoint file is also checked for what a save would drop (`would_drop`: said only when something would). A very large file opens as a job: the answer is a job_id; poll job_status.",
             obj(json!({"path": string("File path"), "async": boolean("Open as a job even when the file is small")}), &["path"]),
             false,
         ),
@@ -277,7 +279,7 @@ pub fn tool_definitions() -> Vec<Value> {
             obj(
                 json!({
                     "path": string("File path (optional for a save when the presentation was opened from a file); relative paths are inside the write root"),
-                    "format": {"type": "string", "enum": ["pptx", "potx", "ppsx", "deckcraft", "png", "jpeg", "pdf", "gif", "outline"], "description": "Format (default: from the path's extension)"},
+                    "format": {"type": "string", "enum": ["pptx", "potx", "ppsx", "pptm", "potm", "ppsm", "deckcraft", "png", "jpeg", "pdf", "gif", "outline"], "description": "Format (default: from the path's extension)"},
                     "overwrite": boolean("Replace an existing file instead of renaming it OLD_<name>"),
                     "async": boolean("A copy: run as a job even for a small deck"),
                     "slide": int("png / jpeg: the slide (default: current)"),
@@ -398,7 +400,7 @@ pub fn tool_definitions() -> Vec<Value> {
         tool(
             "render_preview",
             "Preview page",
-            "The presentation drawn by DeckCraft as one self-contained HTML page for a preview pane (nothing fetched: pictures are data URIs): a card per slide in order, each slide vector SVG drawn by the renderer itself (layout and master background, text as formatted, RTL included, preset shapes, lines, connectors and arrows, freeforms, tables, native charts, pictures, slide numbers), its speaker notes under it, hidden slides marked. Reads `path` (a .pptx/.potx/.ppsx/.deckcraft; not opened, the open presentations are untouched) or else the open presentation (`document`). Any size of deck: a window of slides (slide_start is 0-based, slide_count); without `out` the page comes back in `html` and stops before the slide that would pass one answer (next_slide_start says where to go on); with `out` the page is written to that .html file. The answer gives slide_count and slide_size.",
+            "The presentation drawn by DeckCraft as one self-contained HTML page for a preview pane (nothing fetched: pictures are data URIs): a card per slide in order, each slide vector SVG drawn by the renderer itself (layout and master background, text as formatted, RTL included, preset shapes, lines, connectors and arrows, freeforms, tables, native charts, pictures, slide numbers), its speaker notes under it, hidden slides marked. Reads `path` (a PowerPoint file or a .deckcraft; not opened, the open presentations are untouched) or else the open presentation (`document`). Any size of deck: a window of slides (slide_start is 0-based, slide_count); without `out` the page comes back in `html` and stops before the slide that would pass one answer (next_slide_start says where to go on); with `out` the page is written to that .html file. The answer gives slide_count and slide_size.",
             obj(
                 json!({
                     "path": string("Presentation file to read (default: the open presentation)"),

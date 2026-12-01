@@ -453,11 +453,17 @@ fn effect_par(w: &mut W, x: &mut Exp, ids: &mut Ids, e: &Eff, first_in_click: bo
         AnimStart::AfterPrevious => "afterEffect",
     };
     let _ = first_in_click;
+    // WHIQ (item 29.8.2): an unchanged effect keeps its behaviours, and the preset they are
+    let kept = a.kept_behaviours().and_then(|k| k.effects.iter().find(|(p, _)| *p == e.paragraph).map(|(_, x)| (k, x)));
     let preset = crate::maps::preset_for(a);
     let sub = if preset == 47 {
         0
     } else {
         crate::maps::subtype_from_option(&a.effect, &a.option).or(a.preset_subtype.filter(|_| a.preset_id == Some(preset))).unwrap_or(0)
+    };
+    let (preset, sub) = match kept {
+        Some((k, _)) => (k.basis.preset_id.unwrap_or(preset), k.basis.preset_subtype.unwrap_or(sub)),
+        None => (preset, sub),
     };
     let repeat = match a.repeat {
         u32::MAX => Some("indefinite".to_string()),
@@ -490,7 +496,20 @@ fn effect_par(w: &mut W, x: &mut Exp, ids: &mut Ids, e: &Eff, first_in_click: bo
     w.empty("p:cond", A::new().a("delay", a.delay_ms.min(3_600_000)));
     w.close("p:stCondLst");
     w.open0("p:childTnLst");
-    behaviors(w, x, ids, e);
+    match kept {
+        Some((_, xml)) => {
+            let mut s = xml.replace("\"WHIQ_SPID\"", &format!("\"{}\"", e.spid));
+            const CTN: &str = "\"WHIQ_CTN\"";
+            let mut from = 0;
+            while let Some(i) = s.get(from..).and_then(|t| t.find(CTN)).map(|i| i + from) {
+                let id = format!("\"{}\"", ids.next());
+                s.replace_range(i..i + CTN.len(), &id);
+                from = i + id.len();
+            }
+            w.raw(&s);
+        }
+        None => behaviors(w, x, ids, e),
+    }
     w.close("p:childTnLst");
     w.close("p:cTn");
     w.close("p:par");
@@ -600,6 +619,8 @@ pub fn timing(w: &mut W, x: &mut Exp, anims: &[Animation], shapes: &[Shape], idm
             for (k, pi) in idxs.into_iter().enumerate() {
                 let start = if k == 0 {
                     a.start
+                } else if let Some(next) = a.build_next {
+                    next
                 } else if a.start == AnimStart::OnClick {
                     AnimStart::OnClick
                 } else {

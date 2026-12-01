@@ -90,7 +90,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Action Settings",
             ["Insert", "Links"],
             None,
-            "{on?: click|hover, action: none|next|previous|first|last|lastViewed|endShow|playMedia|slide|url|customShow|program, slide?: index, url?, show?: custom show name, path?, highlight?: bool, tooltip?, ids?}",
+            "{on?: click|hover, action: none|next|previous|first|last|lastViewed|endShow|playMedia|slide|url|customShow|program|macro|objectAction, slide?: index, url?, show?: custom show name, path?, macro?: macro name (kept in a .pptm), verb?: object verb (0), highlight?: bool, tooltip?, ids?}",
             has_selection,
             shape_action
         ),
@@ -1658,6 +1658,9 @@ fn shape_action(s: &mut Session, p: &Value) -> Result<Value> {
             Some(Action::CustomShow { name, returns: true })
         }
         "program" => Some(Action::Program { path: need("path")? }),
+        // (item 29.8.2) as PowerPoint's Action Settings: run a macro of the presentation, or the embedded object's verb
+        "macro" => Some(Action::Macro { name: need("macro")? }),
+        "objectAction" => Some(Action::ObjectAction { verb: p.get("verb").and_then(Value::as_u64).map(|v| v.min(u64::from(u32::MAX)) as u32).unwrap_or(0) }),
         "slide" => {
             let i = usize_param(p, "slide").ok_or_else(|| bad(CMD, "missing `slide`"))?;
             let slide = s.doc()?.doc.slides.get(i).ok_or_else(|| bad(CMD, "no such slide"))?;

@@ -41,6 +41,10 @@ impl Namer {
             for s in &p.slides {
                 reserved.extend(n.slides.get(&s.id).map(|x| x.to_ascii_lowercase()));
                 reserved.extend(n.notes.get(&s.id).map(|x| x.to_ascii_lowercase()));
+                // (item 29.8.2) its comment parts
+                if let Some((l, m)) = n.comments.get(&s.id) {
+                    reserved.extend([l, m].into_iter().flatten().map(|x| x.to_ascii_lowercase()));
+                }
                 deckcraft_model::walk(&s.shapes, &mut |sh, _| {
                     if let deckcraft_model::ShapeKind::Chart(c) = &sh.kind
                         && !c.kept.part.is_empty()
@@ -53,6 +57,7 @@ impl Namer {
                 reserved.insert(part.to_ascii_lowercase());
                 reserved.extend(theme.as_ref().map(|t| t.to_ascii_lowercase()));
             }
+            reserved.extend([&n.comment_authors.0, &n.comment_authors.1].into_iter().flatten().map(|x| x.to_ascii_lowercase()));
             // Media keep the names they had.
             reserved.extend(n.media.values().map(|x| x.to_ascii_lowercase()));
         }
@@ -192,6 +197,22 @@ pub(crate) fn pass_through(now: &mut PackageOut, then: &PackageOut, n: &PackageN
     // A chart's relationships may reach only its own sidecar parts (workbook, style, drawing,
     // picture): one that points elsewhere (at a slide…) is written from the model, which drops it.
     keep.retain(|k| !k.starts_with("ppt/charts/") || targets.get(k).into_iter().flatten().all(|t| opc::sidecar_part(t)));
+    // WHIQ (item 29.8.2): the comment parts and their authors parts name each other's ids (an author's id in each comment): kept
+    // all as they were, or all written from the model — one rewritten beside the others kept would name authors that are not
+    // there. The writer names them as the file did, so a kept slide still links them.
+    let authors: Vec<String> = [n.comment_authors.0.as_deref(), n.comment_authors.1.as_deref(), Some("ppt/commentAuthors.xml"), Some("ppt/authors.xml")]
+        .into_iter()
+        .flatten()
+        .map(|a| a.to_ascii_lowercase())
+        .collect();
+    let comments: HashSet<String> = written
+        .keys()
+        .filter(|k| !k.ends_with(".rels") && (k.starts_with("ppt/comments/") || authors.contains(k)))
+        .cloned()
+        .collect();
+    if !comments.iter().all(|c| keep.contains(c)) {
+        keep.retain(|k| !comments.contains(k));
+    }
     loop {
         let before = keep.len();
         let snapshot = keep.clone();
@@ -200,7 +221,7 @@ pub(crate) fn pass_through(now: &mut PackageOut, then: &PackageOut, n: &PackageN
                 if !written.contains_key(t) {
                     return false;
                 }
-                if snapshot.contains(t) || structural.contains(t) {
+                if snapshot.contains(t) || structural.contains(t) || comments.contains(t) {
                     return true;
                 }
                 // Anything else must be in the save with the bytes it had.
@@ -227,6 +248,34 @@ pub(crate) fn pass_through(now: &mut PackageOut, then: &PackageOut, n: &PackageN
     }
     out.sort();
     out
+}
+
+/// WHIQ (item 29.8.2): after [`pass_through`], the parts written for this save that nothing links any more — a kept slide's
+/// original relationships do not name the modern comment part the writer makes beside a legacy one — are left out. A part the
+/// file itself had is never left out, linked or not.
+pub(crate) fn drop_unreachable(now: &mut PackageOut, n: &PackageNames) {
+    let names: Vec<String> = now.names().map(str::to_string).collect();
+    let by_lower: HashMap<String, String> = names.iter().map(|x| (x.to_ascii_lowercase(), x.clone())).collect();
+    let mut seen: HashSet<String> = HashSet::new();
+    let mut todo: Vec<String> = vec![String::new()];
+    while let Some(src) = todo.pop() {
+        let rels_name = opc::rels_path(&src);
+        let Some(b) = now.bytes_of(&rels_name).map(<[u8]>::to_vec) else { continue };
+        for r in opc::rels_from_bytes(&b, &src).items.into_iter().filter(|r| !r.external) {
+            let t = opc::norm(&r.target).to_ascii_lowercase();
+            if seen.insert(t.clone()) {
+                todo.push(by_lower.get(&t).cloned().unwrap_or(t));
+            }
+        }
+    }
+    for name in names {
+        let l = name.to_ascii_lowercase();
+        if l.ends_with(".rels") || l == "[content_types].xml" || seen.contains(&l) || n.entries.contains_key(&l) {
+            continue;
+        }
+        now.remove(&name);
+        now.remove(&opc::rels_path(&name));
+    }
 }
 
 /// A notes page whose text changed: the original page with only the body placeholder's text

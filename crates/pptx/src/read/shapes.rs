@@ -11,7 +11,7 @@ use deckcraft_model::text::{Anchor, TextDir};
 use deckcraft_model::{Geom, MediaClip, PhType, Placeholder, Shape, ShapeId, ShapeKind, ShapeStyle};
 
 use super::{Imp, Part, dml};
-use crate::xml::El;
+use crate::xml::{El, Node};
 
 /// File shape ids at or above this are reassigned.
 pub const MAX_KEPT_ID: u32 = 1 << 30;
@@ -89,19 +89,26 @@ pub fn sp_tree(imp: &mut Imp, part: &Part, ctx: &mut IdCtx, tree: &El, depth: us
 }
 
 /// ActiveX controls (`p:controls`): each control's picture (`p:pic`), the image PowerPoint shows
-/// for it, as a picture above the slide's shapes. Controls without one are left out.
-pub fn controls(imp: &mut Imp, part: &Part, ctx: &mut IdCtx, controls: &El) -> Vec<Shape> {
+/// for it, as a picture above the slide's shapes; WHIQ (item 29.8.2): and each control itself, kept
+/// (a control without a picture is drawn by the slide's legacy drawing).
+pub fn controls(imp: &mut Imp, part: &Part, ctx: &mut IdCtx, controls: &El) -> (Vec<Shape>, Vec<deckcraft_model::SlideControl>) {
     let mut out = vec![];
+    let mut kept = vec![];
     for c in controls.children_named("control") {
-        if ctx.count >= MAX_SHAPES {
-            break;
-        }
-        if let Some(p) = c.child("pic") {
+        let mut bare = c.clone();
+        bare.children.retain(|n| !matches!(n, Node::El(e) if e.is("pic")));
+        let mut shape = None;
+        if let Some(p) = c.child("pic")
+            && ctx.count < MAX_SHAPES
+        {
             ctx.count += 1;
-            out.push(pic(imp, part, ctx, p));
+            let s = pic(imp, part, ctx, p);
+            shape = Some(s.id);
+            out.push(s);
         }
+        kept.push(deckcraft_model::SlideControl { xml: part.keep(&bare), shape });
     }
-    out
+    (out, kept)
 }
 
 fn remap_connectors(shapes: &mut [Shape], ctx: &IdCtx, depth: usize) {
@@ -125,12 +132,26 @@ fn remap_connectors(shapes: &mut [Shape], ctx: &IdCtx, depth: usize) {
 /// attributes; it reads an object as locked only when the whole set for its kind is there, so a
 /// lone `noMove` or `noResize` (other tools' partial locks) isn't Lock.
 fn is_locked(l: &El) -> bool {
-    let set: &[&str] = match l.local() {
+    lock_set(l.local()).iter().all(|a| l.bool(a) == Some(true))
+}
+
+/// The attributes PowerPoint's Lock sets on a locking element of this kind.
+fn lock_set(local: &str) -> &'static [&'static str] {
+    match local {
         "grpSpLocks" => &["noGrp", "noUngrp", "noRot", "noMove", "noResize"],
         "graphicFrameLocks" => &["noGrp", "noDrilldown", "noMove", "noResize"],
         _ => &["noGrp", "noRot", "noMove", "noResize", "noEditPoints", "noAdjustHandles", "noChangeArrowheads", "noChangeShapeType"],
-    };
-    set.iter().all(|a| l.bool(a) == Some(true))
+    }
+}
+
+/// WHIQ (item 29.8.2): the locking element's attributes that are on, beyond what Lock (when the shape is locked) sets.
+fn other_locks(l: &El, locked: bool) -> Vec<String> {
+    let set = lock_set(l.local());
+    l.attrs
+        .iter()
+        .filter(|(k, _)| l.bool(k) == Some(true) && !(locked && set.contains(&k.as_str())))
+        .map(|(k, _)| k.clone())
+        .collect()
 }
 
 /// Common non-visual properties (`p:nvSpPr`, `p:nvPicPr`…).
@@ -152,9 +173,12 @@ fn base(imp: &mut Imp, part: &Part, ctx: &mut IdCtx, nv: Option<&El>) -> Shape {
                 "cNvSpPr" => {
                     s.text_box = e.bool("txBox").unwrap_or(false);
                     s.locked = e.child("spLocks").is_some_and(is_locked);
+                    s.locks = e.child("spLocks").map(|l| other_locks(l, s.locked)).unwrap_or_default();
                 }
                 "cNvPicPr" | "cNvGrpSpPr" | "cNvCxnSpPr" | "cNvGraphicFramePr" => {
-                    s.locked = e.elements().find(|l| l.local().ends_with("Locks")).is_some_and(is_locked);
+                    let l = e.elements().find(|l| l.local().ends_with("Locks"));
+                    s.locked = l.is_some_and(is_locked);
+                    s.locks = l.map(|l| other_locks(l, s.locked)).unwrap_or_default();
                 }
                 "nvPr" => {
                     if let Some(ph) = e.child("ph") {
@@ -230,6 +254,8 @@ fn sp_pr(imp: &mut Imp, part: &Part, s: &mut Shape, pr: &El) {
         let (w, h) = s.xfrm.map(|x| (deckcraft_geom::pt_to_emu(x.w) as f64, deckcraft_geom::pt_to_emu(x.h) as f64)).unwrap_or((21600.0, 21600.0));
         let paths = crate::custgeom::read_cust_geom(cg, w, h);
         if !paths.is_empty() {
+            // (item 29.8.2) kept as written while its outline is unchanged
+            s.kept_geom = Some(deckcraft_model::KeptGeom { xml: part.keep(cg), basis: paths.clone() });
             s.geom = Geom::Custom { paths };
         }
     }
@@ -245,6 +271,11 @@ fn sp_pr(imp: &mut Imp, part: &Part, s: &mut Shape, pr: &El) {
         let fx = s.effects.get_or_insert_with(Effects::default);
         fx.bevel = pr.path(&["sp3d", "bevelT"]).map(|b| b.attr("prst").unwrap_or("circle").to_string());
         fx.raw3d = Some(raw);
+    }
+    // WHIQ (item 29.8.2): the properties' extensions (Office 2010's hidden fill, line and effects…), kept as written
+    if let Some(ext) = pr.child("extLst").filter(|e| super::rel_refs(e).is_empty()) {
+        let raw: String = ext.elements().map(|c| part.keep(c)).collect();
+        s.raw_ext = (!raw.is_empty()).then_some(raw);
     }
 }
 
@@ -384,6 +415,11 @@ fn grp(imp: &mut Imp, part: &Part, ctx: &mut IdCtx, e: &El, depth: usize) -> Sha
             child = ch;
         }
         s.fill = dml::fill_of(imp, part, pr);
+        // WHIQ (item 29.8.2): as a shape's
+        if let Some(ext) = pr.child("extLst").filter(|e| super::rel_refs(e).is_empty()) {
+            let raw: String = ext.elements().map(|c| part.keep(c)).collect();
+            s.raw_ext = (!raw.is_empty()).then_some(raw);
+        }
         if let Some(fx) = pr.child("effectLst") {
             s.effects = Some(dml::effects(fx));
         }

@@ -93,6 +93,38 @@ pub fn import_theme(bytes: &[u8]) -> Result<(deckcraft_model::theme::Theme, Vec<
     read::import_theme(bytes)
 }
 
+/// WHIQ (item 29.8.2): the PowerPoint packages DeckCraft reads and writes, by extension: the presentation, template and show,
+/// each also macro-enabled (its VBA project kept), as PowerPoint saves them.
+pub const PACKAGE_FORMATS: &[&str] = &["pptx", "potx", "ppsx", "pptm", "potm", "ppsm"];
+
+/// WHIQ (item 29.8.2): is `format` a PowerPoint package ([`PACKAGE_FORMATS`])?
+pub fn is_package(format: &str) -> bool {
+    PACKAGE_FORMATS.contains(&format)
+}
+
+/// WHIQ (item 29.8.2): does a save as `format` keep the macros (.pptm, .potm, .ppsm)?
+pub fn keeps_macros(format: &str) -> bool {
+    matches!(format, "pptm" | "potm" | "ppsm")
+}
+
+/// WHIQ (item 29.8.2): does this presentation carry macros (a VBA project)? A macro-free save (.pptx…) drops them, as
+/// PowerPoint does.
+pub fn has_macros(p: &Presentation) -> bool {
+    p.kept_parts.iter().any(|k| k.rel_type.ends_with("/vbaProject"))
+}
+
+/// The main part's content type for a package written as `ext`.
+fn main_content_type(ext: &str) -> &'static str {
+    match ext {
+        "potx" => write::CT_TEMPLATE,
+        "ppsx" => write::CT_SHOW,
+        "pptm" => write::CT_PRES_MACRO,
+        "potm" => write::CT_TEMPLATE_MACRO,
+        "ppsm" => write::CT_SHOW_MACRO,
+        _ => write::CT_PRES,
+    }
+}
+
 /// Write a `.pptx` package.
 pub fn export(p: &Presentation) -> Result<Vec<u8>, PptxError> {
     write::export(p, write::CT_PRES)
@@ -101,11 +133,7 @@ pub fn export(p: &Presentation) -> Result<Vec<u8>, PptxError> {
 /// WHIQ: [`export_as`] reporting progress (`on(stage, done, total)`, see `write::export_with`);
 /// returning `false` stops it.
 pub fn export_as_with(p: &Presentation, ext: &str, on: &mut dyn FnMut(&'static str, usize, usize) -> bool) -> Result<Vec<u8>, PptxError> {
-    let ct = match ext {
-        "potx" => write::CT_TEMPLATE,
-        "ppsx" => write::CT_SHOW,
-        _ => write::CT_PRES,
-    };
+    let ct = main_content_type(ext);
     write::export_with(p, ct, on)
 }
 
@@ -117,22 +145,14 @@ pub fn export_into<O: std::io::Write + std::io::Seek>(
     out: &mut O,
     on: &mut dyn FnMut(&'static str, usize, usize) -> bool,
 ) -> Result<u64, PptxError> {
-    let ct = match ext {
-        "potx" => write::CT_TEMPLATE,
-        "ppsx" => write::CT_SHOW,
-        _ => write::CT_PRES,
-    };
+    let ct = main_content_type(ext);
     write::export_into(p, ct, out, on)
 }
 
 /// Write a package for `ext`: `potx` (template) and `ppsx` (slide show) differ from `pptx` only in
-/// the main part's content type.
+/// the main part's content type; WHIQ (item 29.8.2): the macro-enabled ones (`pptm`, `potm`, `ppsm`) keep the macros too.
 pub fn export_as(p: &Presentation, ext: &str) -> Result<Vec<u8>, PptxError> {
-    let ct = match ext {
-        "potx" => write::CT_TEMPLATE,
-        "ppsx" => write::CT_SHOW,
-        _ => write::CT_PRES,
-    };
+    let ct = main_content_type(ext);
     write::export(p, ct)
 }
 

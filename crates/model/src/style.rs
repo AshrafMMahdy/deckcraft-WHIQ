@@ -147,6 +147,10 @@ pub struct PictureFill {
     /// picture; the original is kept to change or remove the effect.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub artistic: Option<Artistic>,
+    /// WHIQ (item 29.8.2): the PDF of the picture PowerPoint for Mac keeps beside it (an `mc:AlternateContent` choice that only
+    /// Mac PowerPoint reads; the others show `media`), kept and written back.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mac_pdf: Option<MediaId>,
 }
 
 /// An applied artistic effect: its `a14` name (e.g. `artisticBlur`) and the original picture.
