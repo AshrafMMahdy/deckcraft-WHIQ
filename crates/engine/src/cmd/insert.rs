@@ -61,7 +61,7 @@ pub fn specs() -> Vec<CommandSpec> {
             has_doc,
             photo_album_edit
         ),
-        cmd!("insert.table", "Table…", ["Insert", "Tables"], None, "{rows, cols, rect?, data?: [[cell text]] (rows of strings)}", has_slide, table),
+        cmd!("insert.table", "Table…", ["Insert", "Tables"], None, "{rows: 1..75, cols: 1..75, rect?, data?: [[cell text]] (rows of strings)}", has_slide, table),
         cmd!(
             "insert.chart",
             "Chart…",
