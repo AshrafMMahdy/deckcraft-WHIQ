@@ -794,6 +794,10 @@ fn shape_para(ctx: &Ctx, shape: &Shape, body: &TextBody, pi: usize, scale: f64, 
                 None => map_symbol_bullet(char, props.bullet_font.as_deref()),
             };
             bullet_face(db, &mut st, &ch);
+            // A face the cascade still picks may lack the bullet: draw the dot rather than .notdef.
+            let chars: Vec<char> = ch.chars().collect();
+            let ch = if deckcraft_fonts::covers_cluster(&st.face, &chars) { ch } else { "•".into() };
+            bullet_face(db, &mut st, &ch);
             Some((ch, st))
         }
         Some(Bullet::AutoNum { scheme, start_at }) => {
@@ -899,6 +903,15 @@ fn shape_cells(
             .filter(|f| db.has_family(f))
             .map(|f| db.face(f, st.style_name))
             .filter(|f| covers_symbol(f, cluster.first().copied().unwrap_or(' ')));
+        // Without that font, the code draws as the Unicode look-alike (not a missing-glyph box).
+        let mapped: Vec<char>;
+        let cluster = match cluster.first().and_then(|c| symbol_fallback_char(*c, st.sym.as_deref())).filter(|_| sym_face.is_none()) {
+            Some(m) => {
+                mapped = std::iter::once(m).chain(cluster.iter().skip(1).copied()).collect();
+                mapped.as_slice()
+            }
+            None => cluster,
+        };
         let face = match (sym_face, prev.as_ref()) {
             (Some(f), _) => f,
             (None, Some(p))
@@ -940,12 +953,13 @@ fn shape_cells(
             }
         }
     }
-    // Items: maximal ranges of one level, face, script and shaping style (case mapping, language).
+    // Items: maximal ranges of one level, face, script and shaping style (case mapping, language, a:sym symbol font).
     let upper = |i: usize| styles.get(char_style.get(i).copied().unwrap_or(0)).is_some_and(|st| st.caps != Caps::None);
     let lang = |i: usize| styles.get(char_style.get(i).copied().unwrap_or(0)).and_then(|st| st.lang.as_deref());
     let kern = |i: usize| styles.get(char_style.get(i).copied().unwrap_or(0)).is_some_and(|st| st.kern);
     let up = |i: usize| cells.get(i).is_some_and(|c| c.upright);
-    let key = |i: usize| (levels.get(i).copied(), char_face.get(i).copied(), scripts.get(i).map(|s| s.0), upper(i), lang(i), kern(i), up(i));
+    let sym = |i: usize| styles.get(char_style.get(i).copied().unwrap_or(0)).and_then(|st| st.sym.as_deref());
+    let key = |i: usize| (levels.get(i).copied(), char_face.get(i).copied(), scripts.get(i).map(|s| s.0), upper(i), lang(i), kern(i), up(i), sym(i));
     let mut items: Vec<(usize, usize)> = Vec::new();
     let mut a = 0;
     while a < n {
@@ -1085,7 +1099,8 @@ fn shape_item(
     let sym = styles.get(first.style).and_then(|st| st.sym.as_deref());
     let glyphs = deckcraft_fonts::shape_range(face, text, b0..b1, &params, |ch| {
         let ch = if upper { caps_char(ch) } else { ch };
-        symbol_map_char(face, ch, sym).unwrap_or(ch)
+        let own_font = sym.is_some_and(|s| face.family.eq_ignore_ascii_case(s));
+        symbol_map_char(face, ch, sym).or_else(|| symbol_fallback_char(ch, sym).filter(|_| !own_font)).unwrap_or(ch)
     });
     let upem = face.upem.max(1.0);
     let scale_of = |cell: &Cell| {
@@ -1165,7 +1180,7 @@ fn shape_item(
 /// Is `family` a symbol font (characters at U+F000 + code)?
 fn is_symbol_font(family: &str) -> bool {
     let f = family.to_ascii_lowercase();
-    f.starts_with("wingdings") || f == "symbol" || f.starts_with("webdings") || f.starts_with("marlett")
+    f.starts_with("wingdings") || f == "symbol" || f.starts_with("webdings") || f.starts_with("marlett") || f.starts_with("monotype sorts")
 }
 
 /// Does `face` draw the symbol-font character `c` (a U+F0xx private-use code)? Either directly at
@@ -1190,6 +1205,29 @@ fn symbol_map_char(face: &FontFace, ch: char, sym: Option<&str>) -> Option<char>
         return None;
     }
     symbol_font_draw(face, code)
+}
+
+/// The Unicode look-alike that draws `ch`, a U+F0xx private-use code of the `a:sym` symbol font
+/// `sym`, when that font is not installed (or does not draw the code): the characters bullets use
+/// for these fonts. `None` when `ch` is not such a code, `sym` is not a symbol font, or a Symbol-font code
+/// has no standard Unicode character (its fragment glyphs); Wingdings and Webdings codes without a look-alike draw as a bullet.
+fn symbol_fallback_char(ch: char, sym: Option<&str>) -> Option<char> {
+    let code = ch as u32;
+    if !(0xF000..=0xF0FF).contains(&code) {
+        return None;
+    }
+    let sym = sym?;
+    if !is_symbol_font(sym) {
+        return None;
+    }
+    let low = code & 0xFF;
+    if low == 0x20 {
+        return Some(' ');
+    }
+    if sym.eq_ignore_ascii_case("symbol") {
+        return symbol_unicode(low).or_else(|| (0x21..=0x7E).contains(&low).then_some(low)).and_then(char::from_u32);
+    }
+    map_symbol_bullet(&ch.to_string(), Some(sym)).chars().next()
 }
 
 /// The real-Unicode character the Symbol font's code `code` (0x00–0xFF) maps to, in the Adobe
@@ -1438,8 +1476,12 @@ pub fn map_symbol_bullet(c: &str, font: Option<&str>) -> String {
         return m.to_string();
     }
     // Only the legacy symbol fonts: "Noto Sans Symbols" and the like are Unicode fonts whose
-    // characters (❑ ❖) are drawn as they are.
-    if f.contains("wingdings") || f == "symbol" || ('\u{f000}'..='\u{f0ff}').contains(&first) {
+    // characters (❑ ❖) are drawn as they are. Private-use codes are mapped only when no font is named.
+    if f.contains("wingdings")
+        || (f.starts_with("monotype sorts") && ((first as u32) < 0x100 || ('\u{f000}'..='\u{f0ff}').contains(&first)))
+        || f == "symbol"
+        || (font.is_none() && ('\u{f000}'..='\u{f0ff}').contains(&first))
+    {
         let code = (first as u32) & 0xff;
         // Wingdings 2 and 3 put different shapes at the same codes.
         if f.starts_with("wingdings 2") {
@@ -1466,8 +1508,11 @@ pub fn map_symbol_bullet(c: &str, font: Option<&str>) -> String {
             return m.to_string();
         }
         let m = match code {
+            0x6d if f.starts_with("monotype sorts") => '○',
+            0xf0 if f.contains("wingdings") => '⇨',
             0xa7 => '▪',
             0xd8 => '➢',
+            0xe8 => '➔',
             0xfc => '✓',
             0x76 => '❖',
             0x71 => '❑',
