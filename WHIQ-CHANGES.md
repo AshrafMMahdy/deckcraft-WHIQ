@@ -840,3 +840,34 @@ of a macro-enabled deck named .pptx, which a .pptx cannot hold (below).
   from the model; a duplicated slide keeps its controls and effects, Lock/Unlock; comments keep naming their own authors when a new
   author comments — it fails without the fix); `tests/roundtrip.rs` literal.
 
+
+## Item 30: upstream fixes taken, and faults of ours fixed (2026-12-04)
+
+- Upstream picks and ports: a deck with a modern comment saved unreadable (`xmlns:a`/`xmlns:r` on `p188:cmLst`, #974); a
+  table's right-to-left direction (`a:tblPr/@rtl`) read and written (328b4ed2), so editing a slide no longer drops it; PDF
+  export keeps only the links a slide show opens (http, https, mailto; 8fd1c171, 8c4907a6, afb52aee, 920925ab); previews: an
+  empty line takes the size of the mark that ends it (#780), table text takes the master's other-text style (aa6f45ba,
+  7f2955be), a variable font's named instances answer to their Windows names ("Montserrat SemiBold", 20553865), the Arabic
+  Letter Mark sets a paragraph's direction (#2149), a series' own data-label setting decides its labels (#868, aed303e5) and a
+  series' `c:delete` hides them (ea97b18c), line series draw their value labels (8d51427d), a line series' legend key is its
+  line with its marker and a pie's keys take the slices' own colours (0175c6c2, 6df9331b), Wingdings, Symbol and Monotype
+  Sorts codes draw their Unicode look-alike when the font is missing and a bullet no face draws is a dot, not a box (the Symbol
+  encoding #896, 29296c87, f3de3f71, 6cee207f, 77d0ad61, 65826295, 9d32bc4d; the text crate is one file here, so by hand);
+  handout pages take 1, 2, 3, 4, 6 or 9 slides, as PowerPoint (4bed9b6c).
+- Indexes and ids (upstream 70244c89, 65564cfc, fc18a78e, 6523a49f, 1bdd63da picked; 35a9b812, 443f5034, c3e9bd07,
+  72ac3271, a883d6b2, 7c47d0a9, 4ca6a795 by hand), and ours past them: every index argument is read strictly (a negative,
+  fractional or text index is refused, never taken as absent and the selection edited instead), and an index past what it
+  names is refused instead of clamped to the last or answered with success having done nothing — slides, sections,
+  animations, layouts and masters, transitions, comments, Insert Table rows and columns (1 to 75, PowerPoint's), WordArt
+  (0 to 5) and shape styles (0 to 41), background styles (1 to 12), adjust handles, connection sites, the Selection pane order,
+  table rows, columns and cells. A shape or slide id list with a bad entry, or naming one that is not there, is refused (it was
+  dropped while the rest were edited). An animation trigger, a `text.replace` place and a spelling change's shape that are not
+  ids are refused. Upstream 1bb40846 (a huge table index appended a row at the end) and the Selection pane's "an index past the
+  end clamps" give way to the refusal; the pane's drag never sends one. Upstream 7c47d0a9's cap on a `cells` list (100,000) is
+  not taken: every entry is checked, none dropped.
+- `roundtrip_check` compares attributes too (`{ns}local@attr="value"`, ids a save renumbers left out): a setting a save drops
+  (a table's `rtl="1"`) loses no element and was reported lossless. Quiet on the platform's office-edit sample and the
+  built-in sample deck, as opened and with every slide's text edited.
+- Not taken: legend entries' own text size, weight and colour (upstream #2075): it rests on upstream's chart text styles,
+  which this fork's reader and writer do not have; the keys are taken.
+- Release: the fonts come from this fork's `craft-fonts` branch (storytold/craft-fonts 4391305, tree 93881ff, checked at build).
