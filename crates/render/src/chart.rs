@@ -37,6 +37,22 @@ pub(crate) fn series_fill(ctx: &Ctx, c: &Chart, i: usize, s: Option<&deckcraft_m
 }
 
 /// The fill of point `k` of a series: its own (`c:dPt`) where the file gives one, else the series'.
+/// Colour of pie slice `i`: its `<c:dPt>` solid fill, else the palette's. Slices and legend keys
+/// share it (upstream 6df9331b).
+fn pie_slice_color(ctx: &Ctx, c: &Chart, s: Option<&deckcraft_model::chart::Series>, i: usize) -> Rgba {
+    s.and_then(|s| s.point_fills.iter().find(|(k, _)| *k == i))
+        .and_then(|(_, f)| if let Fill::Solid { color: cc } = f { Some(ctx.color(cc, None)) } else { None })
+        .unwrap_or_else(|| series_color(ctx, c, i))
+}
+
+/// A legend key: a filled box, or a line series' stretch of line (colour, width, and whether it
+/// carries a marker), as PowerPoint draws it (upstream 0175c6c2).
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Key {
+    Box(Rgba),
+    Line(Rgba, f64, bool),
+}
+
 fn point_fill(ctx: &Ctx, c: &Chart, i: usize, s: &deckcraft_model::chart::Series, k: usize) -> Rgba {
     match s.point_fills.iter().find(|(p, _)| *p == k).map(|(_, f)| f) {
         Some(Fill::Solid { color: cc }) => ctx.color(cc, None),
@@ -235,16 +251,16 @@ fn draw_inner(ctx: &mut dyn Canvas, rctx: &Ctx, c: &Chart, m: Affine, w: f64, h:
     let pie = matches!(c.kind, ChartType::Pie | ChartType::Doughnut);
     // Legend placed by `c:legendPos`.
     let waterfall = c.kind == ChartType::Waterfall;
-    let legend_items: Vec<(String, Rgba)> = if waterfall {
-        ["Increase", "Decrease", "Total"].iter().enumerate().map(|(i, n)| (n.to_string(), series_color(rctx, c, i))).collect()
+    let legend_items: Vec<(String, Key)> = if waterfall {
+        ["Increase", "Decrease", "Total"].iter().enumerate().map(|(i, n)| (n.to_string(), Key::Box(series_color(rctx, c, i)))).collect()
     } else if matches!(c.kind, ChartType::Treemap | ChartType::Sunburst) {
         // A hierarchy's legend names its top-level groups.
-        c.category_tree().iter().enumerate().map(|(i, n)| (n.name.clone(), series_color(rctx, c, i))).collect()
+        c.category_tree().iter().enumerate().map(|(i, n)| (n.name.clone(), Key::Box(series_color(rctx, c, i)))).collect()
     } else if matches!(c.kind, ChartType::Funnel | ChartType::RegionMap) {
         // A map draws its own colour scale.
         vec![]
     } else if pie {
-        c.categories.iter().enumerate().map(|(i, n)| (n.clone(), series_color(rctx, c, i))).collect()
+        c.categories.iter().enumerate().map(|(i, n)| (n.clone(), Key::Box(pie_slice_color(rctx, c, c.series.first(), i)))).collect()
     } else {
         c.series
             .iter()
@@ -252,7 +268,15 @@ fn draw_inner(ctx: &mut dyn Canvas, rctx: &Ctx, c: &Chart, m: Affine, w: f64, h:
             .map(|(i, s)| {
                 let k = c.series_kind(s);
                 let line = !k.is_bar_like() && !matches!(k, ChartType::Area | ChartType::StackedArea | ChartType::FilledRadar);
-                (s.name.clone(), if line { series_line(rctx, c, i, s) } else { series_fill(rctx, c, i, Some(s)) })
+                let key = if matches!(k, ChartType::Line | ChartType::LineMarkers | ChartType::StackedLine) {
+                    let lw = s.line.as_ref().and_then(|l| l.width).filter(|w| w.is_finite() && *w > 0.0).unwrap_or(2.25).clamp(0.25, 20.0);
+                    Key::Line(series_line(rctx, c, i, s), lw, k == ChartType::LineMarkers)
+                } else if line {
+                    Key::Box(series_line(rctx, c, i, s))
+                } else {
+                    Key::Box(series_fill(rctx, c, i, Some(s)))
+                };
+                (s.name.clone(), key)
             })
             .collect()
     };
@@ -267,10 +291,28 @@ fn draw_inner(ctx: &mut dyn Canvas, rctx: &Ctx, c: &Chart, m: Affine, w: f64, h:
         let (origin, plot_area) = legend_layout(pos, size, area, base, c.legend_overlay);
         area = plot_area;
         let (mut x, mut y) = (origin.x, origin.y);
-        for (name, col) in &legend_items {
+        for (name, key) in &legend_items {
             ctx.set_transform(m);
-            ctx.set_paint(color(*col, 1.0));
-            ctx.fill_rect(&Rect::new(x, y + base * 0.3, x + base * 0.7, y + base));
+            let r = Rect::new(x, y + base * 0.3, x + base * 0.7, y + base);
+            match *key {
+                Key::Box(col) => {
+                    ctx.set_paint(color(col, 1.0));
+                    ctx.fill_rect(&r);
+                }
+                Key::Line(col, width, marker) => {
+                    // A short stretch of the series' line through the key's middle, with the marker on it.
+                    let mid = (r.y0 + r.y1) / 2.0;
+                    let mut p = BezPath::new();
+                    p.move_to((r.x0, mid));
+                    p.line_to((r.x1, mid));
+                    ctx.set_paint(color(col, 1.0));
+                    ctx.set_stroke(kurbo::Stroke::new(width.min(r.height() * 0.4)));
+                    ctx.stroke_path(&p);
+                    if marker {
+                        ctx.fill_path(&kurbo::Circle::new(((r.x0 + r.x1) / 2.0, mid), r.height() * 0.3).to_path(0.1));
+                    }
+                }
+            }
             let tw = name.chars().count() as f64 * base * 0.55 + base;
             label(ctx, rctx, m, name, Rect::new(x + base, y, x + base + tw, y + base * 1.3), base, Align::Left, Anchor::Middle, text_col, false);
             if vertical {
@@ -299,12 +341,7 @@ fn draw_inner(ctx: &mut dyn Canvas, rctx: &Ctx, c: &Chart, m: Affine, w: f64, h:
             p.extend(arc.append_iter(0.1));
             p.close_path();
             ctx.set_transform(m);
-            let col = s
-                .point_fills
-                .iter()
-                .find(|(k, _)| *k == i)
-                .and_then(|(_, f)| if let Fill::Solid { color: cc } = f { Some(rctx.color(cc, None)) } else { None })
-                .unwrap_or_else(|| series_color(rctx, c, i));
+            let col = pie_slice_color(rctx, c, Some(s), i);
             ctx.set_paint(color(col, 1.0));
             ctx.fill_path(&p);
             ctx.set_paint(color(Rgba::WHITE, 1.0));
