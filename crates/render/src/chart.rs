@@ -36,7 +36,6 @@ pub(crate) fn series_fill(ctx: &Ctx, c: &Chart, i: usize, s: Option<&deckcraft_m
     }
 }
 
-/// The fill of point `k` of a series: its own (`c:dPt`) where the file gives one, else the series'.
 /// Colour of pie slice `i`: its `<c:dPt>` solid fill, else the palette's. Slices and legend keys
 /// share it (upstream 6df9331b).
 fn pie_slice_color(ctx: &Ctx, c: &Chart, s: Option<&deckcraft_model::chart::Series>, i: usize) -> Rgba {
@@ -53,6 +52,7 @@ enum Key {
     Line(Rgba, f64, bool),
 }
 
+/// The fill of point `k` of a series: its own (`c:dPt`) where the file gives one, else the series'.
 fn point_fill(ctx: &Ctx, c: &Chart, i: usize, s: &deckcraft_model::chart::Series, k: usize) -> Rgba {
     match s.point_fills.iter().find(|(p, _)| *p == k).map(|(_, f)| f) {
         Some(Fill::Solid { color: cc }) => ctx.color(cc, None),

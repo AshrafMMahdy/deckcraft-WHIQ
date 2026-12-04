@@ -265,6 +265,12 @@ fn attr_inventory(xml: &[u8]) -> BTreeMap<String, usize> {
             }
             for (k, v) in &n.attrs {
                 if !NOISE_ATTRS.contains(&k.as_str()) {
+                    // The schema's two spellings of a boolean are one value.
+                    let v = match v.as_str() {
+                        "true" => "1",
+                        "false" => "0",
+                        v => v,
+                    };
                     *out.entry(format!("{}@{k}=\"{v}\"", n.key)).or_default() += 1;
                 }
             }
@@ -276,8 +282,10 @@ fn attr_inventory(xml: &[u8]) -> BTreeMap<String, usize> {
     out
 }
 
-/// Attributes a save rewrites by design: ids and relationship ids (renumbered on save).
-const NOISE_ATTRS: &[&str] = &["id", "embed", "link", "pict", "dm", "lo", "qs", "cs"];
+/// Attributes a save rewrites by design: ids and relationship ids (renumbered on save, a shape's
+/// id where two share one, with the animation targets that name it: `spid`; VML's `o:href`), and
+/// PowerPoint's own bookkeeping on runs (`dirty`, `err`: the spell-check state it writes again).
+const NOISE_ATTRS: &[&str] = &["id", "embed", "link", "pict", "dm", "lo", "qs", "cs", "spid", "href", "dirty", "err"];
 
 /// (item 29.8) A notes page with nothing on it: only its placeholders (the slide picture, an empty body, the number, date, header and
 /// footer). DeckCraft writes no such page, as PowerPoint makes one when its notes are opened, so its part and its relationships are
@@ -503,7 +511,6 @@ mod tests {
         assert!(compare(b"not a zip", &lossy).is_err());
     }
 
-    /// (item 29.8) What a save leaves out that means nothing is not a loss; the same kinds of thing holding something are.
     /// Item 30: a setting a save drops loses no element: an Arabic table's `rtl="1"` was reported lossless. Ids a save renumbers
     /// are not a loss.
     #[test]
@@ -519,11 +526,15 @@ mod tests {
         let before = pkg(slide(r#"rtl="1" "#, 4));
         let r = compare(&before, &pkg(slide(r#"rtl="1" "#, 7))).unwrap();
         assert_eq!(r["lossless"], true, "a renumbered shape id is no loss: {r}");
+        // The schema's two spellings of a boolean are one value.
+        let r = compare(&pkg(slide(r#"rtl="true" "#, 4)), &pkg(slide(r#"rtl="1" "#, 4))).unwrap();
+        assert_eq!(r["lossless"], true, "true and 1 are one value: {r}");
         let r = compare(&before, &pkg(slide("", 4))).unwrap();
         assert_eq!(r["lossless"], false, "{r}");
         assert!(r["problems"].to_string().contains(r#"tblPr@rtl=\"1\" 1->0"#), "{r}");
     }
 
+    /// (item 29.8) What a save leaves out that means nothing is not a loss; the same kinds of thing holding something are.
     #[test]
     fn what_a_save_leaves_out_that_means_nothing_is_not_a_loss() {
         let ct: &[u8] = br#"<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="xml" ContentType="application/xml"/></Types>"#;

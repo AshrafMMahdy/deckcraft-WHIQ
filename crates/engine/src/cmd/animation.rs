@@ -294,7 +294,11 @@ fn timing(s: &mut Session, p: &Value) -> Result<Value> {
     let trigger = match p.get("trigger") {
         None => None,
         Some(Value::Null) => Some(None),
-        Some(_) => Some(id_param(p, "trigger", "animation.timing")?),
+        Some(_) => match id_param(p, "trigger", "animation.timing")? {
+            // A trigger shape that is not on the slide is refused (the animation waited on nothing).
+            Some(id) if s.doc()?.shape(id).is_none() => return Err(bad("animation.timing", format!("no shape {id} here"))),
+            t => Some(t),
+        },
     };
     each_target(s, p, |a| {
         if let Some(x) = start {

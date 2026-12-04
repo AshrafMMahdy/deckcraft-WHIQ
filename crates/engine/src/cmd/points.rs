@@ -482,7 +482,7 @@ fn index_param(p: &Value, key: &str, cmd: &str) -> Result<usize> {
 
 fn move_point(s: &mut Session, p: &Value) -> Result<Value> {
     let id = target(s, p, "shape.movePoint")?;
-    let path = p.get("path").and_then(Value::as_u64).unwrap_or(0) as usize;
+    let path = super::opt_usize_param(p, "path", "shape.movePoint")?.unwrap_or(0);
     let index = index_param(p, "index", "shape.movePoint")?;
     let to = match (f64_param(p, "x"), f64_param(p, "y")) {
         (Some(x), Some(y)) if x.is_finite() && y.is_finite() => Point::new(x.clamp(-1e5, 1e5), y.clamp(-1e5, 1e5)),
@@ -499,7 +499,7 @@ fn move_point(s: &mut Session, p: &Value) -> Result<Value> {
 
 fn add_point(s: &mut Session, p: &Value) -> Result<Value> {
     let id = target(s, p, "shape.addPoint")?;
-    let path = p.get("path").and_then(Value::as_u64).unwrap_or(0) as usize;
+    let path = super::opt_usize_param(p, "path", "shape.addPoint")?.unwrap_or(0);
     let seg = index_param(p, "segment", "shape.addPoint")?;
     let t = f64_param(p, "t").filter(|t| t.is_finite()).unwrap_or(0.5).clamp(0.01, 0.99);
     edit_path(s, id, path, "shape.addPoint", move |segs, vs, _| {
@@ -516,7 +516,7 @@ fn add_point(s: &mut Session, p: &Value) -> Result<Value> {
 
 fn delete_point(s: &mut Session, p: &Value) -> Result<Value> {
     let id = target(s, p, "shape.deletePoint")?;
-    let path = p.get("path").and_then(Value::as_u64).unwrap_or(0) as usize;
+    let path = super::opt_usize_param(p, "path", "shape.deletePoint")?.unwrap_or(0);
     let index = index_param(p, "index", "shape.deletePoint")?;
     edit_path(s, id, path, "shape.deletePoint", move |segs, vs, _| {
         let si = *vs.get(index).ok_or_else(|| bad("shape.deletePoint", "no such point"))?;
@@ -733,7 +733,7 @@ pub fn slide_handles(
 
 fn point_type(s: &mut Session, p: &Value) -> Result<Value> {
     let id = target(s, p, "shape.pointType")?;
-    let path = p.get("path").and_then(Value::as_u64).unwrap_or(0) as usize;
+    let path = super::opt_usize_param(p, "path", "shape.pointType")?.unwrap_or(0);
     let index = index_param(p, "index", "shape.pointType")?;
     let kind = match str_param(p, "type") {
         Some(k @ ("smooth" | "straight" | "corner")) => k.to_string(),
@@ -750,7 +750,7 @@ fn point_type(s: &mut Session, p: &Value) -> Result<Value> {
 
 fn move_handle(s: &mut Session, p: &Value) -> Result<Value> {
     let id = target(s, p, "shape.moveHandle")?;
-    let path = p.get("path").and_then(Value::as_u64).unwrap_or(0) as usize;
+    let path = super::opt_usize_param(p, "path", "shape.moveHandle")?.unwrap_or(0);
     let index = index_param(p, "index", "shape.moveHandle")?;
     let out = match str_param(p, "side") {
         Some("out") => true,

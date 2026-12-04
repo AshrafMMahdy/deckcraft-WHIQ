@@ -630,11 +630,14 @@ fn select_cells(s: &mut Session, p: &Value) -> Result<Value> {
     };
     let from = cell_param(p, "from", "table.selectCells")?.unwrap_or((0, 0));
     let to = cell_param(p, "to", "table.selectCells")?.unwrap_or(from);
-    // Cells the table does not have are refused (they were selected and then walked past).
-    if let Some(t) = s.doc()?.shape(id).and_then(|sh| if let ShapeKind::Table(t) = &sh.kind { Some(t) } else { None }) {
-        cell_in_table("table.selectCells", "from", from, t)?;
-        cell_in_table("table.selectCells", "to", to, t)?;
-    }
+    // A shape that is not a table here, and cells the table does not have, are refused (a cell
+    // selection was stored on nothing, or walked past).
+    let st = s.doc()?;
+    let Some(ShapeKind::Table(t)) = st.shape(id).map(|sh| &sh.kind) else {
+        return Err(bad("table.selectCells", format!("shape {id} is not a table here")));
+    };
+    cell_in_table("table.selectCells", "from", from, t)?;
+    cell_in_table("table.selectCells", "to", to, t)?;
     s.select(|_, sel| {
         sel.cells = Some((id, from, to));
         sel.shapes = vec![id];

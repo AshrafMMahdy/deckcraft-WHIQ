@@ -426,17 +426,24 @@ pub(crate) fn with_param(p: &Value, key: &str, v: Value) -> Value {
     Value::Object(m)
 }
 
-/// Targets: `ids` / `id` params, else the selection.
+/// Targets: `ids` / `id` params, else the selection. A shape named that is not here is refused,
+/// and so is an empty `ids` (item 30: it fell back to the selection, so a filter that matched
+/// nothing edited or deleted whatever was selected).
 pub(crate) fn targets(s: &Session, p: &Value) -> Result<Vec<ShapeId>> {
-    if let Some(ids) = ids_param(p, "ids", "shape")?
-        && !ids.is_empty()
-    {
+    let st = s.doc()?;
+    let here = |id: &ShapeId| -> Result<()> { if st.shape(*id).is_some() { Ok(()) } else { Err(bad("shape", format!("no shape {id} here"))) } };
+    if let Some(ids) = ids_param(p, "ids", "shape")? {
+        if ids.is_empty() {
+            return Err(bad("shape", "`ids` is empty: name the shapes, or leave `ids` out to act on the selection"));
+        }
+        ids.iter().try_for_each(here)?;
         return Ok(ids);
     }
     if let Some(id) = id_param(p, "id", "shape")? {
+        here(&id)?;
         return Ok(vec![id]);
     }
-    Ok(s.doc()?.selection.shapes.clone())
+    Ok(st.selection.shapes.clone())
 }
 
 pub(crate) fn ok() -> Result<Value> {
@@ -550,6 +557,9 @@ pub(crate) fn edit_shapes(s: &mut Session, p: &Value, cmd: &str, f: impl Fn(&mut
 /// locked targets are left out, and when every target is locked nothing changes.
 pub(crate) fn edit_geometry(s: &mut Session, p: &Value, cmd: &str, f: impl Fn(&mut deckcraft_model::Shape) -> Result<()>) -> Result<Value> {
     let ids = targets(s, p)?;
+    if ids.is_empty() {
+        return Err(bad(cmd, "no shapes selected"));
+    }
     let st = s.doc()?;
     let free: Vec<u32> = ids.iter().filter(|id| !st.shape(**id).is_some_and(|x| x.locked)).map(|id| id.0).collect();
     if !ids.is_empty() && free.is_empty() {

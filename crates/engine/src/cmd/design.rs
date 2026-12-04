@@ -1226,11 +1226,14 @@ fn insert_layout(s: &mut Session, p: &Value) -> Result<Value> {
 
 fn layout_target(s: &Session, p: &Value, cmd: &str) -> Result<(usize, usize)> {
     let st = s.doc()?;
-    let (m, l) = match st.selection.target {
-        Target::Layout { master, layout } => (master, layout),
-        _ => (master_index(&st.doc, &st.selection), 0),
-    };
-    Ok((opt_usize_param(p, "master", cmd)?.unwrap_or(m), opt_usize_param(p, "layout", cmd)?.unwrap_or(l)))
+    let (master, layout) = (opt_usize_param(p, "master", cmd)?, opt_usize_param(p, "layout", cmd)?);
+    match (st.selection.target, layout) {
+        (Target::Layout { master: m, layout: l }, _) => Ok((master.unwrap_or(m), layout.unwrap_or(l))),
+        (_, Some(l)) => Ok((master.unwrap_or_else(|| master_index(&st.doc, &st.selection)), l)),
+        // With no layout selected and none named, the command has no layout to act on (item 30: it
+        // took the master's first, so Rename or Delete Layout in Normal view hit the Title Slide layout).
+        (_, None) => Err(bad(cmd, "select a layout in View ▸ Slide Master, or give `layout`")),
+    }
 }
 
 fn rename_layout(s: &mut Session, p: &Value) -> Result<Value> {

@@ -1800,10 +1800,14 @@ fn set_nodes(s: &mut Session, p: &Value) -> Result<Value> {
 }
 
 fn add_node(s: &mut Session, p: &Value) -> Result<Value> {
-    let i = p.get("index").and_then(Value::as_u64).and_then(|v| usize::try_from(v).ok());
+    // A malformed index, or one past the diagram's nodes, is refused (it added the node at the end).
+    let i = super::opt_usize_param(p, "index", "smartArt.addNode")?;
     let pos = str_param(p, "position").unwrap_or("after").to_string();
     let text = str_param(p, "text").unwrap_or("").to_string();
     edit_diagram(s, p, "smartArt.addNode", |d| {
+        if let Some(i) = i.filter(|i| *i >= d.nodes.len()) {
+            return Err(super::out_of_range("smartArt.addNode", "index", i, d.nodes.len(), "nodes"));
+        }
         let at = add(&mut d.nodes, i, &pos, &text);
         Ok(json!({"index": at}))
     })

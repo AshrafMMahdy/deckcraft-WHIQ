@@ -241,6 +241,10 @@ fn src_id(doc: &Presentation, i: usize) -> SlideId {
 fn delete(s: &mut Session, p: &Value) -> Result<Value> {
     let ids: Vec<SlideId> = {
         let st = s.doc()?;
+        if let Some(v) = p.get("ids").filter(|v| !v.is_null() && !v.is_array()) {
+            // `ids` that is not a list is refused (it was read as absent and the selected slides deleted).
+            return Err(bad("slide.delete", format!("`ids` is a list of slide ids, not {v}")));
+        }
         if let Some(a) = p.get("ids").and_then(Value::as_array) {
             // Every listed id must be a slide of the deck: one that is not is refused, never dropped while the rest go.
             a.iter()
@@ -363,7 +367,7 @@ fn select_slides(s: &mut Session, p: &Value) -> Result<Value> {
             match p.get(key) {
                 None | Some(Value::Null) => Ok(vec![]),
                 Some(Value::Array(a)) => Ok(a.clone()),
-                Some(v) => Err(bad("slide.select", format!("`{key}` is a list, not {v}"))),
+                Some(v) => Err(bad("slide.selectSlides", format!("`{key}` is a list, not {v}"))),
             }
         };
         let mut v: Vec<SlideId> = list("ids")?
@@ -373,12 +377,14 @@ fn select_slides(s: &mut Session, p: &Value) -> Result<Value> {
                     .and_then(|x| u32::try_from(x).ok())
                     .map(SlideId)
                     .filter(|id| st.doc.slide_index(*id).is_some())
-                    .ok_or_else(|| bad("slide.select", format!("`ids` entry {x} is not a slide of this presentation")))
+                    .ok_or_else(|| bad("slide.selectSlides", format!("`ids` entry {x} is not a slide of this presentation")))
             })
             .collect::<Result<_>>()?;
         for x in list("indices")? {
-            let i = super::index_param(&serde_json::json!({ "indices": x }), "indices", "slide.select", st.doc.slides.len(), "slides")?;
-            v.extend(i.and_then(|i| st.doc.slides.get(i)).map(|x| x.id));
+            // (a null entry is refused too: it was skipped)
+            let i = super::index_param(&serde_json::json!({ "indices": x }), "indices", "slide.selectSlides", st.doc.slides.len(), "slides")?
+                .ok_or_else(|| bad("slide.selectSlides", "an `indices` entry is null"))?;
+            v.extend(st.doc.slides.get(i).map(|x| x.id));
         }
         v
     };

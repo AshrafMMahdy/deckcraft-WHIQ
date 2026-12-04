@@ -1810,8 +1810,20 @@ fn chart_options(s: &mut Session, p: &Value) -> Result<Value> {
         return Err(bad("chart.options", "binSize must be a positive number"));
     }
     // Waterfall total points.
-    let subtotals: Option<Vec<usize>> =
-        p.get("subtotals").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_u64).map(|i| i as usize).collect());
+    // Point indexes from 0; a malformed entry, or one past the points, is refused (it was dropped).
+    let subtotals: Option<Vec<usize>> = match p.get("subtotals") {
+        None | Some(Value::Null) => None,
+        Some(Value::Array(a)) => Some(
+            a.iter()
+                .map(|v| {
+                    v.as_u64()
+                        .and_then(|i| usize::try_from(i).ok())
+                        .ok_or_else(|| bad("chart.options", format!("a `subtotals` entry is not a point index: {v}")))
+                })
+                .collect::<Result<_>>()?,
+        ),
+        Some(v) => return Err(bad("chart.options", format!("`subtotals` is a list of point indexes, not {v}"))),
+    };
     with_chart(s, p, "chart.options", |c| {
         if let Some(n) = bin_count {
             c.bin_count = n;
@@ -1827,7 +1839,10 @@ fn chart_options(s: &mut Session, p: &Value) -> Result<Value> {
         }
         if let Some(t) = &subtotals {
             let n = c.series.first().map_or(0, |s| s.values.len());
-            let mut t: Vec<usize> = t.iter().copied().filter(|i| *i < n).collect();
+            if let Some(i) = t.iter().find(|i| **i >= n) {
+                return Err(super::out_of_range("chart.options", "subtotals", *i, n, "points"));
+            }
+            let mut t: Vec<usize> = t.clone();
             t.sort_unstable();
             t.dedup();
             c.subtotals = t;

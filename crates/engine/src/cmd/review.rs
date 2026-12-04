@@ -112,7 +112,12 @@ fn now() -> String {
 fn add(s: &mut Session, p: &Value) -> Result<Value> {
     let text = str_param(p, "text").ok_or_else(|| bad("comment.add", "missing `text`"))?.to_string();
     let author = s.prefs.author.clone();
-    let shape = id_param(p, "id", "comment.add")?.or_else(|| s.active().and_then(|d| d.selection.shapes.first().copied()));
+    let shape = match id_param(p, "id", "comment.add")? {
+        // A shape that is not here is refused (the comment was pinned to nothing).
+        Some(id) if s.doc()?.shape(id).is_none() => return Err(bad("comment.add", format!("no shape {id} here"))),
+        Some(id) => Some(id),
+        None => s.active().and_then(|d| d.selection.shapes.first().copied()),
+    };
     let (x, y) = (f64_or(p, "x", 10.0), f64_or(p, "y", 10.0));
     s.edit(|doc, sel| {
         let sl = Arc::make_mut(doc.slides.get_mut(sel.slide).ok_or_else(|| bad("comment.add", "no slide"))?);
@@ -201,7 +206,9 @@ fn neighbour(s: &mut Session, p: &Value, forward: bool) -> Result<Value> {
     let (threads, slide, index) = {
         let st = s.doc()?;
         let slide = super::index_param(p, "slide", cmd, st.doc.slides.len(), "slides")?.unwrap_or(st.selection.slide);
-        (comment_threads(&st.doc), slide, super::opt_usize_param(p, "index", cmd)?)
+        // A comment the slide does not have is refused (it was taken as absent and the step started elsewhere).
+        let n = st.doc.slides.get(slide).map_or(0, |sl| sl.comments.len());
+        (comment_threads(&st.doc), slide, super::index_param(p, "index", cmd, n, "comments on the slide")?)
     };
     if threads.is_empty() {
         return Err(bad(cmd, "no comments"));
@@ -551,6 +558,26 @@ fn start(s: &mut Session, from: usize) -> Result<Value> {
 
 fn setup(s: &mut Session, p: &Value) -> Result<Value> {
     s.edit(|doc, _| {
+        // From and to: slide numbers from 1, as PowerPoint's Show slides From … To and the file's
+        // sldRg. Both, in the deck and in order, or neither: anything else is refused (item 30: one
+        // alone, a malformed one or one past the deck was ignored or stored).
+        let n = doc.slides.len();
+        let num = |k: &str| -> Result<Option<u32>> {
+            match p.get(k) {
+                None | Some(Value::Null) => Ok(None),
+                Some(v) => v
+                    .as_u64()
+                    .filter(|x| (1..=n as u64).contains(x))
+                    .map(|x| Some(x as u32))
+                    .ok_or_else(|| bad("show.setup", format!("`{k}` is a slide number from 1 to {n}, not {v}"))),
+            }
+        };
+        let range = match (num("from")?, num("to")?) {
+            (Some(a), Some(b)) if a <= b => Some((a, b)),
+            (Some(a), Some(b)) => return Err(bad("show.setup", format!("`from` {a} is after `to` {b}"))),
+            (None, None) => None,
+            _ => return Err(bad("show.setup", "give both `from` and `to`, or neither")),
+        };
         let sh = &mut doc.show;
         if let Some(t) = str_param(p, "type") {
             sh.show_type = t.to_string();
@@ -573,10 +600,10 @@ fn setup(s: &mut Session, p: &Value) -> Result<Value> {
         if let Some(v) = bool_param(p, "showMediaControls") {
             sh.show_media_controls = v;
         }
-        match (p.get("from").and_then(Value::as_u64), p.get("to").and_then(Value::as_u64)) {
-            (Some(a), Some(b)) => sh.range = Some((a.min(u32::MAX as u64) as u32, b.min(u32::MAX as u64) as u32)),
-            (None, None) if p.get("all").is_some() => sh.range = None,
-            _ => {}
+        match range {
+            Some(r) => sh.range = Some(r),
+            None if p.get("all").is_some() => sh.range = None,
+            None => {}
         }
         if p.get("all").and_then(Value::as_bool) == Some(true) {
             sh.range = None;
@@ -596,8 +623,17 @@ fn setup(s: &mut Session, p: &Value) -> Result<Value> {
 fn custom_show(s: &mut Session, p: &Value) -> Result<Value> {
     let name = str_param(p, "name").ok_or_else(|| bad("show.customShow", "missing `name`"))?.to_string();
     let delete = bool_or(p, "delete", false);
-    let idx: Vec<usize> =
-        p.get("slides").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_u64).map(|v| v as usize).collect()).unwrap_or_default();
+    // Every entry a slide of the deck (an index from 0): one that is not is refused, never dropped
+    // while the rest make the show (item 30).
+    let n = s.doc()?.doc.slides.len();
+    let idx: Vec<usize> = match p.get("slides") {
+        None | Some(Value::Null) => vec![],
+        Some(Value::Array(a)) => a
+            .iter()
+            .map(|v| super::index_param(&json!({ "slides": v }), "slides", "show.customShow", n, "slides")?.ok_or_else(|| bad("show.customShow", "a `slides` entry is null")))
+            .collect::<Result<_>>()?,
+        Some(v) => return Err(bad("show.customShow", format!("`slides` is a list of slide indexes, not {v}"))),
+    };
     s.edit(|doc, _| {
         doc.custom_shows.retain(|c| c.name != name);
         if !delete {

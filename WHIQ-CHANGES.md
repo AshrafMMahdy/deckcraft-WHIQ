@@ -865,9 +865,17 @@ of a macro-enabled deck named .pptx, which a .pptx cannot hold (below).
   ids are refused. Upstream 1bb40846 (a huge table index appended a row at the end) and the Selection pane's "an index past the
   end clamps" give way to the refusal; the pane's drag never sends one. Upstream 7c47d0a9's cap on a `cells` list (100,000) is
   not taken: every entry is checked, none dropped.
-- `roundtrip_check` compares attributes too (`{ns}local@attr="value"`, ids a save renumbers left out): a setting a save drops
-  (a table's `rtl="1"`) loses no element and was reported lossless. Quiet on the platform's office-edit sample and the
-  built-in sample deck, as opened and with every slide's text edited.
+- `roundtrip_check` compares attributes too (`{ns}local@attr="value"`; ids and relationship ids a save renumbers, `spid`,
+  VML's `href`, and PowerPoint's spell-check bookkeeping `dirty`/`err` left out; `true`/`false` read as `1`/`0`): a setting a
+  save drops (a table's `rtl="1"`) loses no element and was reported lossless. Quiet on the platform's office-edit sample and
+  the built-in sample deck as opened, which is when it runs (on open).
+- Blind review, judged and fixed: `slide.delete` with `ids` that is not a list deleted the selection; an empty `ids` acted
+  on the selection (refused now, so a filter that matched nothing edits nothing); every command taking shapes by id checks
+  they are there (deleting, animating, distributing, a comment's or a trigger's shape); Rename and Delete Layout with no
+  layout selected took the master's first (the Title Slide layout); `table.selectCells` on a shape that is not a table; a
+  freeform's `path`, SmartArt's `addNode` index, a custom show's slides, the show's from/to (slide numbers from 1, both or
+  neither, in order), a waterfall's subtotals, `comment.next`'s index and a null slide index are read strictly and refused
+  past what they name; the refusal test checks each message (one case named a command that does not exist).
 - Not taken: legend entries' own text size, weight and colour (upstream #2075): it rests on upstream's chart text styles,
   which this fork's reader and writer do not have; the keys are taken.
 - Release: the fonts come from this fork's `craft-fonts` branch (storytold/craft-fonts 4391305, tree 93881ff, checked at build).
