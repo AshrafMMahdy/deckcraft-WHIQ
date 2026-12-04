@@ -73,7 +73,7 @@ pub fn specs() -> Vec<CommandSpec> {
         ),
         cmd!("insert.audio", "Audio from File…", ["Insert", "Media", "Audio"], None, "{path? | data: base64, name?, rect?}", has_slide, audio),
         cmd!("insert.video", "Video from File…", ["Insert", "Media", "Video"], None, "{path? | data: base64, name?, rect?}", has_slide, video),
-        cmd!("insert.wordArt", "WordArt", ["Insert", "Text"], None, "{text?, style?: 0..}", has_slide, word_art),
+        cmd!("insert.wordArt", "WordArt", ["Insert", "Text"], None, "{text?, style?: 0..5}", has_slide, word_art),
         cmd!("insert.slideNumber", "Slide Number", ["Insert", "Text"], None, "{}", has_slide, slide_number),
         cmd!(
             "insert.dateTime",
@@ -1205,8 +1205,14 @@ fn insert_album(s: &mut Session, items: Vec<AlbumItem>, opts: &AlbumOpts, at: Op
 }
 
 fn table(s: &mut Session, p: &Value) -> Result<Value> {
-    let rows = usize_param(p, "rows").unwrap_or(2).clamp(1, 75);
-    let cols = usize_param(p, "cols").unwrap_or(2).clamp(1, 75);
+    // PowerPoint's Insert Table takes 1 to 75 rows and columns: another number is refused (it was clamped).
+    let count = |key: &str| -> Result<usize> {
+        match opt_usize_param(p, key, "insert.table")?.unwrap_or(2) {
+            n @ 1..=75 => Ok(n),
+            n => Err(bad("insert.table", format!("`{key}` {n} is outside 1 to 75, what Insert Table takes"))),
+        }
+    };
+    let (rows, cols) = (count("rows")?, count("cols")?);
     let size = s.doc()?.doc.slide_size;
     let w = size.width * 0.8;
     let rh = 40.0;
@@ -1360,7 +1366,11 @@ fn video(s: &mut Session, p: &Value) -> Result<Value> {
 fn word_art(s: &mut Session, p: &Value) -> Result<Value> {
     let text = str_param(p, "text").unwrap_or("Your text here");
     let size = s.doc()?.doc.slide_size;
-    let style = usize_param(p, "style").unwrap_or(0);
+    // The WordArt gallery's six, from 0: another number is refused (it repeated the six's looks).
+    let style = opt_usize_param(p, "style", "insert.wordArt")?.unwrap_or(0);
+    if style >= 6 {
+        return Err(super::out_of_range("insert.wordArt", "style", style, 6, "WordArt styles"));
+    }
     let mut shape = new_text_box(Xfrm::new(size.width * 0.2, size.height * 0.4, size.width * 0.6, 80.0), text);
     if let Some(t) = shape.text.as_mut() {
         for para in &mut t.paragraphs {
@@ -1604,7 +1614,7 @@ fn hyperlink(s: &mut Session, p: &Value) -> Result<Value> {
     // `display`: what a caret with nothing to link inserts, the address or the slide's title.
     let (action, display) = if let Some(u) = str_param(p, "url") {
         (Action::Url { url: u.to_string() }, u.strip_prefix("mailto:").unwrap_or(u).to_string())
-    } else if let Some(i) = usize_param(p, "slide") {
+    } else if let Some(i) = opt_usize_param(p, "slide", "insert.hyperlink")? {
         let slide = s.doc()?.doc.slides.get(i).ok_or_else(|| bad("insert.hyperlink", "no such slide"))?;
         let title = slide.title();
         (Action::Slide { slide: slide.id }, if title.is_empty() { format!("Slide {}", i + 1) } else { title })
@@ -1662,7 +1672,7 @@ fn shape_action(s: &mut Session, p: &Value) -> Result<Value> {
         "macro" => Some(Action::Macro { name: need("macro")? }),
         "objectAction" => Some(Action::ObjectAction { verb: p.get("verb").and_then(Value::as_u64).map(|v| v.min(u64::from(u32::MAX)) as u32).unwrap_or(0) }),
         "slide" => {
-            let i = usize_param(p, "slide").ok_or_else(|| bad(CMD, "missing `slide`"))?;
+            let i = opt_usize_param(p, "slide", CMD)?.ok_or_else(|| bad(CMD, "missing `slide`"))?;
             let slide = s.doc()?.doc.slides.get(i).ok_or_else(|| bad(CMD, "no such slide"))?;
             Some(Action::Slide { slide: slide.id })
         }

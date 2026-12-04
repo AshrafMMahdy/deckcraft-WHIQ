@@ -367,9 +367,6 @@ pub(crate) fn bool_or(p: &Value, key: &str, default: bool) -> bool {
 pub(crate) fn str_param<'a>(p: &'a Value, key: &str) -> Option<&'a str> {
     p.get(key).and_then(Value::as_str)
 }
-pub(crate) fn usize_param(p: &Value, key: &str) -> Option<usize> {
-    p.get(key).and_then(Value::as_u64).and_then(|v| usize::try_from(v).ok())
-}
 /// An index param: `Ok(None)` when absent (callers may fall back to the selection), `Err` when
 /// present but not a valid index (negative, non-integer), so a bad index never acts on the selection.
 pub(crate) fn opt_usize_param(p: &Value, key: &str, cmd: &str) -> Result<Option<usize>> {
@@ -377,6 +374,19 @@ pub(crate) fn opt_usize_param(p: &Value, key: &str, cmd: &str) -> Result<Option<
         None | Some(Value::Null) => Ok(None),
         Some(v) => v.as_u64().and_then(|v| usize::try_from(v).ok()).map(Some).ok_or_else(|| bad(cmd, format!("`{key}` is not a valid index: {v}"))),
     }
+}
+/// [`opt_usize_param`] for an index that must name one of `n` things (`what`: "slides"): one past
+/// the end is refused, never clamped to the last one or ignored with a success answer (item 30).
+pub(crate) fn index_param(p: &Value, key: &str, cmd: &str, n: usize, what: &str) -> Result<Option<usize>> {
+    match opt_usize_param(p, key, cmd)? {
+        Some(i) if i >= n => Err(out_of_range(cmd, key, i, n, what)),
+        i => Ok(i),
+    }
+}
+/// The refusal of an index `i` past the `n` things it names.
+pub(crate) fn out_of_range(cmd: &str, key: &str, i: usize, n: usize, what: &str) -> EngineError {
+    let has = if n == 0 { format!("there are no {what}") } else { format!("{what} run from 0 to {}", n - 1) };
+    bad(cmd, format!("`{key}` {i} is out of range: {has}"))
 }
 /// A shape id param: `Ok(None)` when absent (callers may fall back to the selection), `Err` when
 /// present but not a valid id (negative, non-integer, beyond `u32`), so a bad id never edits the selection.
@@ -390,8 +400,19 @@ pub(crate) fn id_param(p: &Value, key: &str, cmd: &str) -> Result<Option<ShapeId
             .ok_or_else(|| bad(cmd, format!("`{key}` is not a valid shape id: {v}"))),
     }
 }
-pub(crate) fn ids_param(p: &Value, key: &str) -> Option<Vec<ShapeId>> {
-    p.get(key).and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_u64).filter_map(|v| u32::try_from(v).ok()).map(ShapeId).collect())
+/// A list of shape ids: `Ok(None)` when absent, `Err` when it is not a list or an entry is not a
+/// shape id (negative, non-integer, beyond `u32`): a bad entry is refused, never dropped while the
+/// rest are edited, and a list that is not one never falls back to the selection (item 30).
+pub(crate) fn ids_param(p: &Value, key: &str, cmd: &str) -> Result<Option<Vec<ShapeId>>> {
+    match p.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::Array(a)) => a
+            .iter()
+            .map(|v| v.as_u64().and_then(|v| u32::try_from(v).ok()).map(ShapeId).ok_or_else(|| bad(cmd, format!("`{key}` entry {v} is not a shape id"))))
+            .collect::<Result<Vec<_>>>()
+            .map(Some),
+        Some(v) => Err(bad(cmd, format!("`{key}` is a list of shape ids, not {v}"))),
+    }
 }
 /// `[x, y, w, h]` in points.
 pub(crate) fn rect_param(p: &Value, key: &str) -> Option<Xfrm> {
@@ -407,7 +428,7 @@ pub(crate) fn with_param(p: &Value, key: &str, v: Value) -> Value {
 
 /// Targets: `ids` / `id` params, else the selection.
 pub(crate) fn targets(s: &Session, p: &Value) -> Result<Vec<ShapeId>> {
-    if let Some(ids) = ids_param(p, "ids")
+    if let Some(ids) = ids_param(p, "ids", "shape")?
         && !ids.is_empty()
     {
         return Ok(ids);
@@ -513,16 +534,13 @@ pub(crate) fn edit_shapes(s: &mut Session, p: &Value, cmd: &str, f: impl Fn(&mut
         let shapes = crate::shapes_mut(doc, sel).ok_or_else(|| bad(cmd, "no slide"))?;
         let mut n = 0;
         for id in &ids {
-            if let Some(sh) = deckcraft_model::find_shape_mut(shapes, *id) {
-                if sh.xfrm.is_none() {
-                    sh.xfrm = boxes.iter().find(|(i, _)| i == id).map(|(_, x)| *x);
-                }
-                f(sh)?;
-                n += 1;
+            // A listed shape that is not here is refused, so nothing is edited (it was skipped while the rest were).
+            let sh = deckcraft_model::find_shape_mut(shapes, *id).ok_or_else(|| bad(cmd, format!("no shape {id} here")))?;
+            if sh.xfrm.is_none() {
+                sh.xfrm = boxes.iter().find(|(i, _)| i == id).map(|(_, x)| *x);
             }
-        }
-        if n == 0 {
-            return Err(bad(cmd, "no such shape"));
+            f(sh)?;
+            n += 1;
         }
         Ok(Value::from(n))
     })

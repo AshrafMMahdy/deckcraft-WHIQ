@@ -101,6 +101,8 @@ fn current_master(doc: &Presentation, sel: &crate::Selection) -> usize {
 }
 
 fn new(s: &mut Session, p: &Value) -> Result<Value> {
+    // `at` is where the new slide goes, 0 to the slide count (after the last): past that is refused (it was clamped).
+    let at = super::index_param(p, "at", "slide.new", s.doc()?.doc.slides.len() + 1, "places")?;
     s.edit(|doc, sel| {
         let master = current_master(doc, sel);
         let layout = match p.get("layout") {
@@ -131,7 +133,7 @@ fn new(s: &mut Session, p: &Value) -> Result<Value> {
             }
             sh.text = Some(body);
         }
-        let at = usize_param(p, "at").unwrap_or(if doc.slides.is_empty() { 0 } else { sel.slide + 1 }).min(doc.slides.len());
+        let at = at.unwrap_or(if doc.slides.is_empty() { 0 } else { sel.slide + 1 }).min(doc.slides.len());
         let id = slide.id;
         // Inherit the section of the slide before.
         let section = at.checked_sub(1).and_then(|i| doc.slides.get(i)).and_then(|prev| doc.section_of(prev.id));
@@ -187,7 +189,7 @@ fn index_of(s: &Session, p: &Value) -> Result<usize> {
 }
 
 fn duplicate(s: &mut Session, p: &Value) -> Result<Value> {
-    let indices: Vec<usize> = match opt_usize_param(p, "index", "slide.duplicate")? {
+    let indices: Vec<usize> = match super::index_param(p, "index", "slide.duplicate", s.doc()?.doc.slides.len(), "slides")? {
         Some(i) => vec![i],
         None => {
             let st = s.doc()?;
@@ -240,7 +242,16 @@ fn delete(s: &mut Session, p: &Value) -> Result<Value> {
     let ids: Vec<SlideId> = {
         let st = s.doc()?;
         if let Some(a) = p.get("ids").and_then(Value::as_array) {
-            a.iter().filter_map(Value::as_u64).filter_map(|v| u32::try_from(v).ok()).map(SlideId).collect()
+            // Every listed id must be a slide of the deck: one that is not is refused, never dropped while the rest go.
+            a.iter()
+                .map(|v| {
+                    v.as_u64()
+                        .and_then(|v| u32::try_from(v).ok())
+                        .map(SlideId)
+                        .filter(|id| st.doc.slide_index(*id).is_some())
+                        .ok_or_else(|| bad("slide.delete", format!("`ids` entry {v} is not a slide of this presentation")))
+                })
+                .collect::<Result<_>>()?
         } else if let Some(i) = opt_usize_param(p, "index", "slide.delete")? {
             st.doc.slides.get(i).map(|x| vec![x.id]).unwrap_or_default()
         } else if !st.selection.slides.is_empty() {
@@ -268,13 +279,16 @@ fn delete(s: &mut Session, p: &Value) -> Result<Value> {
 
 fn move_slide(s: &mut Session, p: &Value) -> Result<Value> {
     let from = opt_usize_param(p, "from", "slide.move")?.unwrap_or(s.doc()?.selection.slide);
-    let to = usize_param(p, "to").ok_or_else(|| bad("slide.move", "missing `to`"))?;
+    let to = opt_usize_param(p, "to", "slide.move")?.ok_or_else(|| bad("slide.move", "missing `to`"))?;
     s.edit(|doc, sel| {
         if from >= doc.slides.len() {
             return Err(bad("slide.move", format!("no slide {from}")));
         }
+        // `to` is the slide's place after the move: past the last is refused (it was taken as the last).
+        if to >= doc.slides.len() {
+            return Err(super::out_of_range("slide.move", "to", to, doc.slides.len(), "slides"));
+        }
         let sl = doc.slides.remove(from);
-        let to = to.min(doc.slides.len());
         let id = sl.id;
         doc.slides.insert(to, sl);
         // Keep sections consistent with order: move the id into the section of its new neighbour.
@@ -310,7 +324,7 @@ fn go_to(s: &mut Session, i: usize) -> Result<Value> {
 }
 
 fn go(s: &mut Session, p: &Value) -> Result<Value> {
-    let i = match (usize_param(p, "index"), p.get("id").and_then(Value::as_u64)) {
+    let i = match (opt_usize_param(p, "index", "slide.go")?, p.get("id").and_then(Value::as_u64)) {
         (Some(i), _) => i,
         (None, Some(id)) => s
             .doc()?
@@ -344,13 +358,27 @@ fn select_slides(s: &mut Session, p: &Value) -> Result<Value> {
     let add = bool_or(p, "add", false);
     let ids: Vec<SlideId> = {
         let st = s.doc()?;
-        let mut v: Vec<SlideId> = p
-            .get("ids")
-            .and_then(Value::as_array)
-            .map(|a| a.iter().filter_map(Value::as_u64).filter_map(|x| u32::try_from(x).ok()).map(SlideId).collect())
-            .unwrap_or_default();
-        if let Some(a) = p.get("indices").and_then(Value::as_array) {
-            v.extend(a.iter().filter_map(Value::as_u64).filter_map(|i| st.doc.slides.get(i as usize)).map(|x| x.id));
+        // Every listed id and index must be a slide of the deck: one that is not is refused, never dropped while the rest are selected.
+        let list = |key: &str| -> Result<Vec<Value>> {
+            match p.get(key) {
+                None | Some(Value::Null) => Ok(vec![]),
+                Some(Value::Array(a)) => Ok(a.clone()),
+                Some(v) => Err(bad("slide.select", format!("`{key}` is a list, not {v}"))),
+            }
+        };
+        let mut v: Vec<SlideId> = list("ids")?
+            .iter()
+            .map(|x| {
+                x.as_u64()
+                    .and_then(|x| u32::try_from(x).ok())
+                    .map(SlideId)
+                    .filter(|id| st.doc.slide_index(*id).is_some())
+                    .ok_or_else(|| bad("slide.select", format!("`ids` entry {x} is not a slide of this presentation")))
+            })
+            .collect::<Result<_>>()?;
+        for x in list("indices")? {
+            let i = super::index_param(&serde_json::json!({ "indices": x }), "indices", "slide.select", st.doc.slides.len(), "slides")?;
+            v.extend(i.and_then(|i| st.doc.slides.get(i)).map(|x| x.id));
         }
         v
     };
@@ -374,7 +402,7 @@ fn select_slides(s: &mut Session, p: &Value) -> Result<Value> {
 }
 
 fn hide(s: &mut Session, p: &Value) -> Result<Value> {
-    let targets: Vec<usize> = match usize_param(p, "index") {
+    let targets: Vec<usize> = match super::index_param(p, "index", "slide.hide", s.doc()?.doc.slides.len(), "slides")? {
         Some(i) => vec![i],
         None => {
             let st = s.doc()?;
@@ -443,7 +471,7 @@ pub fn apply_layout(doc: &mut Presentation, index: usize, layout: LayoutId) -> R
 
 fn set_layout(s: &mut Session, p: &Value) -> Result<Value> {
     let key = p.get("layout").cloned().ok_or_else(|| bad("slide.layout", "missing `layout`"))?;
-    let targets: Vec<usize> = match usize_param(p, "index") {
+    let targets: Vec<usize> = match super::index_param(p, "index", "slide.layout", s.doc()?.doc.slides.len(), "slides")? {
         Some(i) => vec![i],
         None => {
             let st = s.doc()?;
@@ -532,7 +560,8 @@ fn rename(s: &mut Session, p: &Value) -> Result<Value> {
 }
 
 fn section_add(s: &mut Session, p: &Value) -> Result<Value> {
-    let at = opt_usize_param(p, "at", "section.add")?.unwrap_or(s.doc()?.selection.slide);
+    // `at` is the first slide of the new section: past the last slide is refused (it was taken as the last).
+    let at = super::index_param(p, "at", "section.add", s.doc()?.doc.slides.len(), "slides")?.unwrap_or(s.doc()?.selection.slide);
     let name = str_param(p, "name").unwrap_or("Untitled Section").to_string();
     s.edit(|doc, _| {
         let at = at.min(doc.slides.len().saturating_sub(1));
@@ -557,7 +586,7 @@ fn section_add(s: &mut Session, p: &Value) -> Result<Value> {
 }
 
 fn section_rename(s: &mut Session, p: &Value) -> Result<Value> {
-    let i = usize_param(p, "index").ok_or_else(|| bad("section.rename", "missing `index`"))?;
+    let i = opt_usize_param(p, "index", "section.rename")?.ok_or_else(|| bad("section.rename", "missing `index`"))?;
     let name = str_param(p, "name").unwrap_or("").to_string();
     s.edit(|doc, _| {
         let sec = doc.sections.get_mut(i).ok_or_else(|| bad("section.rename", "no such section"))?;
@@ -568,7 +597,7 @@ fn section_rename(s: &mut Session, p: &Value) -> Result<Value> {
 }
 
 fn section_remove(s: &mut Session, p: &Value) -> Result<Value> {
-    let i = usize_param(p, "index").ok_or_else(|| bad("section.remove", "missing `index`"))?;
+    let i = opt_usize_param(p, "index", "section.remove")?.ok_or_else(|| bad("section.remove", "missing `index`"))?;
     let with_slides = bool_or(p, "slides", false);
     s.edit(|doc, sel| {
         if i >= doc.sections.len() {
@@ -599,14 +628,17 @@ fn section_remove_all(s: &mut Session, _p: &Value) -> Result<Value> {
 }
 
 fn section_move(s: &mut Session, p: &Value) -> Result<Value> {
-    let i = usize_param(p, "index").ok_or_else(|| bad("section.move", "missing `index`"))?;
-    let to = usize_param(p, "to").ok_or_else(|| bad("section.move", "missing `to`"))?;
+    let i = opt_usize_param(p, "index", "section.move")?.ok_or_else(|| bad("section.move", "missing `index`"))?;
+    let to = opt_usize_param(p, "to", "section.move")?.ok_or_else(|| bad("section.move", "missing `to`"))?;
     s.edit(|doc, _| {
         if i >= doc.sections.len() {
             return Err(bad("section.move", "no such section"));
         }
+        // `to` is the section's place after the move: past the last is refused (it was taken as the last).
+        if to >= doc.sections.len() {
+            return Err(super::out_of_range("section.move", "to", to, doc.sections.len(), "sections"));
+        }
         let sec = doc.sections.remove(i);
-        let to = to.min(doc.sections.len());
         doc.sections.insert(to, sec);
         // Reorder slides to follow sections.
         let order: Vec<SlideId> = doc.sections.iter().flat_map(|x| x.slides.iter().copied()).collect();

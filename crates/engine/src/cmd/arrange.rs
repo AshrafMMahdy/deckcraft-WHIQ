@@ -142,7 +142,7 @@ fn order_list(list: &mut Vec<Shape>, ids: &[ShapeId], how: i32) {
 /// A shape stays in the list that holds it, so a group's child stays in its group.
 fn reorder(s: &mut Session, p: &Value) -> Result<Value> {
     let id = id_param(p, "id", "arrange.reorder")?.ok_or_else(|| bad("arrange.reorder", "missing `id`"))?;
-    let to = usize_param(p, "index").ok_or_else(|| bad("arrange.reorder", "missing `index`"))?;
+    let to = opt_usize_param(p, "index", "arrange.reorder")?.ok_or_else(|| bad("arrange.reorder", "missing `index`"))?;
     let st = s.doc()?;
     let siblings: &[Shape] = match deckcraft_model::parent_of(st.shapes(), id) {
         None => return Err(bad("arrange.reorder", "no such shape")),
@@ -150,7 +150,11 @@ fn reorder(s: &mut Session, p: &Value) -> Result<Value> {
         Some(Some(g)) => st.shape(g).map(Shape::children).unwrap_or(&[]),
     };
     let from = siblings.iter().position(|x| x.id == id).ok_or_else(|| bad("arrange.reorder", "no such shape"))?;
-    if from == to.min(siblings.len().saturating_sub(1)) {
+    // A place past the last is refused, not taken as the front.
+    if to >= siblings.len() {
+        return Err(super::out_of_range("arrange.reorder", "index", to, siblings.len(), "places"));
+    }
+    if from == to {
         return Ok(json!({"index": from}));
     }
     s.edit(|doc, sel| {
@@ -386,7 +390,7 @@ fn guide_add(s: &mut Session, p: &Value) -> Result<Value> {
 }
 
 fn guide_index(s: &Session, p: &Value, cmd: &str) -> Result<usize> {
-    let i = usize_param(p, "index").ok_or_else(|| bad(cmd, "missing `index`"))?;
+    let i = opt_usize_param(p, "index", cmd)?.ok_or_else(|| bad(cmd, "missing `index`"))?;
     if i >= s.doc()?.doc.guides.len() {
         return Err(bad(cmd, "no such guide"));
     }

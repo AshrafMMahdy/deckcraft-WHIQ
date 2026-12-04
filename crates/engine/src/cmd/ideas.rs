@@ -188,13 +188,13 @@ pub fn apply_idea(doc: &mut Presentation, sel: &Selection, index: usize, id: &st
 
 fn ideas_cmd(s: &mut Session, p: &Value) -> Result<Value> {
     let st = s.doc()?;
-    let i = usize_param(p, "slide").unwrap_or(st.selection.slide);
+    let i = super::index_param(p, "slide", "design.ideas", st.doc.slides.len(), "slides")?.unwrap_or(st.selection.slide);
     Ok(json!(ideas_for(&st.doc, i).iter().map(|(id, label)| json!({"id": id, "label": label})).collect::<Vec<_>>()))
 }
 
 fn apply_cmd(s: &mut Session, p: &Value) -> Result<Value> {
     let id = str_param(p, "id").ok_or_else(|| bad("design.applyIdea", "missing `id`"))?.to_string();
-    let slide = usize_param(p, "slide");
+    let slide = super::index_param(p, "slide", "design.applyIdea", s.doc()?.doc.slides.len(), "slides")?;
     s.edit(|doc, sel| {
         let i = slide.unwrap_or(sel.slide);
         apply_idea(doc, sel, i, &id)?;

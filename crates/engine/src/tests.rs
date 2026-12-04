@@ -1500,7 +1500,14 @@ fn cell_fill_walks_only_the_cells_a_huge_selection_covers() {
     // A selection may reach far past the table; filling it touches the real cells and nothing more.
     let mut s = session();
     let id = s.execute("insert.table", &json!({"rows": 2, "cols": 2, "rect": [100.0, 100.0, 200.0, 40.0]})).unwrap()["id"].clone();
-    s.execute("table.selectCells", &json!({"id": id, "from": [1, 1], "to": [1_000_000_000u64, 1_000_000_000u64]})).unwrap();
+    // `table.selectCells` refuses cells the table does not have (item 30); a selection left over
+    // from a larger table still reaches past it, so it is set as one.
+    let shape = deckcraft_model::ShapeId(u32::try_from(id.as_u64().unwrap()).unwrap());
+    s.select(|_, sel| {
+        sel.cells = Some((shape, (1, 1), (1_000_000_000, 1_000_000_000)));
+        sel.shapes = vec![shape];
+    })
+    .unwrap();
     s.execute("table.cellFill", &json!({"none": true})).unwrap();
     let st = s.doc().unwrap();
     let sh = st.shapes().iter().find(|sh| json!(sh.id) == id).unwrap();
@@ -3587,17 +3594,107 @@ fn shape_ids_beyond_u32_are_rejected_not_wrapped() {
 }
 
 #[test]
-fn table_insert_below_or_right_of_a_huge_index_appends_at_the_end() {
+fn table_insert_below_or_right_of_a_huge_index_is_refused() {
+    // Item 30 (WHIQ): a row or column the table does not have is refused; a huge one was clamped
+    // (upstream 1bb40846) and the row appended at the end, which is not where it was asked.
     let mut s = session();
     let id = table_at(&mut s, &[100.0, 100.0], json!([["a", "b"], ["c", "d"]]));
-    let r = s.execute("table.insertRowBelow", &json!({"id": id.0, "row": u64::MAX}));
-    assert!(r.is_ok(), "insertRowBelow must clamp a huge row, got {r:?}");
+    for (cmd, p) in [("table.insertRowBelow", json!({"id": id.0, "row": u64::MAX})), ("table.insertColumnRight", json!({"id": id.0, "col": u64::MAX}))] {
+        let r = s.execute(cmd, &p);
+        assert!(r.is_err(), "{cmd} must refuse a huge index, got {r:?}");
+    }
     let t = table_of(&s, id);
-    assert_eq!(t.n_rows(), 3);
+    assert_eq!((t.n_rows(), t.n_cols()), (2, 2), "the table is unchanged");
+    // The last row and column are still taken: below and right of them is the end.
+    s.execute("table.insertRowBelow", &json!({"id": id.0, "row": 1})).unwrap();
+    s.execute("table.insertColumnRight", &json!({"id": id.0, "col": 1})).unwrap();
+    let t = table_of(&s, id);
+    assert_eq!((t.n_rows(), t.n_cols()), (3, 3));
     assert_eq!(t.cell(0, 0).unwrap().text.text(), "a", "the original rows keep their place");
-    let r = s.execute("table.insertColumnRight", &json!({"id": id.0, "col": u64::MAX}));
-    assert!(r.is_ok(), "insertColumnRight must clamp a huge col, got {r:?}");
-    let t = table_of(&s, id);
-    assert_eq!(t.n_cols(), 3);
-    assert_eq!(t.cell(0, 1).unwrap().text.text(), "b", "the original columns keep their place");
+}
+
+/// Item 30 (WHIQ): an index or id that is malformed, or names nothing in the deck, is refused, and
+/// the refusal changes nothing — it was clamped to the last, dropped while the rest were edited, or
+/// answered success having done nothing.
+#[test]
+fn an_index_past_the_end_or_malformed_is_refused_and_changes_nothing() {
+    let mut s = session();
+    s.execute("slide.new", &json!({})).unwrap();
+    s.execute("slide.new", &json!({})).unwrap();
+    s.execute("slide.go", &json!({"index": 0})).unwrap();
+    let rect = s.execute("shape.insert", &json!({"preset": "rect", "rect": [10.0, 10.0, 100.0, 100.0]})).unwrap()["id"].as_u64().unwrap();
+    let oval = s.execute("shape.insert", &json!({"preset": "ellipse", "rect": [150.0, 10.0, 100.0, 100.0]})).unwrap()["id"].as_u64().unwrap();
+    s.execute("animation.add", &json!({"effect": "fade", "class": "entrance", "ids": [rect]})).unwrap();
+    s.execute("animation.add", &json!({"effect": "fade", "class": "entrance", "ids": [oval]})).unwrap();
+    let table = s.execute("insert.table", &json!({"rows": 2, "cols": 2})).unwrap()["id"].as_u64().unwrap();
+    s.execute("section.add", &json!({"at": 1, "name": "Second"})).unwrap();
+    let refused = [
+        ("slide.hide", json!({"index": 99})),
+        ("slide.layout", json!({"layout": "blank", "index": 99})),
+        ("slide.duplicate", json!({"index": 99})),
+        ("slide.move", json!({"from": 0, "to": 3})),
+        ("slide.new", json!({"at": 4})),
+        ("slide.delete", json!({"ids": [99_999]})),
+        ("slide.delete", json!({"ids": ["x"]})),
+        ("slide.select", json!({"indices": [99]})),
+        ("slide.select", json!({"indices": [-1]})),
+        ("slide.select", json!({"ids": [99_999]})),
+        ("section.add", json!({"at": 3})),
+        ("section.move", json!({"index": 0, "to": 9})),
+        ("animation.clear", json!({"index": 99})),
+        ("animation.move", json!({"index": 0, "to": 2})),
+        ("animation.timing", json!({"index": 0, "trigger": "x"})),
+        ("transition.set", json!({"kind": "fade", "index": 99})),
+        ("transition.set", json!({"kind": "fade", "index": -1})),
+        ("design.background", json!({"color": "#000000", "index": 99})),
+        ("design.background", json!({"style": 13})),
+        ("design.background", json!({"style": 0})),
+        ("design.ideas", json!({"slide": 99})),
+        ("design.applyIdea", json!({"id": "centred", "slide": 99})),
+        ("view.slideMaster", json!({"master": 99})),
+        ("view.slideMaster", json!({"master": 0, "layout": 99})),
+        ("insert.table", json!({"rows": 76})),
+        ("insert.table", json!({"cols": 0})),
+        ("insert.wordArt", json!({"style": 6})),
+        ("shape.quickStyle", json!({"index": 42, "ids": [rect]})),
+        ("shape.quickStyle", json!({"ids": ["x"]})),
+        ("shape.quickStyle", json!({"ids": [rect, 99_999]})),
+        ("shape.quickStyle", json!({"ids": rect})),
+        ("shape.adjust", json!({"index": 0, "value": 1.0, "ids": [rect]})),
+        ("arrange.reorder", json!({"id": rect, "index": 99})),
+        ("comment.list", json!({"slide": 99})),
+        ("comment.next", json!({"slide": 99})),
+        ("edit.select", json!({"ids": [99_999]})),
+        ("selection.select", json!({"ids": [rect, 99_999]})),
+        ("review.spellingChange", json!({"word": "a", "to": "b", "all": true, "shape": "x"})),
+        ("table.rowHeight", json!({"id": table, "row": 2, "height": 30.0})),
+        ("table.columnWidth", json!({"id": table, "col": 2, "width": 30.0})),
+        ("table.insertRowAbove", json!({"id": table, "row": 2})),
+        ("table.deleteColumn", json!({"id": table, "col": 5})),
+        ("table.cellFill", json!({"id": table, "color": "#FF0000", "cells": [[0, 0], [9, 0]]})),
+        ("table.cellFill", json!({"id": table, "color": "#FF0000", "cells": [[0]]})),
+        ("table.cellFill", json!({"id": table, "color": "#FF0000", "cells": [[0, 0, 0]]})),
+        ("table.cellFill", json!({"id": table, "color": "#FF0000", "cells": "all"})),
+        ("table.merge", json!({"id": table, "from": [0, 0], "to": [5, 0]})),
+        ("table.selectCells", json!({"id": table, "from": [0, 0], "to": [0, 7]})),
+        ("table.selectCells", json!({"id": table, "from": "x"})),
+    ];
+    for (cmd, p) in refused {
+        let (before, rev) = (s.doc().unwrap().doc.clone(), s.doc().unwrap().revision);
+        let r = s.execute(cmd, &p);
+        assert!(r.is_err(), "{cmd} {p} answered {r:?}");
+        let st = s.doc().unwrap();
+        assert!(std::sync::Arc::ptr_eq(&before, &st.doc) && st.revision == rev, "{cmd} {p} changed the deck");
+    }
+    // The same commands still work with indexes the deck has: the last slide, the place after it.
+    for (cmd, p) in [
+        ("animation.move", json!({"index": 0, "to": 1})),
+        ("slide.hide", json!({"index": 2})),
+        ("slide.move", json!({"from": 0, "to": 2})),
+        ("slide.new", json!({"at": 3})),
+        ("insert.wordArt", json!({"style": 5})),
+        ("design.background", json!({"style": 12})),
+    ] {
+        s.execute(cmd, &p).unwrap_or_else(|e| panic!("{cmd} {p}: {e}"));
+    }
 }

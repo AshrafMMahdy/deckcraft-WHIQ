@@ -163,8 +163,23 @@ fn replace(s: &mut Session, p: &Value) -> Result<Value> {
     let with = str_param(p, "with").unwrap_or("").to_string();
     let at = p.get("at").filter(|v| v.is_object()).map(|v| -> Result<(usize, Loc, usize, usize)> {
         let n = |k: &str| v.get(k).and_then(Value::as_u64).map(|x| x as usize).ok_or_else(|| bad("text.replace", format!("`at` needs `{k}`")));
-        let cell = v.get("cell").and_then(Value::as_array).and_then(|c| Some((c.first()?.as_u64()? as usize, c.get(1)?.as_u64()? as usize)));
-        Ok((n("slide")?, Loc { shape: v.get("shape").and_then(Value::as_u64), cell }, n("para")?, n("start")?))
+        // A `shape` or `cell` that is not one is refused, never read as absent (which names the slide's own text).
+        let cell = match v.get("cell") {
+            None | Some(Value::Null) => None,
+            Some(c) => Some(
+                c.as_array()
+                    .and_then(|c| match c.as_slice() {
+                        [r, k] => Some((usize::try_from(r.as_u64()?).ok()?, usize::try_from(k.as_u64()?).ok()?)),
+                        _ => None,
+                    })
+                    .ok_or_else(|| bad("text.replace", format!("`at.cell` is not a [row, col] cell: {c}")))?,
+            ),
+        };
+        let shape = match v.get("shape") {
+            None | Some(Value::Null) => None,
+            Some(x) => Some(x.as_u64().ok_or_else(|| bad("text.replace", format!("`at.shape` is not a shape id: {x}")))?),
+        };
+        Ok((n("slide")?, Loc { shape, cell }, n("para")?, n("start")?))
     });
     let at = at.transpose()?;
     let count = s.edit(|doc, _| {

@@ -103,7 +103,8 @@ fn reuse(s: &mut Session, p: &Value) -> Result<Value> {
         return Err(bad("slide.reuse", format!("{name} has no slides to reuse")));
     }
     let keep = bool_or(p, "keepFormatting", false);
-    let at = usize_param(p, "at");
+    // `at` is where the first reused slide goes, 0 to the slide count (after the last): past that is refused (it was clamped).
+    let at = super::index_param(p, "at", "slide.reuse", s.doc()?.doc.slides.len() + 1, "places")?;
     s.edit(|doc, sel| {
         let at = at.unwrap_or(sel.slide + 1).min(doc.slides.len());
         // Media: what the slides use is copied under fresh ids.

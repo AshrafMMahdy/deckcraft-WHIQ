@@ -123,7 +123,7 @@ fn add(s: &mut Session, p: &Value) -> Result<Value> {
 }
 
 fn reply(s: &mut Session, p: &Value) -> Result<Value> {
-    let i = usize_param(p, "index").ok_or_else(|| bad("comment.reply", "missing `index`"))?;
+    let i = opt_usize_param(p, "index", "comment.reply")?.ok_or_else(|| bad("comment.reply", "missing `index`"))?;
     let text = str_param(p, "text").unwrap_or("").to_string();
     let author = s.prefs.author.clone();
     s.edit(|doc, sel| {
@@ -166,7 +166,7 @@ fn delete(s: &mut Session, p: &Value) -> Result<Value> {
 }
 
 fn resolve(s: &mut Session, p: &Value) -> Result<Value> {
-    let i = usize_param(p, "index").ok_or_else(|| bad("comment.resolve", "missing `index`"))?;
+    let i = opt_usize_param(p, "index", "comment.resolve")?.ok_or_else(|| bad("comment.resolve", "missing `index`"))?;
     let v = bool_or(p, "resolved", true);
     s.edit(|doc, sel| {
         let sl = Arc::make_mut(doc.slides.get_mut(sel.slide).ok_or_else(|| bad("comment.resolve", "no slide"))?);
@@ -178,7 +178,7 @@ fn resolve(s: &mut Session, p: &Value) -> Result<Value> {
 
 fn list(s: &mut Session, p: &Value) -> Result<Value> {
     let st = s.doc()?;
-    let i = usize_param(p, "slide").unwrap_or(st.selection.slide);
+    let i = super::index_param(p, "slide", "comment.list", st.doc.slides.len(), "slides")?.unwrap_or(st.selection.slide);
     Ok(serde_json::to_value(st.doc.slides.get(i).map(|x| x.comments.clone()).unwrap_or_default()).unwrap_or_default())
 }
 
@@ -200,7 +200,8 @@ fn neighbour(s: &mut Session, p: &Value, forward: bool) -> Result<Value> {
     let cmd = if forward { "comment.next" } else { "comment.prev" };
     let (threads, slide, index) = {
         let st = s.doc()?;
-        (comment_threads(&st.doc), usize_param(p, "slide").unwrap_or(st.selection.slide), super::opt_usize_param(p, "index", cmd)?)
+        let slide = super::index_param(p, "slide", cmd, st.doc.slides.len(), "slides")?.unwrap_or(st.selection.slide);
+        (comment_threads(&st.doc), slide, super::opt_usize_param(p, "index", cmd)?)
     };
     if threads.is_empty() {
         return Err(bad(cmd, "no comments"));
@@ -414,15 +415,21 @@ fn spelling_change(s: &mut Session, p: &Value) -> Result<Value> {
     let word = str_param(p, "word").filter(|w| !w.is_empty()).ok_or_else(|| bad("review.spellingChange", "missing `word`"))?.to_string();
     let to = str_param(p, "to").ok_or_else(|| bad("review.spellingChange", "missing `to`"))?.to_string();
     let all = bool_or(p, "all", false);
-    let shape = p.get("shape").and_then(Value::as_u64);
+    // A `shape` that is not a shape id is refused (with `all` it changed the word in every shape).
+    let shape = match p.get("shape") {
+        None | Some(Value::Null) => None,
+        Some(x) => Some(x.as_u64().ok_or_else(|| bad("review.spellingChange", format!("`shape` is not a shape id: {x}")))?),
+    };
     if shape.is_none() && !all {
         return Err(bad("review.spellingChange", "give `shape`, or `all: true`"));
     }
     // One exact occurrence (a squiggled word): paragraph `para`, from character `start`.
-    if let (Some(id), Some(para), Some(start)) = (shape, usize_param(p, "para"), usize_param(p, "start")) {
+    const CMD: &str = "review.spellingChange";
+    let (para, start) = (opt_usize_param(p, "para", CMD)?, opt_usize_param(p, "start", CMD)?);
+    let cell = opt_usize_param(p, "row", CMD)?.zip(opt_usize_param(p, "col", CMD)?);
+    if let (Some(id), Some(para), Some(start)) = (shape, para, start) {
         let id = deckcraft_model::ShapeId(u32::try_from(id).map_err(|_| bad("review.spellingChange", "bad `shape`"))?);
         let end = start + word.chars().count();
-        let cell = usize_param(p, "row").zip(usize_param(p, "col"));
         let slide = {
             let st = s.doc()?;
             let found = st.doc.slides.iter().position(|sl| {
@@ -680,7 +687,7 @@ fn revisions(s: &mut Session, _: &Value) -> Result<Value> {
 fn accept(s: &mut Session, p: &Value) -> Result<Value> {
     let (rev, by_pos) = s.doc()?.compare.as_ref().map(|c| (c.revised.clone(), c.by_position)).ok_or_else(|| bad("review.accept", "not comparing"))?;
     let all = bool_param(p, "all").unwrap_or(false);
-    let index = usize_param(p, "index");
+    let index = opt_usize_param(p, "index", "review.accept")?;
     if !all && index.is_none() {
         return Err(bad("review.accept", "give `index` or `all`"));
     }

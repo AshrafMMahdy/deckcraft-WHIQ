@@ -28,14 +28,18 @@ pub fn specs() -> Vec<CommandSpec> {
 /// together (Ctrl+click on the other kind is ignored, as in PowerPoint), and picking a hidden
 /// object from the list shows it again.
 fn select(s: &mut Session, p: &Value) -> Result<Value> {
-    let ids = match ids_param(p, "ids") {
+    let ids = match ids_param(p, "ids", "selection.select")? {
         Some(ids) => ids,
         None => id_param(p, "id", "selection.select")?.map(|i| vec![i]).unwrap_or_default(),
     };
     let (toggle, add) = (bool_or(p, "toggle", false), bool_or(p, "add", false));
     let st = s.doc()?;
     let in_group = |id: &ShapeId| deckcraft_model::parent_of(st.shapes(), *id).map(|p| p.is_some());
-    let mut valid: Vec<ShapeId> = ids.iter().copied().filter(|i| in_group(i).is_some()).collect();
+    // A shape that is not here is refused (it was dropped and the rest selected).
+    if let Some(id) = ids.iter().find(|i| in_group(i).is_none()) {
+        return Err(bad("selection.select", format!("no shape {id} here")));
+    }
+    let mut valid = ids;
     if valid.is_empty() {
         return Err(bad("selection.select", "no such shape"));
     }

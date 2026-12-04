@@ -458,11 +458,19 @@ fn flip(s: &mut Session, p: &Value) -> Result<Value> {
 }
 
 fn adjust(s: &mut Session, p: &Value) -> Result<Value> {
-    let i = usize_param(p, "index").unwrap_or(0).min(16);
+    let asked = opt_usize_param(p, "index", "shape.adjust")?.unwrap_or(0);
     let v = f64_param(p, "value").ok_or_else(|| bad("shape.adjust", "missing `value`"))?;
     edit_geometry(s, p, "shape.adjust", |sh| {
         if let Geom::Preset { name, adj } = &mut sh.geom {
-            let defaults = deckcraft_geom::preset::info(name).map(|x| x.defaults).unwrap_or(&[]);
+            let info = deckcraft_geom::preset::info(name);
+            // A handle the shape does not have is refused (it was set and drawn as nothing).
+            if let Some(n) = info.map(|x| x.defaults.len())
+                && asked >= n
+            {
+                return Err(super::out_of_range("shape.adjust", "index", asked, n, &format!("the handles of {name}")));
+            }
+            let i = asked.min(16);
+            let defaults = info.map(|x| x.defaults).unwrap_or(&[]);
             while adj.len() <= i {
                 let k = adj.len();
                 adj.push(defaults.get(k).copied().unwrap_or(0.0));
@@ -1001,7 +1009,11 @@ pub fn quick_style_for(index: usize) -> (ShapeStyle, Option<Fill>, Option<Line>)
 }
 
 fn quick_style(s: &mut Session, p: &Value) -> Result<Value> {
-    let i = usize_param(p, "index").unwrap_or(1).min(41);
+    // The Shape Styles gallery's 42 (six rows of seven), from 0: another number is refused (it was taken as the last).
+    let i = opt_usize_param(p, "index", "shape.quickStyle")?.unwrap_or(1);
+    if i > 41 {
+        return Err(super::out_of_range("shape.quickStyle", "index", i, 42, "shape styles"));
+    }
     let (st, f, l) = quick_style_for(i);
     edit_shapes(s, p, "shape.quickStyle", |sh| {
         sh.style = Some(st.clone());
@@ -1231,8 +1243,9 @@ fn connect(s: &mut Session, p: &Value) -> Result<Value> {
     if a.is_empty() || b.is_empty() {
         return Err(bad("shape.connect", "both shapes need connection sites (lines and groups have none)"));
     }
-    let pick = |v: &[deckcraft_geom::Point], key: &str| usize_param(p, key).filter(|i| *i < v.len());
-    let (ia, ib) = match (pick(&a, "fromSite"), pick(&b, "toSite")) {
+    // A site the shape does not have is refused (it was dropped and the nearest site taken instead).
+    let pick = |v: &[deckcraft_geom::Point], key: &str| super::index_param(p, key, "shape.connect", v.len(), "connection sites");
+    let (ia, ib) = match (pick(&a, "fromSite")?, pick(&b, "toSite")?) {
         (Some(i), Some(j)) => (i, j),
         (fi, fj) => {
             let mut best = (f64::MAX, 0, 0);

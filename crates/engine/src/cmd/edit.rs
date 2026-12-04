@@ -564,10 +564,10 @@ fn duplicate(s: &mut Session, p: &Value) -> Result<Value> {
 }
 
 fn delete(s: &mut Session, p: &Value) -> Result<Value> {
-    if s.doc()?.selection.text.is_some() && ids_param(p, "ids").is_none() {
+    if s.doc()?.selection.text.is_some() && ids_param(p, "ids", "edit.delete")?.is_none() {
         return super::text::delete_dir(s, "forward");
     }
-    if slides_scope(s, p) && ids_param(p, "ids").is_none() {
+    if slides_scope(s, p) && ids_param(p, "ids", "edit.delete")?.is_none() {
         return s.execute("slide.delete", &json!({}));
     }
     let ids = targets(s, p)?;
@@ -665,13 +665,17 @@ fn deselect(s: &mut Session, _p: &Value) -> Result<Value> {
 }
 
 fn select(s: &mut Session, p: &Value) -> Result<Value> {
-    let ids = match ids_param(p, "ids") {
+    let ids = match ids_param(p, "ids", "edit.select")? {
         Some(v) => v,
         None => id_param(p, "id", "edit.select")?.map(|i| vec![i]).unwrap_or_default(),
     };
     let add = bool_or(p, "add", false);
     let toggle = bool_or(p, "toggle", false);
-    let valid: Vec<ShapeId> = ids.into_iter().filter(|i| s.active().is_some_and(|d| d.shape(*i).is_some())).collect();
+    // A shape that is not here is refused (it was dropped and the rest selected).
+    if let Some(id) = ids.iter().find(|i| !s.active().is_some_and(|d| d.shape(**i).is_some())) {
+        return Err(bad("edit.select", format!("no shape {id} here")));
+    }
+    let valid = ids;
     s.select(|_, sel| {
         sel.text = None;
         sel.cells = None;

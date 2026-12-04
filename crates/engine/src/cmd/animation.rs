@@ -230,7 +230,7 @@ fn add(s: &mut Session, p: &Value) -> Result<Value> {
 }
 
 fn remove(s: &mut Session, p: &Value) -> Result<Value> {
-    let index = usize_param(p, "index");
+    let index = opt_usize_param(p, "index", "animation.remove")?;
     let ids = if index.is_none() { targets(s, p)? } else { vec![] };
     s.edit(|doc, sel| {
         let sl = Arc::make_mut(doc.slides.get_mut(sel.slide).ok_or_else(|| bad("animation.remove", "no slide"))?);
@@ -247,15 +247,18 @@ fn remove(s: &mut Session, p: &Value) -> Result<Value> {
 }
 
 fn move_anim(s: &mut Session, p: &Value) -> Result<Value> {
-    let i = usize_param(p, "index").ok_or_else(|| bad("animation.move", "missing `index`"))?;
-    let to = usize_param(p, "to").ok_or_else(|| bad("animation.move", "missing `to`"))?;
+    let i = opt_usize_param(p, "index", "animation.move")?.ok_or_else(|| bad("animation.move", "missing `index`"))?;
+    let to = opt_usize_param(p, "to", "animation.move")?.ok_or_else(|| bad("animation.move", "missing `to`"))?;
     s.edit(|doc, sel| {
         let sl = Arc::make_mut(doc.slides.get_mut(sel.slide).ok_or_else(|| bad("animation.move", "no slide"))?);
         if i >= sl.animations.len() {
             return Err(bad("animation.move", "no such animation"));
         }
+        // `to` is the place in the list after the move: one past the last is refused, not taken as the last.
+        if to >= sl.animations.len() {
+            return Err(super::out_of_range("animation.move", "to", to, sl.animations.len(), "animations"));
+        }
         let a = sl.animations.remove(i);
-        let to = to.min(sl.animations.len());
         sl.animations.insert(to, a);
         Ok(())
     })?;
@@ -263,7 +266,7 @@ fn move_anim(s: &mut Session, p: &Value) -> Result<Value> {
 }
 
 fn each_target(s: &mut Session, p: &Value, f: impl Fn(&mut Animation)) -> Result<Value> {
-    let index = usize_param(p, "index");
+    let index = opt_usize_param(p, "index", "animation")?;
     let ids = if index.is_none() { targets(s, p)? } else { vec![] };
     s.edit(|doc, sel| {
         let sl = Arc::make_mut(doc.slides.get_mut(sel.slide).ok_or_else(|| bad("animation", "no slide"))?);
@@ -287,7 +290,12 @@ fn timing(s: &mut Session, p: &Value) -> Result<Value> {
     let delay = p.get("delay").and_then(Value::as_u64).map(|v| v.min(600_000) as u32);
     let repeat = p.get("repeat").and_then(Value::as_u64).map(|v| v.min(u32::MAX as u64) as u32);
     let rewind = bool_param(p, "rewind");
-    let trigger = p.get("trigger").map(|v| v.as_u64().and_then(|x| u32::try_from(x).ok()).map(deckcraft_model::ShapeId));
+    // `trigger`: a shape id, or null to clear it; anything else is refused (it cleared the trigger).
+    let trigger = match p.get("trigger") {
+        None => None,
+        Some(Value::Null) => Some(None),
+        Some(_) => Some(id_param(p, "trigger", "animation.timing")?),
+    };
     each_target(s, p, |a| {
         if let Some(x) = start {
             a.start = x;
@@ -337,7 +345,8 @@ fn options(s: &mut Session, p: &Value) -> Result<Value> {
 }
 
 fn clear(s: &mut Session, p: &Value) -> Result<Value> {
-    let i = match opt_usize_param(p, "index", "animation.clear")? {
+    let n = s.doc()?.doc.slides.len();
+    let i = match super::index_param(p, "index", "animation.clear", n, "slides")? {
         Some(i) => i,
         None => s.doc()?.selection.slide,
     };
@@ -356,7 +365,7 @@ fn list(_s: &mut Session, _p: &Value) -> Result<Value> {
 
 fn get(s: &mut Session, p: &Value) -> Result<Value> {
     let st = s.doc()?;
-    let i = usize_param(p, "slide").unwrap_or(st.selection.slide);
+    let i = opt_usize_param(p, "slide", "animation.get")?.unwrap_or(st.selection.slide);
     let sl = st.doc.slides.get(i).ok_or_else(|| bad("animation.get", "no such slide"))?;
     Ok(serde_json::to_value(&sl.animations).unwrap_or_default())
 }

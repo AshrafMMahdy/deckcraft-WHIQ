@@ -83,13 +83,14 @@ fn bring_forward_and_send_backward_stay_inside_the_group() {
 fn reorder_is_the_drag_and_drop_among_siblings() {
     let (mut s, ids) = deck();
     let (a, c, d, f, g) = (ids[0], ids[2], ids[3], ids[5], ids[7]);
-    // Drag A to the front of the slide (an index past the end clamps).
-    assert_eq!(s.execute("arrange.reorder", &json!({"id": a, "index": 99})).unwrap()["index"], 3);
+    // Drag A to the front of the slide; a place past the front is refused (item 30: it was clamped).
+    assert!(s.execute("arrange.reorder", &json!({"id": a, "index": 99})).is_err());
+    assert_eq!(s.execute("arrange.reorder", &json!({"id": a, "index": 3})).unwrap()["index"], 3);
     assert_eq!(tree(&s), "B C G[D H[E F]] A");
     s.execute("arrange.reorder", &json!({"id": g, "index": 0})).unwrap();
     assert_eq!(tree(&s), "G[D H[E F]] B C A");
     // A child is dragged within its group: it never leaves it.
-    s.execute("arrange.reorder", &json!({"id": d, "index": 5})).unwrap();
+    s.execute("arrange.reorder", &json!({"id": d, "index": 1})).unwrap();
     assert_eq!(tree(&s), "G[H[E F] D] B C A");
     s.execute("arrange.reorder", &json!({"id": f, "index": 0})).unwrap();
     assert_eq!(tree(&s), "G[H[F E] D] B C A");

@@ -487,7 +487,11 @@ fn background(s: &mut Session, p: &Value) -> Result<Value> {
     let transparency = f64_param(p, "transparency");
     let reset = bool_or(p, "reset", false);
     let color = color_param(p, "color");
-    let style = usize_param(p, "style");
+    let style = opt_usize_param(p, "style", "design.background")?;
+    // The Background Styles gallery's twelve, numbered from 1 as PowerPoint shows them: another number is refused (it was clamped).
+    if let Some(i) = style.filter(|i| !(1..=12).contains(i)) {
+        return Err(bad("design.background", format!("`style` {i} is not one of the background styles 1 to 12")));
+    }
     let op = if reset {
         BgOp::Set(None)
     } else if let Some(mut c) = color {
@@ -499,7 +503,7 @@ fn background(s: &mut Session, p: &Value) -> Result<Value> {
         // Background styles: 3 theme bg fills × 4 colours (bg1, bg2, tx1, tx2).
         let slots =
             [deckcraft_color::SchemeSlot::Bg1, deckcraft_color::SchemeSlot::Bg2, deckcraft_color::SchemeSlot::Tx2, deckcraft_color::SchemeSlot::Tx1];
-        let i = i.clamp(1, 12) - 1;
+        let i = i - 1;
         BgOp::Set(Some(Background::Ref {
             idx: 1001 + (i / 4) as u32,
             color: deckcraft_model::ColorRef::scheme(slots.get(i % 4).copied().unwrap_or(deckcraft_color::SchemeSlot::Bg1)),
@@ -537,7 +541,7 @@ fn background(s: &mut Session, p: &Value) -> Result<Value> {
         ));
     };
     let all = bool_or(p, "all", false);
-    let index = usize_param(p, "index");
+    let index = super::index_param(p, "index", "design.background", s.doc()?.doc.slides.len(), "slides")?;
     if matches!(op, BgOp::Adjust) {
         let next = {
             let st = s.doc()?;
@@ -959,13 +963,14 @@ pub fn civil(z: i64) -> (i64, u32, u32) {
 
 fn master_view(s: &mut Session, p: &Value) -> Result<Value> {
     let st = s.doc()?;
-    let mi = usize_param(p, "master").unwrap_or_else(|| master_index(&st.doc, &st.selection));
+    let mi = super::index_param(p, "master", "view.slideMaster", st.doc.masters.len(), "masters")?.unwrap_or_else(|| master_index(&st.doc, &st.selection));
+    let layouts = st.doc.masters.get(mi).map_or(0, |m| m.layouts.len());
     // A master thumbnail sends `{master}` and means the master itself. `{master, layout}` selects
     // that layout. With neither key, follow the current slide's layout.
     let layout = if p.get("master").is_some() && p.get("layout").is_none() {
         None
     } else {
-        usize_param(p, "layout")
+        super::index_param(p, "layout", "view.slideMaster", layouts, "layouts")?
             .or_else(|| st.current_slide().and_then(|sl| st.doc.masters.get(mi).and_then(|m| m.layouts.iter().position(|l| l.id == sl.layout))))
     };
     let target = match layout {

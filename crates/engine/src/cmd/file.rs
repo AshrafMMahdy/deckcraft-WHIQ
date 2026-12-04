@@ -373,7 +373,7 @@ pub fn pdf_options(p: &Value, count: usize) -> Result<deckcraft_pdf::PdfOptions>
     o.layout = match str_param(p, "layout").unwrap_or("slides") {
         "notes" => deckcraft_pdf::PageLayout::Notes,
         "handouts" => {
-            let n = usize_param(p, "perPage").unwrap_or(6);
+            let n = opt_usize_param(p, "perPage", "file.export")?.unwrap_or(6);
             if !(1..=9).contains(&n) {
                 return Err(bad("file.export", format!("`perPage` {n} is outside 1–9 (slides on a handout page; 6 is the default)")));
             }
@@ -702,7 +702,7 @@ fn picture_bytes(img: &deckcraft_render::Image, format: &str, scale: f64) -> Vec
 
 fn render(s: &mut Session, p: &Value) -> Result<Value> {
     let st = s.doc()?;
-    let i = usize_param(p, "slide").unwrap_or(st.selection.slide);
+    let i = opt_usize_param(p, "slide", "file.render")?.unwrap_or(st.selection.slide);
     if i >= st.doc.slides.len() {
         return Err(bad("file.render", format!("no slide {i}")));
     }
@@ -716,7 +716,7 @@ fn render(s: &mut Session, p: &Value) -> Result<Value> {
 /// The colour the slide is drawn with at one point: what the Eyedropper takes.
 fn color_at(s: &mut Session, p: &Value) -> Result<Value> {
     let st = s.doc()?;
-    let i = usize_param(p, "slide").unwrap_or(st.selection.slide);
+    let i = opt_usize_param(p, "slide", "slide.colorAt")?.unwrap_or(st.selection.slide);
     if i >= st.doc.slides.len() {
         return Err(bad("slide.colorAt", format!("no slide {i}")));
     }
@@ -758,7 +758,7 @@ fn export(s: &mut Session, p: &Value) -> Result<Value> {
     let scale = scale_arg(p, "file.export", 2.0)?;
     match format.as_str() {
         "png" | "jpeg" | "jpg" => {
-            let slides: Vec<usize> = match usize_param(p, "slide") {
+            let slides: Vec<usize> = match opt_usize_param(p, "slide", "file.export")? {
                 Some(i) => vec![i],
                 None if bool_or(p, "all", false) => (0..st.doc.slides.len()).collect(),
                 None => vec![st.selection.slide],
@@ -916,7 +916,7 @@ fn next_window(s: &mut Session, p: &Value) -> Result<Value> {
     if n == 0 {
         return ok();
     }
-    let i = usize_param(p, "index").unwrap_or_else(|| (s.active_index().unwrap_or(0) + 1) % n);
+    let i = opt_usize_param(p, "index", "window.next")?.unwrap_or_else(|| (s.active_index().unwrap_or(0) + 1) % n);
     // (item 26, C12: an index past the last presentation is refused; it activated the last one)
     if i >= n {
         return Err(bad("window.next", format!("`index` {i} names no open presentation (there are {n}, from 0)")));
