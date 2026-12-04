@@ -2568,3 +2568,40 @@ fn empty_bullet_is_gray_only_while_editing_and_never_in_exports() {
     assert!(changed.iter().any(|(px, _)| px[0] == 179 && px[1] == 179 && px[2] == 179));
     assert!(changed.iter().all(|(px, _)| px[0] >= 179 && px[0] == px[1] && px[1] == px[2]));
 }
+
+/// Upstream 8d51427d (#2066): a line series that asks for value labels (`c:dLbls/c:showVal`,
+/// chart-wide or its own) shows each point's value above it; with the chart's text red, the labels
+/// add red ink there. Area series still draw none (their labels belong inside the area).
+#[test]
+fn line_chart_value_labels_are_drawn_above_their_points() {
+    let draw = |kind: ChartType, labels: bool, own: bool| {
+        let mut c = Chart::sample(kind);
+        c.title = None;
+        c.legend = None;
+        c.text_color = Some(ColorRef::rgb(deckcraft_color::Rgba::rgb(255, 0, 0)));
+        if own {
+            c.series[0].data_labels = Some(labels);
+        } else {
+            c.data_labels = labels;
+        }
+        let sh = Shape { id: ShapeId(633), xfrm: Some(Xfrm::new(0.0, 0.0, 400.0, 300.0)), kind: ShapeKind::Chart(Box::new(c)), ..Default::default() };
+        render_slide(&deck_with(vec![sh]), 0, &RenderOpts { scale: 1.0, ..Default::default() })
+    };
+    let red = |img: &Image| {
+        (0..400u32)
+            .flat_map(|x| (0..300u32).map(move |y| (x, y)))
+            .filter(|(x, y)| {
+                let p = img.pixel(*x, *y);
+                p[0] > 200 && p[1] < 60 && p[2] < 60
+            })
+            .count()
+    };
+    for kind in [ChartType::Line, ChartType::LineMarkers] {
+        let (off, on) = (red(&draw(kind, false, false)), red(&draw(kind, true, false)));
+        assert!(on > off + 100, "{kind:?}: labels add red ink ({off} → {on})");
+        let own = red(&draw(kind, true, true));
+        assert!(own > off + 30, "{kind:?}: a series' own showVal shows its labels ({off} → {own})");
+    }
+    let (off, on) = (red(&draw(ChartType::Area, false, false)), red(&draw(ChartType::Area, true, false)));
+    assert_eq!(on, off, "area series keep no point labels");
+}

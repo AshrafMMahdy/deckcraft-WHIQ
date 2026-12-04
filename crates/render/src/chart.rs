@@ -734,6 +734,8 @@ fn draw_inner(ctx: &mut dyn Canvas, rctx: &Ctx, c: &Chart, m: Affine, w: f64, h:
         let area_kind = matches!(kind, ChartType::Area | ChartType::StackedArea | ChartType::FilledRadar);
         let col = if area_kind { series_fill(rctx, c, si, Some(s)) } else { series_line(rctx, c, si, s) };
         let mut pts = vec![];
+        // Each point's own value (not the stacked total), for its data label.
+        let mut values = vec![];
         for i in 0..ncat {
             let Some(v) = s.values.get(i).copied().flatten() else { continue };
             let v = if stacked {
@@ -760,6 +762,7 @@ fn draw_inner(ctx: &mut dyn Canvas, rctx: &Ctx, c: &Chart, m: Affine, w: f64, h:
                 err_marks.push((x, to_axis(sec, lo), to_axis(sec, hi), base * 0.4, s.error_bars.as_ref().is_some_and(|e| e.end_cap)));
             }
             pts.push(Point::new(x, to_axis(sec, v)));
+            values.push(s.values.get(i).copied().flatten().unwrap_or(v));
         }
         if pts.is_empty() {
             continue;
@@ -785,6 +788,16 @@ fn draw_inner(ctx: &mut dyn Canvas, rctx: &Ctx, c: &Chart, m: Affine, w: f64, h:
             ctx.set_paint(color(col, 1.0));
             for q in &pts {
                 ctx.fill_path(&kurbo::Circle::new(*q, 3.5).to_path(0.1));
+            }
+        }
+        // A series that asks for value labels (`c:dLbls/c:showVal`) shows each point's value just
+        // above it, as bars do theirs (upstream 8d51427d, #2066). Area series keep none: theirs sit
+        // inside the area.
+        if !area_kind && c.series_data_labels(s) {
+            let gap = base * 0.3 + 3.5;
+            for (q, v) in pts.iter().zip(&values) {
+                let r = Rect::new(q.x - 40.0, q.y - gap - base * 1.4, q.x + 40.0, q.y - gap);
+                label(ctx, rctx, m, &c.data_label(s, *v), r, base * 0.9, Align::Center, Anchor::Bottom, text_col, false);
             }
         }
     }
