@@ -374,8 +374,9 @@ pub fn pdf_options(p: &Value, count: usize) -> Result<deckcraft_pdf::PdfOptions>
         "notes" => deckcraft_pdf::PageLayout::Notes,
         "handouts" => {
             let n = opt_usize_param(p, "perPage", "file.export")?.unwrap_or(6);
-            if !(1..=9).contains(&n) {
-                return Err(bad("file.export", format!("`perPage` {n} is outside 1–9 (slides on a handout page; 6 is the default)")));
+            // PowerPoint's handout layouts (upstream 4bed9b6c): 5, 7 and 8 are not among them.
+            if ![1, 2, 3, 4, 6, 9].contains(&n) {
+                return Err(bad("file.export", format!("`perPage` {n} isn't one of 1, 2, 3, 4, 6, 9 (slides on a handout page; 6 is the default)")));
             }
             deckcraft_pdf::PageLayout::Handouts { per_page: n as u8 }
         }
