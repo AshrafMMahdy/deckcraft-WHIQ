@@ -254,6 +254,31 @@ fn inventory(xml: &[u8]) -> BTreeMap<String, usize> {
     out
 }
 
+/// (item 30) `{namespace}local@attr="value"` → count, for every attribute of every element [`inventory`] counts: a setting a save
+/// drops (a table's `rtl="1"`, a run's `lang`) loses no element, so elements alone never showed it. Attributes a save renumbers or
+/// renames by design are left out ([`NOISE_ATTRS`]).
+fn attr_inventory(xml: &[u8]) -> BTreeMap<String, usize> {
+    fn count(nodes: &[Node], out: &mut BTreeMap<String, usize>) {
+        for n in nodes {
+            if neutral(n) {
+                continue;
+            }
+            for (k, v) in &n.attrs {
+                if !NOISE_ATTRS.contains(&k.as_str()) {
+                    *out.entry(format!("{}@{k}=\"{v}\"", n.key)).or_default() += 1;
+                }
+            }
+            count(&n.children, out);
+        }
+    }
+    let mut out = BTreeMap::new();
+    count(&tree(xml), &mut out);
+    out
+}
+
+/// Attributes a save rewrites by design: ids and relationship ids (renumbered on save).
+const NOISE_ATTRS: &[&str] = &["id", "embed", "link", "pict", "dm", "lo", "qs", "cs"];
+
 /// (item 29.8) A notes page with nothing on it: only its placeholders (the slide picture, an empty body, the number, date, header and
 /// footer). DeckCraft writes no such page, as PowerPoint makes one when its notes are opened, so its part and its relationships are
 /// not a loss. A notes page with any text or anything else on it is compared as every part is.
@@ -399,10 +424,12 @@ pub fn compare_readers<A: Read + std::io::Seek, B: Read + std::io::Seek>(before:
         let Some(other) = lb.get(&after_name(k)) else { continue };
         let (Some(x), Some(y)) = (a.get(name).and_then(|p| p.xml.as_deref()), b.get(other).and_then(|p| p.xml.as_deref())) else { continue };
         let (ix, iy) = (inventory(x), inventory(y));
+        let (ax, ay) = (attr_inventory(x), attr_inventory(y));
         let losses: Vec<String> = ix
             .iter()
+            .chain(ax.iter())
             .filter_map(|(el, n)| {
-                let m = iy.get(el).copied().unwrap_or(0);
+                let m = iy.get(el).or_else(|| ay.get(el)).copied().unwrap_or(0);
                 (m < *n).then(|| format!("{el} {n}->{m}"))
             })
             .collect();
@@ -477,6 +504,26 @@ mod tests {
     }
 
     /// (item 29.8) What a save leaves out that means nothing is not a loss; the same kinds of thing holding something are.
+    /// Item 30: a setting a save drops loses no element: an Arabic table's `rtl="1"` was reported lossless. Ids a save renumbers
+    /// are not a loss.
+    #[test]
+    fn a_dropped_attribute_is_a_loss_and_a_renumbered_id_is_not() {
+        let ct: &[u8] = br#"<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="xml" ContentType="application/xml"/></Types>"#;
+        let rels: &[u8] = br#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://x/officeDocument" Target="ppt/slides/slide1.xml"/></Relationships>"#;
+        let slide = |tbl: &str, id: u32| {
+            format!(
+                r#"<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><p:cSld><p:spTree><p:cNvPr id="{id}" name="Table"/><a:tbl><a:tblPr {tbl}firstRow="1"/></a:tbl></p:spTree></p:cSld></p:sld>"#
+            )
+        };
+        let pkg = |s: String| package(&[("[Content_Types].xml", ct), ("_rels/.rels", rels), ("ppt/slides/slide1.xml", s.as_bytes())]);
+        let before = pkg(slide(r#"rtl="1" "#, 4));
+        let r = compare(&before, &pkg(slide(r#"rtl="1" "#, 7))).unwrap();
+        assert_eq!(r["lossless"], true, "a renumbered shape id is no loss: {r}");
+        let r = compare(&before, &pkg(slide("", 4))).unwrap();
+        assert_eq!(r["lossless"], false, "{r}");
+        assert!(r["problems"].to_string().contains(r#"tblPr@rtl=\"1\" 1->0"#), "{r}");
+    }
+
     #[test]
     fn what_a_save_leaves_out_that_means_nothing_is_not_a_loss() {
         let ct: &[u8] = br#"<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="xml" ContentType="application/xml"/></Types>"#;
@@ -565,3 +612,4 @@ mod tests {
         assert!(!r["problems"].to_string().contains(".rels"), "a relationships part is not reported on its own: {r}");
     }
 }
+
