@@ -14,19 +14,6 @@ fn cancelled_task() -> std::sync::Arc<Task> {
 }
 
 #[test]
-fn a_cancelled_build_adds_no_deck() {
-    let mut s = Session::with_new();
-    let slides: Vec<_> = (0..20).map(|i| json!({"layout": "bullets", "title": format!("S{i}")})).collect();
-    let r = scope(cancelled_task(), || s.execute("deck.build", &json!({"slides": slides})));
-    assert!(r.unwrap_err().to_string().contains("cancelled"));
-    assert_eq!(s.documents().len(), 1, "no half-built deck");
-    // Uncancelled it builds, reporting progress.
-    let t = Task::new();
-    scope(t.clone(), || s.execute("deck.build", &json!({"slides": [{"title": "a"}, {"title": "b"}]}))).unwrap();
-    assert_eq!(t.progress(), (1, 2));
-}
-
-#[test]
 fn cancelled_exports_write_nothing_past_their_safe_point() {
     let mut s = Session::new();
     crate::sample::open_sample(&mut s).unwrap();

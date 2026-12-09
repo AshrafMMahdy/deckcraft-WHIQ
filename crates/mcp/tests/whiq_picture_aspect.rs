@@ -25,7 +25,8 @@ fn bx(server: &mut Server, id: u64) -> [f64; 4] {
 }
 
 fn setup() -> (Server, String) {
-    let dir = std::env::temp_dir().join(format!("dc-whiq-aspect-{}", std::process::id()));
+    // One folder per test: the tests run in parallel, and one rewriting the picture while another reads it failed the reader.
+    let dir = std::env::temp_dir().join(format!("dc-whiq-aspect-{}-{:?}", std::process::id(), std::thread::current().id()));
     std::fs::create_dir_all(&dir).unwrap();
     let pic = dir.join("wide.png");
     std::fs::write(&pic, PNG).unwrap();

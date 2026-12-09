@@ -6,8 +6,9 @@ Usage:
     python3 tests/mcp-contract/smoke.py [path/to/deckcraft-cli] [--keep]
 
 Starts `deckcraft-cli mcp` confined to a scratch folder, speaks MCP over stdio and checks the
-contract end to end: handshake, annotations, a nine-layout deck with notes and overlays built in
-one call, theme adoption from a .potx, PNG / PDF / outline export, a lossless in-place edit,
+contract end to end: handshake, annotations, a deck made PowerPoint's way in one batch (slides on
+layouts, a table, a chart, a picture with overlays, notes), a deck from a .potx, PNG / PDF /
+outline export, a lossless in-place edit,
 OLD_ renames, a job, a structured error and server_status. Prints one line per step and exits
 non-zero on the first failure. Standard library only.
 """
@@ -95,7 +96,7 @@ def main():
     try:
         tools = m.request("tools/list", {})["result"]["tools"]
         names = {t["name"] for t in tools}
-        for n in ["build_deck", "add_overlays", "adopt_template", "server_status", "job_status", "export", "save_presentation"]:
+        for n in ["batch", "add_overlays", "adopt_template", "server_status", "job_status", "export", "save_presentation"]:
             assert n in names, n
         ro = {t["name"] for t in tools if t["annotations"]["readOnlyHint"]}
         assert "save_presentation" not in ro and "inspect_document" in ro
@@ -103,39 +104,44 @@ def main():
         step(f"handshake, {len(tools)} tools with annotations")
 
         photo = make_png(m, folder, "site-plan.png")
-        deck = {
-            "title": "Site Logistics Review",
-            "subtitle": "Pilot week 3",
-            "theme": "corporate",
-            "slides": [
-                {"layout": "bullets", "title": "Summary", "paragraphs": ["Where we are."], "bullets": ["**Scope** agreed", "  Phase 2 next", "Risks tracked"], "notes": "Open with the summary."},
-                {"layout": "two-column", "title": "Options", "left": ["Option A", "Cheaper"], "right": ["Option B", "Faster"], "notes": "Compare."},
-                {"layout": "table", "title": "Register", "table": [["ID", "Item", "Owner"]] + [[f"R-{i:03}", f"Item {i}", "Site"] for i in range(40)], "notes": "Long register: pages."},
-                {"layout": "callout", "title": "Key message", "text": "Deliver phase 1 by March.", "notes": "Pause here."},
-                {"layout": "kpi", "title": "Numbers", "kpis": [{"label": "Progress", "value": "62%"}, {"label": "Spend", "value": "$4.2M"}, {"label": "Days", "value": "118"}], "notes": "Three numbers."},
-                {"layout": "section", "title": "Part two", "notes": "Section break."},
-                {"layout": "quote", "title": "Client", "quote": "Safety first, then speed.", "attribution": "Site director", "notes": "Quote."},
-                {"layout": "chart", "title": "Monthly output", "chart": {"kind": "bar", "categories": ["Jan", "Feb", "Mar"], "series": [{"name": "Plan", "values": [10, 20, 30]}, {"name": "Actual", "values": [8, 22, 27]}]}, "notes": "Chart."},
-                {"layout": "image", "title": "Site plan", "image": {"path": "site-plan.png", "position": "full", "caption": "North at top"}, "notes": "Overlays.",
-                 "overlays": [
-                     {"kind": "rect", "x": 10, "y": 10, "w": 25, "h": 20, "color": "#2B6CB0", "label": "Storage"},
-                     {"kind": "ellipse", "x": 55, "y": 15, "w": 30, "h": 40, "color": "#C53030", "dashed": True, "label": "Crane radius"},
-                     {"kind": "line", "x": 5, "y": 90, "w": 95, "h": 60, "color": "#2F855A", "arrow": "both"},
-                     {"kind": "path", "points": "5,50 20,45 35,55 50,48", "color": "#B7791F", "arrow": "end", "label": "Haul road"},
-                     {"kind": "path", "points": [[60, 70], [80, 65], [90, 85], [65, 90]], "color": "#6B46C1", "filled": True, "label": "Compound"},
-                     {"kind": "text", "x": 40, "y": 92, "w": 30, "h": 6, "color": "#1A202C", "label": "Gate 1"}]},
-                {"layout": "image", "title": "Side picture", "image": {"path": "site-plan.png", "position": "right"}, "bullets": ["Text beside the picture"], "notes": "Right image."},
-            ],
-            "path": "review.pptx",
-        }
-        r = m.ok("build_deck", deck)
-        assert r["slides"] >= 12, r
+        # A deck made PowerPoint's way in one batch: new slides on layouts with the text in their own boxes, the inserts, notes.
+        area = [60, 144, 840, 343]
+        register = [["ID", "Item", "Owner"]] + [[f"R-{i:03}", f"Item {i}", "Site"] for i in range(12)]
+        cmds = [
+            {"command": "slide.new", "params": {"layout": "title", "title": "Site Logistics Review", "body": "Pilot week 3"}},
+            {"command": "slide.new", "params": {"layout": "titleAndContent", "title": "Summary", "body": "Scope agreed\n\tPhase 2 next\nRisks tracked"}},
+            {"command": "slide.notes", "params": {"text": "Open with the summary."}},
+            {"command": "slide.new", "params": {"layout": "twoContent", "title": "Options", "body": "Option A\nCheaper"}},
+            {"command": "slide.notes", "params": {"text": "Compare."}},
+            {"command": "slide.new", "params": {"layout": "titleOnly", "title": "Register"}},
+            {"command": "insert.table", "params": {"rows": len(register), "cols": 3, "data": register, "rect": area}},
+            {"command": "slide.notes", "params": {"text": "The register."}},
+            {"command": "slide.new", "params": {"layout": "sectionHeader", "title": "Part two"}},
+            {"command": "slide.notes", "params": {"text": "Section break."}},
+            {"command": "slide.new", "params": {"layout": "titleOnly", "title": "Monthly output"}},
+            {"command": "insert.chart", "params": {"type": "bar", "categories": ["Jan", "Feb", "Mar"], "series": [{"name": "Plan", "values": [10, 20, 30]}, {"name": "Actual", "values": [8, 22, 27]}], "rect": area}},
+            {"command": "slide.notes", "params": {"text": "Chart."}},
+            {"command": "slide.new", "params": {"layout": "titleOnly", "title": "Site plan"}},
+            {"command": "insert.picture", "params": {"path": "site-plan.png", "rect": [224, 144, 512, 288]}},
+            {"command": "slide.notes", "params": {"text": "Overlays."}},
+        ]
+        m.ok("new_presentation", {"theme": "Harbor", "blank": True})
+        m.ok("batch", {"commands": cmds})
         doc = m.ok("inspect_document")
-        # Table continuation pages ("Register (2/3)") carry no notes of their own.
-        cont = lambda t: t.endswith(")") and "/" in t and not t.rsplit("(", 1)[-1].startswith("1/")
-        without_notes = [s["index"] for s in doc["slides"] if s["index"] > 0 and not s.get("notes") and not cont(s["title"])]
+        image_slide = next(s["index"] for s in doc["slides"] if s.get("title") == "Site plan")
+        m.ok("go_to_slide", {"index": image_slide})
+        m.ok("add_overlays", {"overlays": [
+            {"kind": "rect", "x": 10, "y": 10, "w": 25, "h": 20, "color": "#2B6CB0", "label": "Storage"},
+            {"kind": "ellipse", "x": 55, "y": 15, "w": 30, "h": 40, "color": "#C53030", "dashed": True, "label": "Crane radius"},
+            {"kind": "line", "x": 5, "y": 90, "w": 95, "h": 60, "color": "#2F855A", "arrow": "both"},
+            {"kind": "path", "points": "5,50 20,45 35,55 50,48", "color": "#B7791F", "arrow": "end", "label": "Haul road"},
+            {"kind": "path", "points": [[60, 70], [80, 65], [90, 85], [65, 90]], "color": "#6B46C1", "filled": True, "label": "Compound"},
+            {"kind": "text", "x": 40, "y": 92, "w": 30, "h": 6, "color": "#1A202C", "label": "Gate 1"}]})
+        m.ok("save_presentation", {"path": "review.pptx"})
+        doc = m.ok("inspect_document")
+        without_notes = [s["index"] for s in doc["slides"] if s["index"] > 0 and not s.get("notes")]
         assert not without_notes, without_notes
-        step(f"build_deck: {r['slides']} slides, nine layouts, notes on every content slide")
+        step(f"a deck made PowerPoint's way in one batch: {len(doc['slides'])} slides, notes on every content slide")
 
         # Every zip is closed after reading: Windows refuses to rename a file another process holds open (the in-place save below
         # keeps the previous file as OLD_review.pptx).
@@ -145,7 +151,6 @@ def main():
             assert needle in xml, needle
         step("overlays: dashed, arrowed, freeform and filled shapes in the pptx")
 
-        image_slide = next(s["index"] for s in doc["slides"] if s.get("title") == "Site plan")
         out = os.path.join(folder, "overlay.png")
         m.ok("render_slide", {"slide": image_slide, "path": out, "scale": 1})
         step(f"overlay regression slide rendered to {out}")
@@ -154,9 +159,13 @@ def main():
         with zipfile.ZipFile(os.path.join(folder, "template.potx")) as zt:
             ct = zt.read("[Content_Types].xml").decode()
         assert "presentationml.template.main+xml" in ct, ct
-        r = m.ok("build_deck", {"template": "template.potx", "title": "From the template", "slides": [{"layout": "bullets", "title": "Hello", "bullets": ["one"], "notes": "n"}], "path": "from-template.pptx"})
-        assert r["template"] is True, r
-        step(".potx saved with the template content type; a deck built from it")
+        m.ok("open_presentation", {"path": "template.potx"})
+        m.ok("add_slide", {"layout": "titleAndContent", "title": "From the template", "body": "one"})
+        m.ok("save_presentation", {"path": "from-template.pptx"})
+        with zipfile.ZipFile(os.path.join(folder, "from-template.pptx")) as zp:
+            ct = zp.read("[Content_Types].xml").decode()
+        assert "presentationml.presentation.main+xml" in ct and "template.main+xml" not in ct, ct
+        step(".potx saved with the template content type; a deck made from it, saved as a presentation")
 
         m.ok("export", {"path": "slide.png", "scale": 0.5})
         m.ok("export", {"path": "deck.pdf"})

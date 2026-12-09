@@ -1,7 +1,7 @@
-//! WHIQ deck work over MCP, against the built binary: build_deck's nine layouts with notes, table
-//! auto-paging, the overlay vocabulary (with a regression deck rendered to PNG), theme adoption
-//! from a company template with its masters and layouts, `.potx`, export, and in-place editing
-//! that keeps media, animations, embedded fonts and unmodelled parts.
+//! WHIQ deck work over MCP, against the built binary: decks made PowerPoint's way (a new slide on a
+//! layout, the inserts, in one batch), the overlay vocabulary (with a regression slide rendered to
+//! PNG), a deck from a company template with its masters and layouts, `.potx`, export, and in-place
+//! editing that keeps media, animations, embedded fonts and unmodelled parts.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 mod common;
@@ -9,7 +9,7 @@ mod common;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
-use common::{Mcp, png_size, scratch, zip_bytes, zip_names, zip_text};
+use common::{Mcp, native_deck, png_size, scratch, zip_bytes, zip_names, zip_text};
 use serde_json::{Value, json};
 
 fn start(dir: &Path) -> Mcp {
@@ -34,139 +34,6 @@ fn shapes(m: &mut Mcp, index: usize) -> Vec<Value> {
     m.ok("inspect_slide", json!({"index": index}))["shapes"].as_array().unwrap().clone()
 }
 
-fn named<'a>(shapes: &'a [Value], name: &str) -> Vec<&'a Value> {
-    shapes.iter().filter(|s| s["name"].as_str().is_some_and(|n| n.starts_with(name))).collect()
-}
-
-fn nine_layouts() -> Value {
-    json!({
-        "title": "Site Logistics Review",
-        "subtitle": "Week 3",
-        "notes": "Title notes",
-        "slides": [
-            {"layout": "bullets", "title": "Summary", "paragraphs": ["Where we are."], "bullets": ["**Scope** agreed", "  phase 2 *next*", "Risks `R-12`"], "notes": "n-bullets"},
-            {"layout": "two-column", "title": "Options", "left": {"heading": "A", "bullets": ["cheap", "slow"]}, "right": ["fast", "dear"], "notes": "n-two"},
-            {"layout": "table", "title": "Register", "table": [["ID", "Item", "Owner"], ["R-1", "Crane", "Site"], ["R-2", "Gate", "Ops"]], "notes": "n-table"},
-            {"layout": "callout", "title": "Key message", "text": "Deliver phase 1 by March.", "bullets": ["because"], "notes": "n-callout"},
-            {"layout": "kpi", "title": "Numbers", "bullets": ["Progress: 62%", "Spend: $4.2M", "Days left: 118"], "notes": "n-kpi"},
-            {"layout": "section", "title": "Part two", "notes": "n-section"},
-            {"layout": "quote", "title": "Client", "quote": "Safety first, then speed.", "attribution": "Site director", "notes": "n-quote"},
-            {"layout": "chart", "title": "Output", "table": [["Month", "Plan", "Actual"], ["Jan", "10", "8"], ["Feb", "20", "22"], ["Mar", "30", "27"]], "notes": "n-chart"},
-            {"layout": "image", "title": "Plan", "image": {"path": "pic.png", "position": "full", "caption": "North up"}, "notes": "n-image"},
-            {"layout": "image", "title": "Left", "image": {"path": "pic.png", "position": "left"}, "bullets": ["beside"], "notes": "n-left"},
-            {"layout": "image", "title": "Right", "image": {"path": "pic.png", "position": "right"}, "bullets": ["beside"], "notes": "n-right"},
-            {"layout": "bullets", "title": "With logo", "image": {"path": "pic.png", "position": "logo"}, "bullets": ["logo top right"], "notes": "n-logo"},
-            {"layout": "Two Columns", "title": "Forgiving name", "bullets": ["a", "b", "c", "d"], "notes": "n-forgiving"}
-        ],
-        "path": "nine.pptx"
-    })
-}
-
-#[test]
-fn the_nine_layouts_each_with_speaker_notes() {
-    let dir = scratch("nine");
-    let mut m = start(&dir);
-    picture(&mut m, &dir, "pic.png");
-    let r = m.ok("build_deck", nine_layouts());
-    assert_eq!(r["slides"], 14, "{r}");
-    assert!(r["warnings"].as_array().unwrap().is_empty(), "{r}");
-    let s = slides(&mut m);
-    let notes: Vec<&str> = s.iter().map(|x| x["notes"].as_str().unwrap()).collect();
-    assert_eq!(notes[0], "Title notes");
-    for (i, want) in [
-        "n-bullets",
-        "n-two",
-        "n-table",
-        "n-callout",
-        "n-kpi",
-        "n-section",
-        "n-quote",
-        "n-chart",
-        "n-image",
-        "n-left",
-        "n-right",
-        "n-logo",
-        "n-forgiving",
-    ]
-    .iter()
-    .enumerate()
-    {
-        assert_eq!(notes[i + 1], *want, "slide {}", i + 1);
-    }
-    let titles: Vec<&str> = s.iter().map(|x| x["title"].as_str().unwrap()).collect();
-    assert_eq!(titles[1], "Summary", "titles are title placeholders: {titles:?}");
-
-    // Each layout drew its own shapes, where the platform puts them (points on 960 × 540).
-    let sh = shapes(&mut m, 1);
-    let bullets = named(&sh, "Bullets")[0];
-    assert!(bullets["text"].as_str().unwrap().contains("Scope agreed"), "markdown markers removed: {bullets}");
-    assert_eq!(named(&shapes(&mut m, 2), "Left Column").len() + named(&shapes(&mut m, 2), "Right Column").len(), 2);
-    assert!(named(&shapes(&mut m, 2), "Left Column")[0]["text"].as_str().unwrap().starts_with('A'));
-    assert_eq!(shapes(&mut m, 3).iter().filter(|x| x["kind"] == "table").count(), 1);
-    assert!(named(&shapes(&mut m, 4), "Callout").iter().any(|x| x["text"] == "Deliver phase 1 by March."));
-    let kpi = shapes(&mut m, 5);
-    assert_eq!(named(&kpi, "KPI Card").len(), 3);
-    let values: Vec<&str> = named(&kpi, "KPI Value").iter().map(|x| x["text"].as_str().unwrap()).collect();
-    assert_eq!(values, ["62%", "$4.2M", "118"]);
-    let quote = shapes(&mut m, 7).into_iter().find(|x| x["name"] == "Quote").unwrap();
-    assert!(quote["text"].as_str().unwrap().contains("— Site director"), "{quote}");
-    let chart = shapes(&mut m, 8).into_iter().find(|x| x["kind"] == "chart").unwrap();
-    assert_eq!(chart["chart"]["series"].as_array().unwrap().len(), 2, "{chart}");
-    assert_eq!(chart["chart"]["categories"], json!(["Jan", "Feb", "Mar"]));
-    let pics = |m: &mut Mcp, i: usize| shapes(m, i).into_iter().filter(|x| x["kind"] == "picture" && x["name"] != "Logo").collect::<Vec<_>>();
-    let full = &pics(&mut m, 9)[0]["box"];
-    assert!((full[0].as_f64().unwrap() - 43.2).abs() < 0.5 && (full[2].as_f64().unwrap() - 873.6).abs() < 0.5, "{full}");
-    let left = &pics(&mut m, 10)[0]["box"];
-    let right = &pics(&mut m, 11)[0]["box"];
-    assert!(left[0].as_f64().unwrap() < 100.0 && right[0].as_f64().unwrap() > 450.0, "{left} {right}");
-    let logo = shapes(&mut m, 12).into_iter().find(|x| x["kind"] == "picture").unwrap();
-    assert!(logo["box"][0].as_f64().unwrap() > 800.0 && logo["box"][2].as_f64().unwrap() < 100.0, "{logo}");
-    assert_eq!(named(&shapes(&mut m, 13), "Left Column").len(), 1, "`Two Columns` is two-column");
-
-    // In the file: every slide has its notes part and a slide number field.
-    let file = dir.join("nine.pptx");
-    let names = zip_names(&file);
-    for i in 1..=14 {
-        assert!(names.contains(&format!("ppt/notesSlides/notesSlide{i}.xml")), "notes part {i}");
-    }
-    assert!(zip_text(&file, "ppt/slides/slide2.xml").contains("type=\"slidenum\""));
-    // It opens again with the same content.
-    m.ok("open_presentation", json!({"path": "nine.pptx"}));
-    let again = slides(&mut m);
-    assert_eq!(again.len(), 14);
-    assert_eq!(again[8]["notes"], "n-chart");
-    // Arabic slides are right-to-left in the file.
-    m.ok("build_deck", json!({"slides": [{"layout": "bullets", "title": "ملخص", "bullets": ["بند أول"]}], "path": "ar.pptx"}));
-    let xml = zip_text(&dir.join("ar.pptx"), "ppt/slides/slide1.xml");
-    assert!(xml.contains("rtl=\"1\"") && xml.contains("algn=\"r\""), "{xml}");
-}
-
-#[test]
-fn a_long_table_pages_over_slides_with_its_header() {
-    let dir = scratch("paging");
-    let mut m = start(&dir);
-    let mut rows = vec![json!(["ID", "Description", "Owner"])];
-    rows.extend((0..60).map(|i| json!([format!("R-{i:03}"), format!("Risk item number {i}"), "Site team"])));
-    let r = m.ok("build_deck", json!({"slides": [{"layout": "table", "title": "Risk register", "table": rows, "notes": "the register"}]}));
-    let n = r["slides"].as_u64().unwrap() as usize;
-    assert!(n >= 3, "60 rows need several slides: {r}");
-    let s = slides(&mut m);
-    assert_eq!(s[0]["title"], format!("Risk register (1/{n})"));
-    assert_eq!(s[0]["notes"], "the register");
-    let mut seen = 0;
-    for i in 0..n {
-        let t = shapes(&mut m, i).into_iter().find(|x| x["kind"] == "table").unwrap();
-        let cells = t["table"]["cells"].as_array().unwrap();
-        assert_eq!(cells[0], json!(["ID", "Description", "Owner"]), "header repeated on page {i}");
-        seen += cells.len() - 1;
-        let b = &t["box"];
-        assert!(b[1].as_f64().unwrap() + b[3].as_f64().unwrap() <= 540.0, "page {i} fits the slide: {b}");
-    }
-    assert_eq!(seen, 60, "every row once");
-    // A fixed page size.
-    let r = m.ok("build_deck", json!({"slides": [{"layout": "table", "title": "T", "table": rows, "rowsPerSlide": 20}]}));
-    assert_eq!(r["slides"], 3);
-}
 
 /// Mean colour of the pixels within `r` of (x, y).
 fn around(img: &image::RgbaImage, x: f64, y: f64, r: i64) -> Vec<[u8; 3]> {
@@ -183,30 +50,31 @@ fn around(img: &image::RgbaImage, x: f64, y: f64, r: i64) -> Vec<[u8; 3]> {
     v
 }
 
-fn overlay_deck() -> Value {
-    json!({"titleSlide": false, "slides": [{
-        "layout": "image", "title": "Overlay regression", "image": {"path": "plain.png"}, "notes": "overlays",
-        "overlays": [
-            {"kind": "rect", "x": 10, "y": 10, "w": 25, "h": 20, "color": "#2B6CB0", "label": "Storage"},
-            {"kind": "ellipse", "x": 55, "y": 15, "w": 30, "h": 40, "color": "#C53030", "dashed": true, "label": "Crane radius"},
-            {"kind": "line", "x": 5, "y": 90, "w": 95, "h": 60, "color": "#2F855A", "arrow": "both"},
-            {"kind": "path", "points": "5,50 20,45 35,55 50,48", "color": "#DD6B20", "arrow": "end", "label": "Haul road"},
-            {"kind": "path", "points": [[60, 70], [80, 65], [90, 85], [65, 90]], "color": "#6B46C1", "filled": true, "label": "Compound"},
-            {"kind": "text", "x": 40, "y": 92, "w": 30, "h": 6, "color": "#1A202C", "label": "Gate 1"}
-        ]
-    }], "path": "overlays.pptx"})
+/// Every mark kind, solid and dashed, arrowed, open and filled, labelled.
+fn overlay_marks() -> Value {
+    json!([
+        {"kind": "rect", "x": 10, "y": 10, "w": 25, "h": 20, "color": "#2B6CB0", "label": "Storage"},
+        {"kind": "ellipse", "x": 55, "y": 15, "w": 30, "h": 40, "color": "#C53030", "dashed": true, "label": "Crane radius"},
+        {"kind": "line", "x": 5, "y": 90, "w": 95, "h": 60, "color": "#2F855A", "arrow": "both"},
+        {"kind": "path", "points": "5,50 20,45 35,55 50,48", "color": "#DD6B20", "arrow": "end", "label": "Haul road"},
+        {"kind": "path", "points": [[60, 70], [80, 65], [90, 85], [65, 90]], "color": "#6B46C1", "filled": true, "label": "Compound"},
+        {"kind": "text", "x": 40, "y": 92, "w": 30, "h": 6, "color": "#1A202C", "label": "Gate 1"}
+    ])
 }
 
-/// The overlay regression deck: every mark kind, solid and dashed, arrowed, open and filled,
-/// labelled, rendered to PNG and probed where each mark must be: in percent of the visible
-/// picture (a 16:9 picture letterboxed in the 873.6 × 288 slot: 224, 122.4, 512 × 288).
+/// The overlay regression slide: every mark kind on a 16:9 picture placed at 224, 122.4, 512 × 288,
+/// rendered to PNG and probed where each mark must be, in percent of the picture.
 #[test]
 fn overlay_regression_deck_renders_every_mark() {
     let dir = scratch("overlays");
     let mut m = start(&dir);
     picture(&mut m, &dir, "plain.png");
-    let r = m.ok("build_deck", overlay_deck());
+    m.ok("new_presentation", json!({"blank": true}));
+    m.ok("add_slide", json!({"layout": "blank"}));
+    let id = m.ok("insert_picture", json!({"path": "plain.png", "x": 224, "y": 122.4, "w": 512, "h": 288}))["id"].clone();
+    let r = m.ok("add_overlays", json!({"id": id, "overlays": overlay_marks()}));
     assert!(r["warnings"].as_array().unwrap().is_empty(), "{r}");
+    m.ok("save_presentation", json!({"path": "overlays.pptx"}));
     let png = dir.join("overlay-regression.png");
     m.ok("render_slide", json!({"slide": 0, "scale": 1, "path": png.to_str().unwrap()}));
     let bytes = std::fs::read(&png).unwrap();
@@ -260,83 +128,6 @@ fn overlay_regression_deck_renders_every_mark() {
     assert_eq!(sh.iter().filter(|s| s["name"].as_str().unwrap().starts_with("Overlay")).count(), 6 + 4, "6 marks, 4 labels");
 }
 
-/// A drawing with the Polaris scan's aspect (4967 × 3509), letterboxed in a full-width slot.
-fn drawing(dir: &Path) -> PathBuf {
-    let p = dir.join("drawing.png");
-    image::RgbImage::from_pixel(1415, 1000, image::Rgb([250, 250, 245])).save(&p).unwrap();
-    p
-}
-
-fn boxed(shapes: &[Value], name: &str) -> [f64; 4] {
-    let s = shapes.iter().find(|s| s["name"] == name).unwrap_or_else(|| panic!("no {name}"));
-    let b = s["box"].as_array().unwrap();
-    [0, 1, 2, 3].map(|k| b[k].as_f64().unwrap())
-}
-
-fn assert_box(got: [f64; 4], want: [f64; 4], what: &str) {
-    assert!(got.iter().zip(want).all(|(g, w)| (g - w).abs() < 0.05), "{what}: {got:?}, expected {want:?}");
-}
-
-/// D1: build_deck draws overlays in percent of the visible picture, not of its slot, when the
-/// picture is letterboxed; `relativeTo: box` at slide, image or overlay level keeps the slot.
-#[test]
-fn build_deck_overlays_land_on_the_visible_picture_of_a_letterboxed_drawing() {
-    let dir = scratch("overlay-letterbox");
-    let mut m = start(&dir);
-    drawing(&dir);
-    let marks = || {
-        json!([
-            {"kind": "rect", "x": 10, "y": 10, "w": 20, "h": 20, "label": "TP-001"},
-            {"kind": "rect", "x": 10, "y": 10, "w": 20, "h": 20, "label": "Slot", "relativeTo": "box"}
-        ])
-    };
-    let r = m.ok("build_deck", json!({"titleSlide": false, "slides": [
-        {"layout": "image", "title": "Default", "image": {"path": "drawing.png", "position": "full"}, "overlays": marks()},
-        {"layout": "image", "title": "Slide box", "relativeTo": "box", "image": {"path": "drawing.png", "position": "full"}, "overlays": marks()},
-        {"layout": "image", "title": "Image box", "image": {"path": "drawing.png", "position": "full", "relativeTo": "box"}, "overlays": marks()},
-        {"layout": "image", "title": "Slide box, image image", "relativeTo": "box", "image": {"path": "drawing.png", "relativeTo": "image"}, "overlays": marks()}
-    ]}));
-    assert!(r["warnings"].as_array().unwrap().is_empty(), "{r}");
-    // Slot 43.2, 122.4, 873.6 × 288; the drawing (1.415:1) inside it: 276.24, 122.4, 407.52 × 288.
-    let slot = [43.2 + 87.36, 122.4 + 28.8, 174.72, 57.6];
-    let visible = [276.24 + 40.752, 122.4 + 28.8, 81.504, 57.6];
-    for (k, first) in [(0, visible), (1, slot), (2, slot), (3, visible)] {
-        let sh = shapes(&mut m, k);
-        assert_box(boxed(&sh, "Picture"), [43.2, 122.4, 873.6, 288.0], "the picture keeps its slot");
-        assert_box(boxed(&sh, "Overlay: TP-001"), first, &format!("slide {k}"));
-        assert_box(boxed(&sh, "Overlay: Slot"), slot, &format!("slide {k}: the mark's own relativeTo"));
-    }
-}
-
-/// D2: add_overlays {relativeTo: image} on a letterboxed drawing measures the visible picture:
-/// every mark keeps its width (it used to collapse to a point at the picture's left edge).
-#[test]
-fn add_overlays_relative_to_the_image_keeps_each_mark_on_the_drawing() {
-    let dir = scratch("overlay-image");
-    let mut m = start(&dir);
-    drawing(&dir);
-    m.ok("build_deck", json!({"titleSlide": false, "slides": [{"layout": "image", "title": "Plan", "image": {"path": "drawing.png"}}]}));
-    let sh = shapes(&mut m, 0);
-    let id = sh.iter().find(|s| s["name"] == "Picture").unwrap()["id"].as_u64().unwrap();
-    m.ok(
-        "add_overlays",
-        json!({"id": id, "relativeTo": "image", "overlays": [
-            {"kind": "rect", "x": 0, "y": 0, "w": 100, "h": 100, "label": "Whole"},
-            {"kind": "rect", "x": 8, "y": 12, "w": 22, "h": 14, "label": "TP-001 Storage compound"},
-            {"kind": "line", "x": 5, "y": 85, "w": 92, "h": 85, "label": "Haul road"}
-        ]}),
-    );
-    let sh = shapes(&mut m, 0);
-    let (ix, iy, iw, ih) = (276.24, 122.4, 407.52, 288.0);
-    assert_box(boxed(&sh, "Overlay: Whole"), [ix, iy, iw, ih], "the whole drawing");
-    assert_box(boxed(&sh, "Overlay: TP-001 Storage compound"), [ix + 0.08 * iw, iy + 0.12 * ih, 0.22 * iw, 0.14 * ih], "a compound");
-    let line = boxed(&sh, "Overlay Line: Haul road");
-    assert_box(line, [ix + 0.05 * iw, iy + 0.85 * ih, 0.87 * iw, 0.0], "a haul road");
-    // The default stays the picture box.
-    m.ok("add_overlays", json!({"id": id, "overlays": [{"kind": "rect", "x": 0, "y": 0, "w": 100, "h": 100, "label": "Box"}]}));
-    assert_box(boxed(&shapes(&mut m, 0), "Overlay: Box"), [43.2, 122.4, 873.6, 288.0], "relativeTo box by default");
-}
-
 /// The same vocabulary on a picture already on a slide (in place), from the platform's table rows.
 #[test]
 fn overlays_go_on_an_existing_picture_from_the_platform_table() {
@@ -369,14 +160,17 @@ fn overlays_go_on_an_existing_picture_from_the_platform_table() {
 }
 
 /// A company template: its theme (colours, fonts), masters with their logo and decorations, and
-/// its layouts, so a deck built from it looks like it; `.potx` saved with the template type.
+/// its layouts, so a deck made from it the PowerPoint way (open the template, new slides on its
+/// layouts, save as a presentation) looks like it; `.potx` saved with the template type.
 #[test]
 fn a_deck_built_from_a_company_template_takes_its_theme_masters_and_layouts() {
     let dir = scratch("template");
     let mut m = start(&dir);
     let logo = picture(&mut m, &dir, "logo.png");
     // The company's template: own palette and fonts, a logo on the master, renamed layouts.
-    m.ok("build_deck", json!({"titleSlide": false, "theme": {"accent": "#C0392B", "accent2": "#27AE60", "heading": "#2C3E50", "fontHead": "Merriweather", "fontBody": "Lato"}, "slides": [{"layout": "bullets", "title": "x", "bullets": ["y"]}]}));
+    m.ok("new_presentation", json!({}));
+    m.ok("run_command", json!({"command": "design.colors", "params": {"colors": {"accent1": "#C0392B", "accent2": "#27AE60", "dk2": "#2C3E50"}}}));
+    m.ok("run_command", json!({"command": "design.fonts", "params": {"major": "Merriweather", "minor": "Lato"}}));
     m.ok("run_command", json!({"command": "view.slideMaster", "params": {"master": 0}}));
     m.ok("insert_picture", json!({"path": logo.to_str().unwrap(), "x": 840, "y": 20, "w": 100, "h": 56}));
     m.ok("run_command", json!({"command": "master.renameLayout", "params": {"name": "ACME Title", "master": 0, "layout": 0}}));
@@ -389,16 +183,11 @@ fn a_deck_built_from_a_company_template_takes_its_theme_masters_and_layouts() {
     assert!(master_xml.contains("<p:pic>"), "the logo is on the template's master");
     let tdoc = m.ok("inspect_document", json!({}));
 
-    // A deck built from it.
-    let r = m.ok(
-        "build_deck",
-        json!({"template": "acme.potx", "title": "Quarterly", "subtitle": "ACME", "slides": [
-        {"layout": "bullets", "title": "Agenda", "bullets": ["one", "two"], "notes": "n"},
-        {"layout": "section", "title": "Part 2"},
-        {"layout": "kpi", "title": "KPIs", "kpis": [{"label": "A", "value": "1"}, {"label": "B", "value": "2"}]}
-    ], "path": "quarterly.pptx"}),
-    );
-    assert_eq!(r["template"], true, "{r}");
+    // A deck made from it: the template opened, slides added on its layouts, saved as a presentation.
+    m.ok("open_presentation", json!({"path": "acme.potx"}));
+    m.ok("add_slide", json!({"layout": "titleAndContent", "title": "Agenda", "body": "one\ntwo"}));
+    m.ok("add_slide", json!({"layout": "sectionHeader", "title": "Part 2"}));
+    m.ok("save_presentation", json!({"path": "quarterly.pptx"}));
     let doc = m.ok("inspect_document", json!({}));
     assert_eq!(doc["theme"], tdoc["theme"]);
     assert_eq!(doc["fonts"]["major"], "Merriweather");
@@ -407,10 +196,12 @@ fn a_deck_built_from_a_company_template_takes_its_theme_masters_and_layouts() {
     assert_eq!(lnames(&doc), lnames(&tdoc), "the template's layouts");
     assert!(lnames(&doc).contains(&"ACME Title".to_string()));
     let out = dir.join("quarterly.pptx");
+    let ct = zip_text(&out, "[Content_Types].xml");
+    assert!(ct.contains("presentationml.presentation.main+xml") && !ct.contains("template.main+xml"), "saved as a presentation: {ct}");
     let theme = zip_text(&out, "ppt/theme/theme1.xml");
     assert!(theme.contains("C0392B") && theme.contains("Merriweather"), "palette and fonts");
     assert!(zip_text(&out, "ppt/slideMasters/slideMaster1.xml").contains("<p:pic>"), "the master's logo comes along");
-    // Titles sit in the template's own placeholders (no position of ours), on its title layout.
+    // Titles sit in the template's own placeholders, on its title layout.
     let s1 = zip_text(&out, "ppt/slides/slide1.xml");
     assert!(s1.contains("type=\"ctrTitle\"") || s1.contains("type=\"title\""), "{s1}");
     let rels = zip_text(&out, "ppt/slides/_rels/slide1.xml.rels");
@@ -436,7 +227,7 @@ fn a_deck_built_from_a_company_template_takes_its_theme_masters_and_layouts() {
 fn export_png_at_a_scale_pdf_and_outline() {
     let dir = scratch("export");
     let mut m = start(&dir);
-    m.ok("build_deck", json!({"title": "Exported", "slides": [{"layout": "bullets", "title": "First point", "bullets": ["a"]}, {"layout": "quote", "title": "Q", "quote": "q"}]}));
+    native_deck(&mut m, Some("Exported"), &[json!({"title": "First point", "bullets": ["a"]}), json!({"title": "Q", "bullets": ["q"]})], None);
     m.ok("export", json!({"path": "half.png", "slide": 0, "scale": 0.5}));
     assert_eq!(png_size(&std::fs::read(dir.join("half.png")).unwrap()), (480, 270));
     m.ok("export", json!({"path": "double.png", "slide": 1, "scale": 2}));
@@ -569,11 +360,11 @@ fn editing_in_place_keeps_media_animations_fonts_and_unknown_parts() {
 fn fifty_slides() -> Vec<Value> {
     (0..50)
         .map(|k| match k % 5 {
-            0 => json!({"layout": "bullets", "title": format!("Point {k}"), "bullets": ["first", "  second"], "notes": format!("notes {k}")}),
-            1 => json!({"layout": "table", "title": format!("Register {k}"), "table": [["ID", "Item"], [format!("R-{k}"), "Crane"]]}),
-            2 => json!({"layout": "chart", "title": format!("Output {k}"), "chart": {"kind": "bar", "categories": ["Jan", "Feb"], "series": [{"name": "Plan", "values": [k, k + 1]}]}}),
-            3 => json!({"layout": "image", "title": format!("Plan {k}"), "image": {"path": "pic.png", "position": "full"}}),
-            _ => json!({"layout": "bullets", "title": format!("مراجعة {k}"), "bullets": ["المرحلة الأولى"]}),
+            0 => json!({"title": format!("Point {k}"), "bullets": ["first", "  second"], "notes": format!("notes {k}")}),
+            1 => json!({"title": format!("Register {k}"), "table": [["ID", "Item"], [format!("R-{k}"), "Crane"]]}),
+            2 => json!({"title": format!("Output {k}"), "chart": {"type": "bar", "categories": ["Jan", "Feb"], "series": [{"name": "Plan", "values": [k, k + 1]}]}}),
+            3 => json!({"title": format!("Plan {k}"), "picture": "pic.png"}),
+            _ => json!({"title": format!("مراجعة {k}"), "bullets": ["المرحلة الأولى"]}),
         })
         .collect()
 }
@@ -583,9 +374,9 @@ fn render_preview_and_export_markdown_read_a_fifty_slide_deck_in_windows() {
     let dir = scratch("preview");
     let mut m = start(&dir);
     picture(&mut m, &dir, "pic.png");
-    // One call builds all 50 slides (and the title slide).
-    let built = m.ok("build_deck", json!({"title": "Big deck", "slides": fifty_slides(), "path": "big.pptx"}));
-    assert_eq!(built["slides"], 51, "{built}");
+    // One batch makes all 50 slides (and the title slide).
+    native_deck(&mut m, Some("Big deck"), &fifty_slides(), Some("big.pptx"));
+    assert_eq!(slides(&mut m).len(), 51);
     m.ok("close_presentation", json!({"discard": true}));
 
     // The tool reads the file by path (nothing open), a window at a time within the answer budget.
@@ -698,14 +489,16 @@ fn an_agent_reads_creates_edits_deletes_and_searches_a_real_deck() {
     let dir = scratch("coverage");
     let mut m = start(&dir);
     let pic = picture(&mut m, &dir, "pic.png");
-    m.ok(
-        "build_deck",
-        json!({"title": "Coverage", "path": "real.pptx", "slides": [
-            {"layout": "bullets", "title": "Scope", "bullets": ["Crane", "  Gate"], "notes": "say scope"},
-            {"layout": "table", "title": "Register", "table": [["ID", "Item"], ["R-1", "Crane"]]},
-            {"layout": "chart", "title": "Output", "chart": {"kind": "column", "categories": ["Jan", "Feb"], "series": [{"name": "Plan", "values": [1, 2]}]}},
-            {"layout": "image", "title": "Plan", "image": {"path": "pic.png", "position": "full"}}
-        ]}),
+    native_deck(
+        &mut m,
+        Some("Coverage"),
+        &[
+            json!({"title": "Scope", "bullets": ["Crane", "  Gate"], "notes": "say scope"}),
+            json!({"title": "Register", "table": [["ID", "Item"], ["R-1", "Crane"]]}),
+            json!({"title": "Output", "chart": {"type": "column", "categories": ["Jan", "Feb"], "series": [{"name": "Plan", "values": [1, 2]}]}}),
+            json!({"title": "Plan", "picture": "pic.png"}),
+        ],
+        Some("real.pptx"),
     );
     m.ok("close_presentation", json!({"discard": true}));
     m.ok("open_presentation", json!({"path": "real.pptx"}));
@@ -1020,21 +813,18 @@ fn editing_a_customer_deck_keeps_every_part_the_edit_did_not_touch() {
 
 const RT: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
 
-/// A deck DeckCraft built (title slide, a bullet slide, a chart slide, a bullet slide), copied
+/// A deck DeckCraft made (title slide, a bullet slide, a chart slide, a bullet slide), copied
 /// with `edit` applied to its parts and `extra` parts added, as another producer would write it.
 fn corpus_deck(m: &mut Mcp, dir: &Path, name: &str, edit: &dyn Fn(&str, String) -> String, extra: &[(&str, Vec<u8>)]) -> PathBuf {
-    m.ok(
-        "build_deck",
-        json!({
-            "title": "Corpus gate",
-            "slides": [
-                {"layout": "bullets", "title": "Team", "bullets": ["Design", "Build"]},
-                {"layout": "chart", "title": "Output", "table": [["Month", "Plan", "Actual"], ["Jan", "10", "8"], ["Feb", "20", "22"]]},
-                {"layout": "bullets", "title": "Object", "bullets": ["The workbook below"]}
-            ],
-            "path": "base.pptx",
-            "overwrite": true
-        }),
+    native_deck(
+        m,
+        Some("Corpus gate"),
+        &[
+            json!({"title": "Team", "bullets": ["Design", "Build"]}),
+            json!({"title": "Output", "chart": {"type": "column", "categories": ["Jan", "Feb"], "series": [{"name": "Plan", "values": [10, 20]}, {"name": "Actual", "values": [8, 22]}]}}),
+            json!({"title": "Object", "bullets": ["The workbook below"]}),
+        ],
+        Some("base.pptx"),
     );
     m.ok("close_presentation", json!({}));
     let base = dir.join("base.pptx");

@@ -320,3 +320,53 @@ pub fn plain_path(p: PathBuf) -> PathBuf {
     }
     p
 }
+
+/// A deck made PowerPoint's way in one `batch`: a blank presentation, a title slide when `title` is given, then for each spec a
+/// new slide on a layout with its text in the layout's own boxes, and a table, chart or picture inserted in the content area
+/// (the default layouts' 60, 144, 840 × 343 pt). Spec keys: `title`; `bullets` (two spaces in front = one level down);
+/// `table` [[cells]]; `chart` {type, categories, series}; `picture` (a path); `notes`. Saved to `path` when given.
+#[allow(dead_code)]
+pub fn native_deck(m: &mut Mcp, title: Option<&str>, slides: &[Value], path: Option<&str>) -> Value {
+    const AREA: [f64; 4] = [60.0, 144.0, 840.0, 343.0];
+    m.ok("new_presentation", json!({"blank": true}));
+    let mut cmds = vec![];
+    if let Some(t) = title {
+        cmds.push(json!({"command": "slide.new", "params": {"layout": "title", "title": t}}));
+    }
+    for s in slides {
+        let t = s["title"].as_str().unwrap_or_default();
+        if let Some(b) = s["bullets"].as_array() {
+            let body: Vec<String> = b
+                .iter()
+                .map(|x| {
+                    let x = x.as_str().unwrap_or_default();
+                    let level = (x.len() - x.trim_start().len()) / 2;
+                    format!("{}{}", "\t".repeat(level), x.trim_start())
+                })
+                .collect();
+            cmds.push(json!({"command": "slide.new", "params": {"layout": "titleAndContent", "title": t, "body": body.join("\n")}}));
+        } else {
+            cmds.push(json!({"command": "slide.new", "params": {"layout": "titleOnly", "title": t}}));
+            if let Some(rows) = s["table"].as_array() {
+                let cols = rows.first().and_then(Value::as_array).map_or(1, Vec::len);
+                cmds.push(json!({"command": "insert.table", "params": {"rows": rows.len(), "cols": cols, "data": rows, "rect": AREA}}));
+            }
+            if let Some(c) = s.get("chart").filter(|c| c.is_object()) {
+                let mut p = c.clone();
+                p["rect"] = json!(AREA);
+                cmds.push(json!({"command": "insert.chart", "params": p}));
+            }
+            if let Some(pic) = s["picture"].as_str() {
+                cmds.push(json!({"command": "insert.picture", "params": {"path": pic, "rect": AREA}}));
+            }
+        }
+        if let Some(n) = s["notes"].as_str() {
+            cmds.push(json!({"command": "slide.notes", "params": {"text": n}}));
+        }
+    }
+    let r = m.ok("batch", json!({"commands": cmds}));
+    if let Some(p) = path {
+        m.ok("save_presentation", json!({"path": p, "overwrite": true}));
+    }
+    r
+}

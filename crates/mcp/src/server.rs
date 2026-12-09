@@ -41,7 +41,7 @@ is kept; cancel stops it). Unsaved work is auto-saved to `<name>.recovered-<stam
 when the server must close it (idle, memory, SIGTERM, a crash, evict) and the next answer names the file (`recovered_files`). \
 One answer holds at most 131,072 characters: a reading tool's answer over it comes `truncated` with `continue_from` (pass it back for the rest); any other answer over it is cut by structure and saved whole to the file `result_truncated` names — a tool that changes the presentation is never called again for the rest. Saving never silently replaces a \
 file: the old one becomes OLD_<name> unless `overwrite: true`. Unknown arguments are ignored with a `warnings` entry. \
-Every tool takes `caller` (your name, put on comments and the saved file). build_deck makes a whole deck in one call.";
+Every tool takes `caller` (your name, put on comments and the saved file).";
 
 /// Resource URIs.
 pub const DOC_URI: &str = "deckcraft://document";
@@ -90,7 +90,7 @@ pub fn handle_of(uid: u64) -> String {
 
 /// WHIQ: tools that open or start a presentation (it becomes the active one; the answer names its
 /// `document` handle).
-pub const OPENS_DOCUMENT: &[&str] = &["open_presentation", "new_presentation", "build_deck"];
+pub const OPENS_DOCUMENT: &[&str] = &["open_presentation", "new_presentation"];
 
 /// A successful tool answer before it is shaped into a `CallToolResult`.
 struct Outcome {
@@ -123,7 +123,7 @@ fn tool_def(name: &str) -> Option<Value> {
 /// Tools that act on an open presentation.
 fn needs_document(name: &str, args: &Value) -> bool {
     match name {
-        "list_commands" | "new_presentation" | "open_presentation" | "build_deck" | "server_status" | "job_status" | "list_jobs" | "evict"
+        "list_commands" | "new_presentation" | "open_presentation" | "server_status" | "job_status" | "list_jobs" | "evict"
         | "cancel" | "select_tool" | "screenshot" | "call_app" | "roundtrip_check" => false,
         "run_command" => !args.get("command").and_then(Value::as_str).is_some_and(command_needs_no_document),
         // WHIQ: a file named by `path` is read for the window, without an open presentation.
@@ -146,7 +146,6 @@ fn command_needs_no_document(id: &str) -> bool {
         || id.starts_with("file.adopt")
         || id.starts_with("file.templates")
         || id.starts_with("file.recovery")
-        || id.starts_with("deck.build")
         || id.starts_with("app.")
 }
 
@@ -616,7 +615,7 @@ impl Server {
         let renamed: Vec<Value> = renamed.iter().map(|r| json!({"path": absolute(&r.path), "previous": absolute(&r.previous)})).collect();
         // Paths in answers are absolute, so the agent knows where a relative name landed.
         let outcome = outcome.map(|mut o| {
-            if matches!(name, "save_presentation" | "export" | "build_deck" | "render_slide" | "run_command")
+            if matches!(name, "save_presentation" | "export" | "render_slide" | "run_command")
                 && let Some(p) = o.value.get("path").and_then(Value::as_str).map(absolute)
             {
                 o.value["path"] = json!(p);
@@ -835,7 +834,7 @@ impl Server {
                 a["max_bytes"] = json!(crate::answer_cap::MAX_ANSWER_CHARS - (12 << 10));
                 self.tool(name, &a)
             }
-            "build_deck" | "new_presentation" => {
+            "new_presentation" => {
                 let o = self.tool(name, args)?;
                 self.shared.clear_evicted();
                 Ok(o)

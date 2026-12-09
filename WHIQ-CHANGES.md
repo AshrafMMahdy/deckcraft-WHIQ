@@ -26,9 +26,9 @@ builds set `CRAFT_FONTS_DIR` and `CRAFT_FONTS_REQUIRED=1` — recipe in §9.
 | §4 oversized results | Answers over `--max-result-bytes` (256 KiB) are cut at the largest array with `truncated: true`, `continue_from`, `total`, `truncated_path`, `next_step`; very long strings are shortened. `list_commands`, `inspect_document` (slides), `inspect_slide` (shapes), `batch`, `list_jobs` take `offset` / `limit`. `render_slide` images over 6 MiB are re-rendered at a smaller scale with a warning (`path` writes a full-size PNG instead). | `contract.rs` (`trim`, `page`), `server.rs` | `oversized_results_are_trimmed_and_continue` |
 | §4 server_status | New read-only tool: version, protocol, pid, uptime, author, resident memory and limit, roots, open documents (title, path, slides, dirty), jobs, the call running now, idle time, busy count, recovered files, evicted documents, limits. Answers from shared state, never waits. | `server.rs` (`status_value`) | `oversized_results_are_trimmed_and_continue`, `busy_…` |
 | §5 forgiving inputs | Tool names in any spelling (`renderSlide`, `Render-Slide`, `open`→`open_presentation`); argument names case- and separator-insensitive (`keep_going`→`keepGoing`, `file`→`path`); numbers and booleans given as strings coerced; command ids forgiving (`Slide.New`, `slide_new`). Unknown arguments are **warnings** on a successful call (upstream refused them; `crates/mcp/src/tests.rs` updated accordingly). | `contract.rs` (`resolve_tool`, `resolve_command`, `normalize_args`) | `inputs_are_forgiving`; unit tests in `contract.rs` |
-| §6 paths, atomic saves, OLD_ | Upstream confinement kept (`--automation-read-root/--automation-write-root`, links followed, symlink escapes refused). Relative paths now resolve inside the write root (the server's working folder). Saves stay temp + fsync + rename, now also fsync of the folder; an existing file is never replaced silently: it is renamed `OLD_<name>` (`OLD_2_<name>`… if taken) first and the answer lists `previous_files_renamed` and a `notice`; `overwrite: true` replaces. Applies to every write a call makes (save, export, PNG sequences, PDF, build_deck, recovered files). Answers report absolute paths. | `crates/engine/src/io.rs` (`keep_previous`, `old_name_for`), `apps/deckcraft-cli/src/main.rs` | `saves_keep_the_previous_file_as_old`, `paths_are_confined_to_the_roots`, upstream `mcp_roots.rs` |
-| §7 caller identity | `--author NAME` at start; every tool takes `caller`. Comments are authored by it; saving sets `lastModifiedBy` (and `creator` when empty) in `docProps/core.xml`; `build_deck` sets both. | `server.rs`, `tools.rs` | `the_caller_is_named_on_comments_and_files` |
-| §8 annotations | `readOnlyHint` only on reads (`list_commands`, `inspect_*`, `render_slide`, `screenshot`, `server_status`, `job_status`, `list_jobs`); `destructiveHint` on tools that can delete or overwrite (`run_command`, `batch`, `call_app`, `key`, `pointer`, `type_text`, `save_presentation`, `export`, `build_deck`, `set_text`, `adopt_template`, `close_presentation`); `idempotentHint` on reads, `go_to_slide`, `select`, `select_tool`, `set_text`, `adopt_template`. `structuredContent` on every result (an object; arrays come as `{result: […]}`). | `crates/mcp/src/tools.rs` | `annotations_tell_reads_from_writes` (and every answer in the suite is checked by `common::Mcp`) |
+| §6 paths, atomic saves, OLD_ | Upstream confinement kept (`--automation-read-root/--automation-write-root`, links followed, symlink escapes refused). Relative paths now resolve inside the write root (the server's working folder). Saves stay temp + fsync + rename, now also fsync of the folder; an existing file is never replaced silently: it is renamed `OLD_<name>` (`OLD_2_<name>`… if taken) first and the answer lists `previous_files_renamed` and a `notice`; `overwrite: true` replaces. Applies to every write a call makes (save, export, PNG sequences, PDF, recovered files). Answers report absolute paths. | `crates/engine/src/io.rs` (`keep_previous`, `old_name_for`), `apps/deckcraft-cli/src/main.rs` | `saves_keep_the_previous_file_as_old`, `paths_are_confined_to_the_roots`, upstream `mcp_roots.rs` |
+| §7 caller identity | `--author NAME` at start; every tool takes `caller`. Comments are authored by it; saving sets `lastModifiedBy` (and `creator` when empty) in `docProps/core.xml`. | `server.rs`, `tools.rs` | `the_caller_is_named_on_comments_and_files` |
+| §8 annotations | `readOnlyHint` only on reads (`list_commands`, `inspect_*`, `render_slide`, `screenshot`, `server_status`, `job_status`, `list_jobs`); `destructiveHint` on tools that can delete or overwrite (`run_command`, `batch`, `call_app`, `key`, `pointer`, `type_text`, `save_presentation`, `export`, `set_text`, `adopt_template`, `close_presentation`); `idempotentHint` on reads, `go_to_slide`, `select`, `select_tool`, `set_text`, `adopt_template`. `structuredContent` on every result (an object; arrays come as `{result: […]}`). | `crates/mcp/src/tools.rs` | `annotations_tell_reads_from_writes` (and every answer in the suite is checked by `common::Mcp`) |
 | §10 bidi | A paragraph with no direction of its own takes its base direction from its first strong character (UAX #9 P2/P3): Arabic is RTL and right-aligned unless the paragraph aligns itself — in layout (`crates/text`) and in the saved file (`a:pPr rtl="1" algn="r"`, `crates/pptx` writer), so PowerPoint shows it the same. Arabic shaping and the Arabic fallback font come from upstream (harfrust, Noto Sans Arabic via craft-fonts); the vector PDF keeps Arabic as shaped, real text (§6 below). | `crates/text/src/lib.rs` (`shape_para`), `crates/pptx/src/write/dml.rs` (`paragraph`) | `arabic_paragraphs_are_right_to_left_by_default` |
 
 Other server changes: `close_presentation` (auto-saves unsaved work first) and `evict` tools;
@@ -40,41 +40,27 @@ help mcp`). Test hooks (`_delay_ms`, `_panic` arguments) work only with
 `DECKCRAFT_MCP_TEST_HOOKS=1`. New dependencies of `deckcraft-mcp`: `chrono` (workspace),
 `memory-stats`, `ctrlc` (MIT/Apache-2.0).
 
-## 2. build_deck — the platform's nine layouts (engine command `deck.build`, MCP tool `build_deck`)
+## 2. Decks are made PowerPoint's way (the one-call `build_deck` removed, 2026-12-09)
 
-A whole deck from one JSON spec, reproducing the shapes of the platform's own writer
-(`shared/chat-engine/server/tools/write_doc_tier2.ts`, `renderPptx`) on its 13.333 × 7.5 in grid,
-scaled to the deck's slide size: the title slide (band background, accent rule, subtitle), the
-master decoration (bottom accent rule, optional logo, slide number field on every slide), the
-heading with its accent rule, and the layouts:
+The platform's item 63.3 (owner, 2026-12-09): `build_deck` (engine command `deck.build`) built a
+whole deck from a JSON spec of the platform's own nine layouts, drawn as text boxes at fixed
+positions and sizes (16 pt bullets, 12 pt tables) on "Title Only" slides. By the owner's rule a
+tool earns its place only when the work stops without it, and it does not: a deck is made as in
+PowerPoint, in one `batch` — `slide.new {layout, title, body}` fills the layout's own title and
+content placeholders at the master's sizes (the default master's body is 28 / 24 / 20 / 18 pt by
+level, shrinking on overflow; a company template's own sizes when the deck starts from it), then
+`insert.table`, `insert.chart`, `insert.picture` with their `rect`, `slide.notes` — and every
+default is changed afterwards as a user would. Removed with it: the tool and the command, the
+platform grid, the nine layouts, the four preset themes and its warnings; kept: `picture.overlay`
+(§3) and `design.adoptTemplate` (§4), which lived in the same file. The chart kinds now read the
+same in both chart commands (`insert.chart`, `chart.type`): PowerPoint's names, `bar` horizontal,
+`column` vertical; a name neither knows is refused with the list (it was drawn as a column chart
+without a word). Tests: `insert.rs` `whiq_chart_kinds_read_as_powerpoint_and_an_unknown_kind_is_refused`;
+the contract tests that made decks with `build_deck` make them PowerPoint's way
+(`tests/mcp-contract/common` `native_deck`); `the_nine_layouts_each_with_speaker_notes`,
+`a_long_table_pages_over_slides_with_its_header` and the build cancel test went with the tool.
 
-| Layout | Spec keys | Drawn as |
-|---|---|---|
-| `bullets` (default) | `paragraphs`, `bullets` (strings with leading-space levels, or `{text, level}`), `quote` | paragraphs then bullets, quotes muted italic |
-| `two-column` | `left` / `right` (lists, or `{heading, bullets}`), else `bullets` split in half | two text columns |
-| `table` | `table` (`[[…]]`, `{header, rows}`), `rowsPerSlide?`, `fontSize?` | header-shaded, zebra rows, proportional column widths, **auto-paged** over as many slides as the rows need (by row height, or `rowsPerSlide`), header repeated, titles `Title (k/n)` |
-| `callout` | `text`, `bullets` | accent2 band with white text, bullets below |
-| `kpi` | `kpis: [{label, value}]` or `Label: Value` bullets (2–4) | cards, value size by length |
-| `section` | `title`, `subtitle?` | band-coloured divider on the Section Header layout |
-| `quote` | `quote`, `attribution` | accent2 band, italic, `— attribution` |
-| `chart` | `chart: {kind: column\|bar\|line\|pie\|…, categories, series}` (PowerPoint's names, as insert.chart and chart.type read them: `bar` is horizontal; a name none of them knows is refused with the list) or a numeric `table` | native chart in the theme palette, legend when several series, data labels except line |
-| `image` | `image` / `images`: `{path, position: full\|left\|right\|logo, caption}`, `overlays` | full (up to two side by side), half-slide left/right with the body narrowed beside it, logo top right |
-
-Every slide takes `notes` (speaker notes). Inline `**bold**`, `*italic*`, `` `code` `` become
-runs (no literal markers). Layout names are forgiving (`Two Columns`, `KPIs`, `divider`…); an
-unknown one draws as bullets with a warning, like the platform. Titles go into the layouts' title
-placeholders (so outline export and inspect see them). `theme`: `corporate` (default), `slate`,
-`warm`, `mono` (the platform's colours; open font families by default per AGENTS.md §1 — pass
-`fontHead` / `fontBody` to name others) or a palette object; the palette also goes into the master's
-theme. `path` saves (.pptx, .potx, .deckcraft) with the OLD_ rule. Everything missing or unreadable
-(a picture, a non-numeric chart table) is a `warnings` entry, never a failure.
-
-Files: `crates/engine/src/cmd/build.rs` (new), `crates/engine/src/cmd/mod.rs` (registration),
-`crates/mcp/src/tools.rs`. Tests: `tests/mcp-contract/deck.rs`
-(`the_nine_layouts_each_with_speaker_notes`, `a_long_table_pages_over_slides_with_its_header`),
-unit tests in `build.rs`. `deck.build` is skipped by the one-document soak test, like `file.new`.
-
-## 3. The overlay vocabulary on pictures (`overlays` in build_deck, tool `add_overlays` / command `picture.overlay`)
+## 3. The overlay vocabulary on pictures (tool `add_overlays` / command `picture.overlay`)
 
 The platform's markup on a picture as native, editable shapes, positioned in percent of the
 picture box (`relativeTo: image` measures against the visible picture of a letterboxed one):
@@ -85,7 +71,7 @@ filled with `filled`), `text` labels; `dashed`, `arrow: end|both` on lines and p
 in boxes and above paths, as on the platform. Objects or the platform's overlay table rows
 (`[shape, x, y, w, h, colour, label, points?, style?]`, with its `shape` header placing the
 columns) are both accepted. `add_overlays` works on a picture already on a slide (in place, one undo
-step). Tests: `overlay_regression_deck_renders_every_mark` (renders the regression deck to PNG —
+step). Tests: `overlay_regression_deck_renders_every_mark` (a picture on a slide with every mark, rendered to PNG —
 kept as `target/tmp/overlay-regression.png` and `.pptx` — and probes each mark's pixels and the
 DrawingML: `prstDash`, `headEnd`/`tailEnd`, `custGeom`, `close`, alpha),
 `overlays_go_on_an_existing_picture_from_the_platform_table`.
@@ -95,9 +81,7 @@ picture in its slot, centred, the letterbox as negative crop), so on a drawing w
 from the slot the slot's percentages miss the drawing (the Polaris DC-1 site-logistics markup landed
 off the scan). Now:
 
-- **D1** — `build_deck` measures overlays in percent of the **visible picture** by default;
-  `relativeTo: box` (also `slot`) on the slide, on its `image`, or on one mark measures the slot
-  instead, the innermost winning (mark › image › slide). It was ignored at all three levels.
+- **D1** — (the deck builder's default; it went with `build_deck`, §2.)
 - **D2** — `add_overlays {relativeTo: image}` computed the visible width as
   `(1 − pad_left − pad_right) / (1 + pad_left + pad_right)` of the box, which goes negative once the
   letterbox is more than the picture's own width (a 1.415:1 scan in a 3:1 slot) and was clamped to
@@ -107,9 +91,7 @@ off the scan). Now:
   takes `relativeTo` on a mark too.
 
 Tests: `build.rs` `whiq_overlays_measure_the_visible_picture_of_a_letterboxed_box`;
-`deck.rs` `build_deck_overlays_land_on_the_visible_picture_of_a_letterboxed_drawing` (the scan's
-1.415:1 aspect, all four levels), `add_overlays_relative_to_the_image_keeps_each_mark_on_the_drawing`;
-`overlay_regression_deck_renders_every_mark` now probes the visible picture.
+the two contract tests on a letterboxed drawing went with `build_deck`, which made the letterbox (§2).
 
 - **D4 (owner, 2026-11-02) — a picture keeps its aspect ratio, as in PowerPoint.** `insert_picture` and `set_bounds` on a
   picture lock the ratio by default (the engine's `lockAspect`, never set by the tools before): one side given, the other
@@ -124,13 +106,10 @@ non-picture shape).
 
 ## 4. Theme adoption from a company template, `.potx`
 
-- `build_deck {template: company.pptx|.potx}` builds on the template itself: its theme (colours,
-  fonts, effects), slide masters (logo and decorations included) and layouts; its own slides and
-  the pictures only they used are dropped. Titles fill the template layouts' own title
-  placeholders (position and look from the template); the title slide uses its Title layout,
-  sections its Section Header layout; content is drawn in the template's palette lifted the way
-  the platform's `deckTheme.ts` does (lt1 background, dk1 text, dk2 headings, accent1/2, forced
-  contrast, major/minor fonts).
+- A deck from a company template is made as in PowerPoint: `open` the .pptx / .potx, new slides on its
+  layouts (their titles and content in the template's own placeholders, at its sizes), `save` as a
+  .pptx (a presentation, not a template). Test: `deck.rs`
+  `a_deck_built_from_a_company_template_takes_its_theme_masters_and_layouts`.
 - `adopt_template {path}` (command `design.adoptTemplate`) restyles an open deck: the template's
   masters and layouts replace the deck's (ids moved past the deck's, master media copied and
   remapped), each slide moves to the template layout of the same kind (else the same name).
@@ -191,8 +170,7 @@ New tool `cancel` (answered by the reader thread, never waits): it stops the cal
 its next safe point, or the job `job_id`; `queued: true` also drops the calls waiting behind it
 (each answered `cancelled`). Every call runs inside a `deckcraft_engine::task::Task`
 (`crates/engine/src/task.rs`): progress and a cancel flag shared with the host. Safe points: between
-the slides `deck.build` makes (nothing is added to the session until the whole deck is built),
-between the slides a .pptx is read (`deckcraft_pptx::import_with`), between slides of an image export
+the slides a .pptx is read (`deckcraft_pptx::import_with`), between slides of an image export
 (the files written so far are named), between PDF pages (`PdfOptions::on_page`), between GIF frames,
 between the commands of a `batch`. A cancelled command fails with `cancelled` and the session puts
 the presentation back as it was before the command (the engine's rollback of failed commands), so
@@ -300,7 +278,6 @@ covers (`deckcraft_engine::task::phase`), so progress runs evenly across them:
 | export / save `.pptx`/`.potx`/`.ppsx` | writing slides (0–50 %, slides) → compressing the package (50–90 %, bytes of parts) → writing the file |
 | export / save `.deckcraft`, outline | writing the presentation → writing the file |
 | `batch` (a call) | running commands (commands) |
-| `build_deck` (a call) | slides built |
 
 Every count is also a safe point for `cancel` (§7), except the final file write (the file is
 written whole or not at all). Code: `crates/engine/src/task.rs` (`phase`, `Task::overall`,
@@ -324,7 +301,7 @@ otherwise (an error code, a field name, a flag, a default), the parity pass and
 | Change | Ported from | Where | Tested by (`tests/mcp-contract/contract.rs` unless noted) |
 |---|---|---|---|
 | Error codes from the shared set of 18 (`contract::code::ALL`): `forbidden` → `outside_root` (with both roots), and `locked`, `disk_full`, `password_required`, `wrong_password`, `not_available`, `invalid_request` classified; `candidates` → `closest`; JSON-RPC errors carry `{code, reason, next_step}` in `data`; arguments that are not an object answer `invalid_argument` (were ignored) | WC, GC | `crates/mcp/src/contract.rs`, `server.rs`, `runtime.rs` | every answer: `common::Mcp::check` checks the code is in the shared list; `errors_have_a_code_a_reason_and_a_next_step` |
-| A call still running after `--job-after-ms` (15000), or sent with `async: true` (any tool), or one the client gave up on (`notifications/cancelled`), carries on as a job: its caller gets `{job_id, status: "running"}` and the answer (pictures included) waits in `job_status` — a client timeout no longer loses a long `build_deck` or `batch` | WC, GC | `runtime.rs` (`hand_off`, worker, watchdog), `state.rs` (`current_request`, `new_job_for`, `job_answered`) | `a_long_call_becomes_a_job_whose_result_survives` |
+| A call still running after `--job-after-ms` (15000), or sent with `async: true` (any tool), or one the client gave up on (`notifications/cancelled`), carries on as a job: its caller gets `{job_id, status: "running"}` and the answer (pictures included) waits in `job_status` — a client timeout no longer loses a long `batch` | WC, GC | `runtime.rs` (`hand_off`, worker, watchdog), `state.rs` (`current_request`, `new_job_for`, `job_answered`) | `a_long_call_becomes_a_job_whose_result_survives` |
 | `job_status` in the shared shape: `status` (was `state`), `tool` (with the old `kind`'s meaning), `progress`, `stage`, `steps`, `stages`, `result` or `error` (a cancelled job's error too); `list_jobs` and `job_status {}` answer `{jobs}` (was a bare array) | WC, GC | `state.rs` (`Job::to_value`), `runtime.rs` | `long_work_runs_as_a_job` |
 | `cancel` answers `{cancelled, status: cancelling\|not_running\|…, job_id, tool, next_step}`; a cancelled `batch` puts the presentation back as it was before the call (the commands before the stop no longer stay) | WC, GC (rollback) | `runtime.rs`, `tools.rs` (`batch`) | `a_running_call_stops_at_a_safe_point_when_cancelled` (a 30 000-command batch cancelled: one slide left) |
 | Progress notifications: a request with `_meta.progressToken` gets `notifications/progress` while it runs | WC | `runtime.rs` (`progress_notification`) | `a_call_with_a_progress_token_gets_progress_notifications` |
@@ -385,9 +362,9 @@ is that file with the real hashes.
 
 | Change | Where | Tested by (`tests/mcp-contract/contract.rs`) |
 |---|---|---|
-| `--automation-no-old-copies`: saves, exports and `build_deck` replace files, with no `OLD_` copy and no `previous_files_renamed` (the platform keeps the backups, and no longer needs to pass `overwrite: true` on every call); `server_status.limits.old_copies` says which. Without the flag nothing changes. | `apps/deckcraft-cli/src/main.rs`, `help.rs`, `crates/mcp/src/state.rs` (`Config::keep_old`), `server.rs` | `old_copies_can_be_turned_off_for_a_supervisor` |
+| `--automation-no-old-copies`: saves and exports replace files, with no `OLD_` copy and no `previous_files_renamed` (the platform keeps the backups, and no longer needs to pass `overwrite: true` on every call); `server_status.limits.old_copies` says which. Without the flag nothing changes. | `apps/deckcraft-cli/src/main.rs`, `help.rs`, `crates/mcp/src/state.rs` (`Config::keep_old`), `server.rs` | `old_copies_can_be_turned_off_for_a_supervisor` |
 | A line that is not JSON was answered with a bare `parse error` message; it now carries `{code, reason, next_step}` in `error.data` like every protocol error. A batch's failed steps (`results[].error`, stopped or with `keepGoing`) were the engine's message as a string; they are now the error object. | `crates/mcp/src/runtime.rs`, `server.rs` (`structured_steps`) | `errors_have_a_code_a_reason_and_a_next_step` |
-| `tools/list` names the files a tool reads: `_meta: {"whiq/files": {"read": [argument names], "opens": bool}}` on `open_presentation` (`path`, opens), `new_presentation` (opens), `build_deck` (`template`, opens; its `path` is the output), `adopt_template`, `roundtrip_check` and `insert_picture` (`path`). The same key in every craft app (CONTRACT-PARITY.md). | `crates/mcp/src/tools.rs` (`files_meta`) | `annotations_tell_reads_from_writes` |
+| `tools/list` names the files a tool reads: `_meta: {"whiq/files": {"read": [argument names], "opens": bool}}` on `open_presentation` (`path`, opens), `new_presentation` (opens), `adopt_template`, `roundtrip_check` and `insert_picture` (`path`). The same key in every craft app (CONTRACT-PARITY.md). | `crates/mcp/src/tools.rs` (`files_meta`) | `annotations_tell_reads_from_writes` |
 
 Also: a `collapsible_if` that Rust 1.97's clippy reports in the contract client (`plain_path`) is collapsed.
 
@@ -405,8 +382,7 @@ timing-sensitive under a loaded machine (failed once, passed on the next runs). 
 
 | Change | Where | Tested by (`tests/mcp-contract/contract.rs`) |
 |---|---|---|
-| A presentation is named by `document: "doc-<uid>"`, which stays the same while it is open (the window index shifted when another one closed). `open_presentation`, `new_presentation`, `build_deck` and an `open` job's result answer with it; the window index stays as `index`. Every presentation tool takes `document` (the handle, or the uid) and acts on that presentation; the presentation active before comes back after the call. `server_status.documents[].document`. `close_presentation {document?, discard?}` refuses unsaved changes (`failed`) unless `discard: true`, instead of auto-saving them, and the other presentations stay as they are. An unknown handle is `not_found` with `open_documents` and `closest`; with `--connect` a handle is `not_available`. Every dirty presentation was already recovered on SIGTERM, end of input and eviction. | `crates/mcp/src/server.rs` (`handle_of`, `select_handle`, `OPENS_DOCUMENT`, `close_active`, `adopt_pending`), `tools.rs` | `document_handles_keep_an_export_apart_from_the_open_presentation` |
-| `build_deck` reads `logo` (an image) as well as `template`: `_meta["whiq/files"].read` is `["template", "logo"]`. The read lists were checked against every tool's schema; images named inside `slides[]` (`image`, `images`) are not listed (they are not top-level arguments). | `tools.rs` (`files_meta`) | `annotations_tell_reads_from_writes` |
+| A presentation is named by `document: "doc-<uid>"`, which stays the same while it is open (the window index shifted when another one closed). `open_presentation`, `new_presentation` and an `open` job's result answer with it; the window index stays as `index`. Every presentation tool takes `document` (the handle, or the uid) and acts on that presentation; the presentation active before comes back after the call. `server_status.documents[].document`. `close_presentation {document?, discard?}` refuses unsaved changes (`failed`) unless `discard: true`, instead of auto-saving them, and the other presentations stay as they are. An unknown handle is `not_found` with `open_documents` and `closest`; with `--connect` a handle is `not_available`. Every dirty presentation was already recovered on SIGTERM, end of input and eviction. | `crates/mcp/src/server.rs` (`handle_of`, `select_handle`, `OPENS_DOCUMENT`, `close_active`, `adopt_pending`), `tools.rs` | `document_handles_keep_an_export_apart_from_the_open_presentation` |
 | `whiq-release.yml` publish: draft first, each file uploaded on its own and checked after any failed upload, published once all are there (see WordCraft's WHIQ-CHANGES.md: its whiq-v0.7.1 run hit gh's retry of an upload that had arrived). | `.github/workflows/whiq-release.yml` | the upload function run against a stubbed `gh` |
 
 ## File-size pass (2026-10-21): nothing limited by file size, nothing dropped in silence
@@ -427,7 +403,7 @@ cut. Measured over MCP stdio with the audit's driver (`--max-memory-mb 400`, RSS
 
 | Change | Where | Tested by |
 |---|---|---|
-| **Media kept on disk.** Video, sound and 3-D parts from 8 MiB, and pictures from 64 MiB, are inflated straight from the zip into a spill file (a folder `pid-<pid>` of its own under `deckcraft/spill` in the user's data folder, not the temporary one that cleaners empty; `DECKCRAFT_SPILL_DIR` moves the base) and stream from there into every save, export, auto-save and checkpoint (`MediaItem::spill`; `has_bytes`, `byte_len`, `bytes`, `shared_bytes`, `same_bytes`). A spill file goes with the last item holding it and stays open while its part is cold (a cleaner deleting it does not take the part); a part that cannot be read back is an error (`try_bytes`, `try_shared_bytes`; `media.info`, `media.posterFrame`, `build_deck` sizing) or noted (`Presentation::media_failure`, which `file.render`, image exports and `review.revisions` check), never empty bytes. A process holds a lock on its folder for its life; start-up removes the folders of killed processes (their lock is free), never a live process's whatever its age. `MAX_PART` (512 MB, the skip-and-`log::warn!` that dropped the 600 MB video) is gone. | `crates/model/src/spill.rs`, `lib.rs`; `crates/pptx/src/opc.rs` (`Package::media`), `read/mod.rs` (`media_for`), `write/mod.rs` (`PartData::Disk`) | `spill.rs` tests; `pptx` `whiq_size_tests::a_large_video_streams_through_a_spill_file_and_is_saved_whole`; `format` `whiq_large_media_round_trips_through_a_spill_file` |
+| **Media kept on disk.** Video, sound and 3-D parts from 8 MiB, and pictures from 64 MiB, are inflated straight from the zip into a spill file (a folder `pid-<pid>` of its own under `deckcraft/spill` in the user's data folder, not the temporary one that cleaners empty; `DECKCRAFT_SPILL_DIR` moves the base) and stream from there into every save, export, auto-save and checkpoint (`MediaItem::spill`; `has_bytes`, `byte_len`, `bytes`, `shared_bytes`, `same_bytes`). A spill file goes with the last item holding it and stays open while its part is cold (a cleaner deleting it does not take the part); a part that cannot be read back is an error (`try_bytes`, `try_shared_bytes`; `media.info`, `media.posterFrame`) or noted (`Presentation::media_failure`, which `file.render`, image exports and `review.revisions` check), never empty bytes. A process holds a lock on its folder for its life; start-up removes the folders of killed processes (their lock is free), never a live process's whatever its age. `MAX_PART` (512 MB, the skip-and-`log::warn!` that dropped the 600 MB video) is gone. | `crates/model/src/spill.rs`, `lib.rs`; `crates/pptx/src/opc.rs` (`Package::media`), `read/mod.rs` (`media_for`), `write/mod.rs` (`PartData::Disk`) | `spill.rs` tests; `pptx` `whiq_size_tests::a_large_video_streams_through_a_spill_file_and_is_saved_whole`; `format` `whiq_large_media_round_trips_through_a_spill_file` |
 | **The package is read lazily from the file**, never whole: `Package::open_reader` over the open file; a part is inflated when the importer asks for it; the in-memory limits (`Limits::from_budget`: a part a quarter of the budget, all parts twice it, entries one per KB, never below the old values) are shares of the memory budget. | `opc.rs`, `read/mod.rs` (`import_reader`), `engine/src/cmd/file.rs` (`read_presentation_file`), `engine/src/io.rs` (`open_file`) | as above |
 | **Nothing skipped in silence.** Every part the reader cannot keep (a limit reached, an unreadable entry, malformed XML, an oversized embedded font, a zip bomb past 1,000:1 and 256 MB) is in `ImportReport::not_kept`, which the open answer lists in `damagedMedia`, and the file then opens as a repaired copy (a save never overwrites the original without the part). Parts no relationship points at are `unreferencedParts` (PowerPoint drops them too); the save that drops them says `unreferencedPartsDropped`. `roundtrip_check` adds `notKept` and `unreferencedParts`. | `opc.rs` (`not_kept`, `unused_parts`), `cmd/file.rs` (`adopt_loaded`, `save`) | `pptx` `whiq_size_tests::a_part_past_the_memory_limit_is_reported_not_skipped_in_silence`, `parts_nothing_refers_to_are_listed` |
 | **Saves stream into the file**: `.pptx` / `.potx` / `.ppsx` and `.deckcraft` are written straight into the temporary sibling (`io::write_file_streamed`: the same root check, atomic rename, `OLD_` policy); the model's bytes are shared with the writer, not copied. `export_into`, `format::save_into`, `cmd::file::save_to_path`. | `opc.rs` (`PackageOut::finish_into`), `write/mod.rs` (`export_into`), `format/src/lib.rs`, `engine/src/io.rs`, `cmd/file.rs`, `mcp/src/jobs.rs`, `autosave.rs`, `checkpoint.rs` | the measurements above; every save test |
@@ -449,11 +425,11 @@ itself when a file is created or opened.
 |---|---|---|
 | **`render_preview`** (new tool; command `file.renderPreview`; CLI `deckcraft-cli preview`): one self-contained HTML page (no fetch, no script; the same kind of page `renderPptxHtml` returned: a heading, one card per slide in order with `n/N`, speaker notes in a `<details>`, light and dark styles), each slide **vector SVG drawn by the renderer itself**: it records the slide on the `Recorder` (the display list the vector PDF uses) and writes the operations as SVG: paths with their fills, outlines, dashes, caps and joins; linear and radial gradients as paint servers; clips; opacity groups; blur filters (shadows, glow, soft edges) as `feGaussianBlur`; the Porter-Duff layers of the effects (a shadow recoloured in the shape's silhouette, a soft edge, a fade) as masks; blend modes as `mix-blend-mode`. So the layout and master background, preset geometries, lines, connectors with their arrowheads, freeforms, tables, native charts, slide-number fields and pictures come out as the app draws them. Text is the shaped glyphs of the embedded fonts (Arabic and every script look as in the app, RTL included), each glyph outline written once per page and drawn with `<use>`, with the characters kept as invisible `<text>` over them for search and copy. Pictures are data URIs, written once per page: the picture's own bytes when a browser shows them as stored (PNG, GIF, WebP, JPEG without an EXIF rotation, each up to 3 MiB and 24 MiB a page), else its pixels at the size drawn (JPEG or PNG). Nothing is painted to pixels. Any size of deck: `slide_start` (0-based) / `slide_count`; returned in `html`, a page stops before the slide that would pass the answer budget (`max_bytes`, default `--max-result-bytes`) and `next_slide_start` says where to go on (never trimmed; a single slide over the budget is retried with its pictures smaller, then `too_large` naming `out`); with `out` the page goes to an .html file whole. Reads `path` (a file, not opened, kept for the next window while unchanged; released under memory pressure) or the open presentation. | `crates/render/src/svg.rs` (new), `images.rs` (`source_of`), `crates/engine/src/preview.rs` (new), `cmd/preview.rs` (new), `crates/mcp/src/tools.rs`, `server.rs`, `runtime.rs`, `apps/deckcraft-cli/src/main.rs`, `help.rs` | `engine` `preview::tests` (the page's shape, shapes / connectors / arrows / freeforms, a chart, a table, a picture embedded once as its own bytes, notes, Arabic shaped and right to left, a 100-slide deck in windows and by budget, gradients and shadows as vectors); `svg::tests`; `mcp_deck` `render_preview_and_export_markdown_read_a_fifty_slide_deck_in_windows`; `mcp_contract` `annotations_tell_reads_from_writes` |
 | **`export_markdown`** (new tool; command `file.exportMarkdown`; CLI `deckcraft-cli markdown`): the deck as markdown for an agent: `## Slide N: title` (hidden marked), text with bullet levels and numbering as the slide shows them (the master's list styles resolved), **bold** / *italic*, tables as markdown tables (merged cells empty, `|` escaped), chart data as a categories × series table (scatter: x), pictures' descriptions, SmartArt nodes, speaker notes as a quote; footer, date and slide-number placeholders left out. Windows as `render_preview` (`slide_start`, `slide_count`, the budget, `next_slide_start`, `out` for an .md file). `inspect_document` lists slides but not their content and `export` `outline` drops tables' structure, charts and notes, so neither fitted. | same files | the same tests |
-| **`batch` takes the editing tools**: an item is `{command, params}` as before or `{tool, args}` with `add_slide`, `go_to_slide`, `add_shape`, `add_text_box`, `set_text`, `insert_picture`, `insert_table`, `insert_chart`, `add_overlays`, `select`, `run_command` (names forgiving; an unknown one is `not_found` with `closest` before anything runs); `slide` on an item makes that slide current first. A trimmed batch answer no longer tells the caller to call the batch again with `continue_from` (which ran every edit a second time): it says the commands all ran. Measured: one `build_deck` call builds 50 slides (charts, tables, pictures, Arabic); one `batch` of 212 items (10 slides, 150 shapes, 30 `set_text`, 10 tables, 10 commands, a picture with overlays) runs in one call. Nothing else limited large batches (`deck.build` takes 2000 slides a call; a long call becomes a job). | `crates/mcp/src/tools.rs` (`BATCH_TOOLS`, `batch_tool`), `server.rs` | `mcp_deck` `one_batch_applies_hundreds_of_edits`, `render_preview_and_export_markdown_read_a_fifty_slide_deck_in_windows` |
+| **`batch` takes the editing tools**: an item is `{command, params}` as before or `{tool, args}` with `add_slide`, `go_to_slide`, `add_shape`, `add_text_box`, `set_text`, `insert_picture`, `insert_table`, `insert_chart`, `add_overlays`, `select`, `run_command` (names forgiving; an unknown one is `not_found` with `closest` before anything runs); `slide` on an item makes that slide current first. A trimmed batch answer no longer tells the caller to call the batch again with `continue_from` (which ran every edit a second time): it says the commands all ran. Measured: one `batch` of 212 items (10 slides, 150 shapes, 30 `set_text`, 10 tables, 10 commands, a picture with overlays) runs in one call. Nothing else limited large batches (`deck.build` takes 2000 slides a call; a long call becomes a job). | `crates/mcp/src/tools.rs` (`BATCH_TOOLS`, `batch_tool`), `server.rs` | `mcp_deck` `one_batch_applies_hundreds_of_edits`, `render_preview_and_export_markdown_read_a_fifty_slide_deck_in_windows` |
 | **A deck worked like a person in PowerPoint** (owner, 2026-10-30): new tools `find_text`, `replace_text`, `delete_shapes`, `delete_slides`, `set_notes`, `set_bounds`, `format_shape`, `edit_chart` (each a few existing commands, `slide` to act on another slide; all but `find_text` also batch items); `inspect_document` lists every slide master with its layouts (`masters`); `inspect_slide` gives a picture's file (`picture: {media, name, type, bytes}`). The coverage table below is tested row by row on a real .pptx. | `crates/mcp/src/tools.rs` (`edit_tool`), `crates/engine/src/cmd/inspect.rs` | `mcp_deck` `an_agent_reads_creates_edits_deletes_and_searches_a_real_deck` |
 
 Coverage: what an agent can do with a deck through MCP, all in
-`mcp_deck::an_agent_reads_creates_edits_deletes_and_searches_a_real_deck` (a `build_deck` .pptx saved,
+`mcp_deck::an_agent_reads_creates_edits_deletes_and_searches_a_real_deck` (a deck made with `add_slide` and the inserts, saved,
 reopened, worked, saved and reopened) unless another test is named.
 
 | Capability | Tool (command) | Checked |
@@ -466,7 +442,7 @@ reopened, worked, saved and reopened) unless another test is named.
 | Read speaker notes | `inspect_slide` (`notes`), `inspect_document`, `export_markdown` | notes text |
 | Read the whole deck for an agent, any size | `export_markdown` (windows) | also `render_preview_and_export_markdown_read_a_fifty_slide_deck_in_windows` |
 | Look at a slide | `render_slide` (PNG), `render_preview` (vector page) | an image block; 5 cards |
-| Create a slide from a layout | `add_slide`, `build_deck` | `titleOnly` slide |
+| Create a slide from a layout | `add_slide` | `titleOnly` slide |
 | Create shapes, lines, connectors (with arrows) | `add_shape`, `run_command shape.connect`, `format_shape {tail}` | ids read back; arrowhead and dash |
 | Create text boxes, tables, charts, pictures | `add_text_box`, `insert_table`, `insert_chart`, `insert_picture` | ids read back |
 | Create notes | `set_notes` | notes found by `find_text` |
@@ -477,7 +453,7 @@ reopened, worked, saved and reopened) unless another test is named.
 | Edit a chart's type, data, title | `edit_chart` | categories, title, bar type |
 | Edit a table's structure | `run_command table.insertRowBelow` (and the other `table.*`) | 3 rows |
 | Change a slide's layout | `run_command slide.layout` | `Two Content` |
-| Many edits in one call | `batch` (`{tool, args}` / `{command, params}`, `slide`), `build_deck` | the edits above in one batch; `one_batch_applies_hundreds_of_edits` (212 items) |
+| Many edits in one call | `batch` (`{tool, args}` / `{command, params}`, `slide`) | the edits above in one batch; `one_batch_applies_hundreds_of_edits` (212 items) |
 | Delete shapes, tables, charts, pictures, lines | `delete_shapes` | gone from `inspect_slide` |
 | Delete notes | `set_notes {text: ""}` | empty notes |
 | Delete slides | `delete_slides` | titles after |
@@ -529,7 +505,7 @@ not hold was lost even from parts the edit never touched.
 | **Parts keep their names** on save: masters, themes, layouts, slides, notes pages, the notes and handout masters, an unchanged chart and its workbook and style parts; new objects get names no original part has. (Notes pages were renumbered by slide, the chart's workbook became `keptN.xlsx`.) | `crates/pptx/src/write/keep.rs` (`Namer`, new), `write/mod.rs`, `write/chart.rs` | `keep::tests::fresh_names_never_take_a_kept_one` |
 | **A part the edit did not change is written as it was, byte for byte, with its relationships**: when the writer's output for the part now equals its output for the model as read, and every part its original relationships point at is in the save as the same object (a part that keeps its name) or with the same bytes (CRC-32 and size). Everything else is written from the model as before. Editing one text box now changes only that slide (and its relationships), the document properties and the package's content-type and root relationship lists. | `write/keep.rs` (`pass_through`), `write/mod.rs` (`build_package` writes the package twice when the presentation came from a file: now and as read) | `mcp_deck` `editing_a_customer_deck_keeps_every_part_the_edit_did_not_touch` |
 | **A notes page whose text is edited keeps its other shapes** (slide image, slide number, header…): only the body placeholder's text is replaced in the original XML, with the page's original relationships. | `write/keep.rs` (`splice_notes`) | the same test; `keep::tests::a_notes_page_keeps_its_other_shapes_when_its_text_changes` |
-| **Document properties are kept**: `docProps/core.xml` and `docProps/app.xml` as they were, with the fields the model changed set (title, subject, creator, keywords, description, category, company), `modified` set to now, `lastModifiedBy` to the caller, the slide, notes and hidden-slide counts made true; elements DeckCraft does not model (`contentStatus`, `revision`, `Manager`, `TitlesOfParts`, `AppVersion`…) stay. **The thumbnail is kept** with its relationship. A deck built on a template (`build_deck {template}`) keeps the template's masters and layouts as they were but not its properties or thumbnail. | `write/keep.rs` (`core_xml`, `app_xml`), `write/mod.rs`, `crates/engine/src/cmd/build.rs` | the same test; `keep::tests::core_properties_keep_what_they_had_and_take_the_changes` |
+| **Document properties are kept**: `docProps/core.xml` and `docProps/app.xml` as they were, with the fields the model changed set (title, subject, creator, keywords, description, category, company), `modified` set to now, `lastModifiedBy` to the caller, the slide, notes and hidden-slide counts made true; elements DeckCraft does not model (`contentStatus`, `revision`, `Manager`, `TitlesOfParts`, `AppVersion`…) stay. **The thumbnail is kept** with its relationship. A deck made from a template keeps the template's masters and layouts as they were. | `write/keep.rs` (`core_xml`, `app_xml`), `write/mod.rs`, `crates/engine/src/cmd/build.rs` | the same test; `keep::tests::core_properties_keep_what_they_had_and_take_the_changes` |
 
 On the platform's fixture (`board-update.pptx`): `roundtrip_check` was `lossless: false` with 3 missing parts,
 8 missing relationships and about 70 lost element counts; now `lossless: true` with no problems. Editing the
