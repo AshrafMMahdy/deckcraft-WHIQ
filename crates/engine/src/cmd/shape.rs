@@ -227,7 +227,7 @@ fn set_bounds(s: &mut Session, p: &Value) -> Result<Value> {
 }
 
 /// WHIQ: the picture's own aspect (width / height) when the shape is a picture letterboxed in its
-/// box — padded through negative crop on one axis (`contain`, as `build_deck` places pictures) and
+/// box — padded through negative crop on one axis (`contain`, a picture fitted whole into its box) and
 /// cut nowhere. `None` for any other shape, a cropped picture, or an unpadded one.
 fn letterboxed_aspect(sh: &deckcraft_model::Shape) -> Option<f64> {
     let deckcraft_model::ShapeKind::Picture { fill } = &sh.kind else { return None };
@@ -1373,10 +1373,11 @@ mod whiq_letterbox_tests {
             ..Default::default()
         }
     }
-    fn crop(sh: &Shape) -> [f64; 4] {
+    /// The picture's crop; a shape that is not a picture has none (the tests only build pictures).
+    fn crop(sh: &Shape) -> Option<[f64; 4]> {
         match &sh.kind {
-            ShapeKind::Picture { fill } => fill.crop,
-            _ => unreachable!(),
+            ShapeKind::Picture { fill } => Some(fill.crop),
+            _ => None,
         }
     }
 
@@ -1393,13 +1394,13 @@ mod whiq_letterbox_tests {
         sh.xfrm.as_mut().unwrap().h = 340.0;
         refit_letterbox(&mut sh, Some(a));
         // shown = box / (1 - l - r) across, / (1 - t - b) down: the picture's own aspect again
-        let [l, t, r, b] = crop(&sh);
+        let [l, t, r, b] = crop(&sh).expect("a picture");
         let shown = (457.5 / (1.0 - l - r)) / (340.0 / (1.0 - t - b));
         assert!((shown - ia).abs() < 1e-9, "shown {shown} vs {ia}");
         // the box resized to the picture's own shape: no padding at all
         sh.xfrm.as_mut().unwrap().w = 340.0 * ia;
         refit_letterbox(&mut sh, Some(ia));
-        assert_eq!(crop(&sh), [0.0; 4]);
+        assert_eq!(crop(&sh), Some([0.0; 4]));
     }
 
     #[test]

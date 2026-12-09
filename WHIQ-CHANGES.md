@@ -40,41 +40,12 @@ help mcp`). Test hooks (`_delay_ms`, `_panic` arguments) work only with
 `DECKCRAFT_MCP_TEST_HOOKS=1`. New dependencies of `deckcraft-mcp`: `chrono` (workspace),
 `memory-stats`, `ctrlc` (MIT/Apache-2.0).
 
-## 2. build_deck — the platform's nine layouts (engine command `deck.build`, MCP tool `build_deck`)
+## 2. (Removed) build_deck
 
-A whole deck from one JSON spec, reproducing the shapes of the platform's own writer
-(`shared/chat-engine/server/tools/write_doc_tier2.ts`, `renderPptx`) on its 13.333 × 7.5 in grid,
-scaled to the deck's slide size: the title slide (band background, accent rule, subtitle), the
-master decoration (bottom accent rule, optional logo, slide number field on every slide), the
-heading with its accent rule, and the layouts:
+`build_deck` (engine command `deck.build`), a whole deck from a JSON spec in the platform's nine fixed layouts, was removed in
+item 63.3 (2026-12-09): a deck is made PowerPoint's way. See the last section.
 
-| Layout | Spec keys | Drawn as |
-|---|---|---|
-| `bullets` (default) | `paragraphs`, `bullets` (strings with leading-space levels, or `{text, level}`), `quote` | paragraphs then bullets, quotes muted italic |
-| `two-column` | `left` / `right` (lists, or `{heading, bullets}`), else `bullets` split in half | two text columns |
-| `table` | `table` (`[[…]]`, `{header, rows}`), `rowsPerSlide?`, `fontSize?` | header-shaded, zebra rows, proportional column widths, **auto-paged** over as many slides as the rows need (by row height, or `rowsPerSlide`), header repeated, titles `Title (k/n)` |
-| `callout` | `text`, `bullets` | accent2 band with white text, bullets below |
-| `kpi` | `kpis: [{label, value}]` or `Label: Value` bullets (2–4) | cards, value size by length |
-| `section` | `title`, `subtitle?` | band-coloured divider on the Section Header layout |
-| `quote` | `quote`, `attribution` | accent2 band, italic, `— attribution` |
-| `chart` | `chart: {kind: column\|bar\|line\|pie\|…, categories, series}` (PowerPoint's names, as insert.chart and chart.type read them: `bar` is horizontal; a name none of them knows is refused with the list) or a numeric `table` | native chart in the theme palette, legend when several series, data labels except line |
-| `image` | `image` / `images`: `{path, position: full\|left\|right\|logo, caption}`, `overlays` | full (up to two side by side), half-slide left/right with the body narrowed beside it, logo top right |
-
-Every slide takes `notes` (speaker notes). Inline `**bold**`, `*italic*`, `` `code` `` become
-runs (no literal markers). Layout names are forgiving (`Two Columns`, `KPIs`, `divider`…); an
-unknown one draws as bullets with a warning, like the platform. Titles go into the layouts' title
-placeholders (so outline export and inspect see them). `theme`: `corporate` (default), `slate`,
-`warm`, `mono` (the platform's colours; open font families by default per AGENTS.md §1 — pass
-`fontHead` / `fontBody` to name others) or a palette object; the palette also goes into the master's
-theme. `path` saves (.pptx, .potx, .deckcraft) with the OLD_ rule. Everything missing or unreadable
-(a picture, a non-numeric chart table) is a `warnings` entry, never a failure.
-
-Files: `crates/engine/src/cmd/build.rs` (new), `crates/engine/src/cmd/mod.rs` (registration),
-`crates/mcp/src/tools.rs`. Tests: `tests/mcp-contract/deck.rs`
-(`the_nine_layouts_each_with_speaker_notes`, `a_long_table_pages_over_slides_with_its_header`),
-unit tests in `build.rs`. `deck.build` is skipped by the one-document soak test, like `file.new`.
-
-## 3. The overlay vocabulary on pictures (`overlays` in build_deck, tool `add_overlays` / command `picture.overlay`)
+## 3. The overlay vocabulary on pictures (command `picture.overlay`)
 
 The platform's markup on a picture as native, editable shapes, positioned in percent of the
 picture box (`relativeTo: image` measures against the visible picture of a letterboxed one):
@@ -95,9 +66,7 @@ picture in its slot, centred, the letterbox as negative crop), so on a drawing w
 from the slot the slot's percentages miss the drawing (the Polaris DC-1 site-logistics markup landed
 off the scan). Now:
 
-- **D1** — `build_deck` measures overlays in percent of the **visible picture** by default;
-  `relativeTo: box` (also `slot`) on the slide, on its `image`, or on one mark measures the slot
-  instead, the innermost winning (mark › image › slide). It was ignored at all three levels.
+- **D1** — (the deck builder's default, measured on the visible picture; it went with `build_deck` in item 63.3.)
 - **D2** — `add_overlays {relativeTo: image}` computed the visible width as
   `(1 − pad_left − pad_right) / (1 + pad_left + pad_right)` of the box, which goes negative once the
   letterbox is more than the picture's own width (a 1.415:1 scan in a 3:1 slot) and was clamped to
@@ -107,8 +76,8 @@ off the scan). Now:
   takes `relativeTo` on a mark too.
 
 Tests: `build.rs` `whiq_overlays_measure_the_visible_picture_of_a_letterboxed_box`;
-`deck.rs` `build_deck_overlays_land_on_the_visible_picture_of_a_letterboxed_drawing` (the scan's
-1.415:1 aspect, all four levels), `add_overlays_relative_to_the_image_keeps_each_mark_on_the_drawing`;
+`deck.rs` `add_overlays_relative_to_the_image_keeps_each_mark_on_the_drawing` (since item 63.3 on a picture inserted
+natively: the letterbox itself was made only by `build_deck`, and is covered by the engine test above);
 `overlay_regression_deck_renders_every_mark` now probes the visible picture.
 
 - **D4 (owner, 2026-11-02) — a picture keeps its aspect ratio, as in PowerPoint.** `insert_picture` and `set_bounds` on a
@@ -124,13 +93,9 @@ non-picture shape).
 
 ## 4. Theme adoption from a company template, `.potx`
 
-- `build_deck {template: company.pptx|.potx}` builds on the template itself: its theme (colours,
-  fonts, effects), slide masters (logo and decorations included) and layouts; its own slides and
-  the pictures only they used are dropped. Titles fill the template layouts' own title
-  placeholders (position and look from the template); the title slide uses its Title layout,
-  sections its Section Header layout; content is drawn in the template's palette lifted the way
-  the platform's `deckTheme.ts` does (lt1 background, dk1 text, dk2 headings, accent1/2, forced
-  contrast, major/minor fonts).
+- A deck from a company template is made as in PowerPoint (since item 63.3, when `build_deck {template}` went): `open` the
+  .pptx / .potx, new slides on its layouts (titles and content in the template's own placeholders, at its sizes), `save` as a
+  .pptx (a presentation, not a template).
 - `adopt_template {path}` (command `design.adoptTemplate`) restyles an open deck: the template's
   masters and layouts replace the deck's (ids moved past the deck's, master media copied and
   remapped), each slide moves to the template layout of the same kind (else the same name).
@@ -879,3 +844,23 @@ of a macro-enabled deck named .pptx, which a .pptx cannot hold (below).
 - Not taken: legend entries' own text size, weight and colour (upstream #2075): it rests on upstream's chart text styles,
   which this fork's reader and writer do not have; the keys are taken.
 - Release: the fonts come from this fork's `craft-fonts` branch (storytold/craft-fonts 4391305, tree 93881ff, checked at build).
+
+## Item 63 (2026-12-09): `build_deck` removed; one reading of a chart kind
+
+- **`build_deck` / command `deck.build` removed** (owner, 2026-12-09, White Hat IQ ledger item 63.3: "remove all 3 'build' tools
+  from each engine"). It built a whole deck from a JSON spec of the platform's own nine layouts, drawn as text boxes at fixed
+  positions and sizes (16 pt bullets, 12 pt tables) on "Title Only" slides. A deck is made as in PowerPoint, in one `batch`:
+  `slide.new {layout, title, body}` fills the layout's own title and content placeholders at the master's sizes (the default
+  master's body is 28 / 24 / 20 / 18 pt by level, shrinking on overflow; a company template's own sizes when the deck starts
+  from it), then `insert.table`, `insert.chart`, `insert.picture` with their `rect`, `slide.notes`, and every default is changed
+  afterwards as a user would. Gone with it: the platform grid, the nine layouts, the four preset themes and its warnings; kept:
+  `picture.overlay` (§3) and `design.adoptTemplate` (§4), which lived in the same file. The contract tests that made decks with
+  it make them PowerPoint's way (`tests/mcp-contract/common` `native_deck`); `the_nine_layouts_each_with_speaker_notes`,
+  `a_long_table_pages_over_slides_with_its_header`, `build_deck_overlays_land_on_the_visible_picture_of_a_letterboxed_drawing`
+  and the build cancel test went with the tool. The memory-eviction contract test makes its unsaved work with `new` and
+  `execute slide.new` (one call could make it before).
+- **63.1 — one reading of a chart kind** (fault): `build_deck`'s chart kind "bar" was written as a column chart (a leftover of
+  the platform's old pptxgenjs writer), while `insert.chart` read "bar" as PowerPoint does (horizontal). Now `insert.chart` and
+  `chart.type` read the kinds the same way — PowerPoint's names, `bar` horizontal, `column` vertical — and a name neither knows
+  is refused with the list (it was drawn as a column chart without a word). Test: `insert.rs`
+  `whiq_chart_kinds_read_as_powerpoint_and_an_unknown_kind_is_refused`.

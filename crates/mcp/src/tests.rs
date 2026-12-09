@@ -37,7 +37,6 @@ fn handshake_and_tool_list() {
             "open",
             "save",
             "close",
-            "build_deck",
             "inspect",
             "export_markdown",
             "render",
@@ -410,7 +409,7 @@ fn every_answer_names_the_presentations_it_touched() {
     // a call on the active presentation does not say `active` (it did not change)
     assert!(answer(&mut s, "execute", json!({"command": "slide.new", "params": {}}))["documents_touched"].get("active").is_none());
     // the lifecycle commands are their tools, in execute and in a batch (where nothing of the batch runs)
-    for (cmd, tool) in [("file.save", "save"), ("file.open", "open"), ("file.close", "close"), ("deck.build", "build_deck"), ("file.new", "new"), ("file.adopt", "open")] {
+    for (cmd, tool) in [("file.save", "save"), ("file.open", "open"), ("file.close", "close"), ("file.new", "new"), ("file.adopt", "open")] {
         let e = refused(&mut s, "execute", json!({"command": cmd, "params": {}}));
         assert!(e["reason"].as_str().unwrap().contains(&format!("is the tool `{tool}`")), "{e}");
     }

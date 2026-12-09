@@ -26,7 +26,7 @@ const INTERNAL_ERROR: i64 = -32603;
 const RESOURCE_NOT_FOUND: i64 = -32002;
 
 const INSTRUCTIONS: &str = "DeckCraft is a presentation app (a PowerPoint clone). Coordinates are points on the \
-current slide (y down; the default 16:9 slide is 960×540). Tools: new, open, build_deck (a whole deck from a spec), save (any \
+current slide (y down; the default 16:9 slide is 960×540). Tools: new, open, save (any \
 format: PowerPoint and .deckcraft save the presentation, pictures, PDF, GIF and outline write a copy), close; inspect (the deck, or \
 one slide's shapes with `slide`), export_markdown (its text), render (a slide as a picture); execute and batch run commands; \
 server_status, job_status, cancel. Every other action is a command: list_commands finds the ids and their params, execute runs \
@@ -53,7 +53,7 @@ when the server must close it (idle, memory, SIGTERM, a crash, evict) and the ne
 One answer holds at most 131,072 characters: a reading tool's answer over it comes `truncated` with `continue_from` (pass it back for the rest); any other answer over it is cut by structure and saved whole to the file `result_truncated` names — a tool that changes the presentation is never called again for the rest. Saving never silently replaces a \
 file: the old one becomes OLD_<name> unless `overwrite: true`. Unknown arguments are ignored with a `warnings` entry. \
 `document` names the presentation a call acts on \
-(the handle new, open and build_deck return; default the active one).";
+(the handle new and open return; default the active one).";
 
 /// Resource URIs.
 pub const DOC_URI: &str = "deckcraft://document";
@@ -102,7 +102,7 @@ pub fn handle_of(uid: u64) -> String {
 
 /// WHIQ: tools that open or start a presentation (it becomes the active one; the answer names its
 /// `document` handle).
-pub const OPENS_DOCUMENT: &[&str] = &["open", "new", "build_deck"];
+pub const OPENS_DOCUMENT: &[&str] = &["open", "new"];
 
 /// A successful tool answer before it is shaped into a `CallToolResult`.
 struct Outcome {
@@ -135,7 +135,7 @@ fn tool_def(name: &str) -> Option<Value> {
 /// Tools that act on an open presentation.
 fn needs_document(name: &str, args: &Value) -> bool {
     match name {
-        "list_commands" | "new" | "open" | "build_deck" | "server_status" | "job_status" | "evict" | "cancel" | "select_tool" | "screenshot"
+        "list_commands" | "new" | "open" | "server_status" | "job_status" | "evict" | "cancel" | "select_tool" | "screenshot"
         | "call_app" => false,
         "execute" => !args.get("command").and_then(Value::as_str).is_some_and(command_needs_no_document),
         // WHIQ: a file named by `path` is read for the window, without an open presentation.
@@ -158,7 +158,6 @@ fn command_needs_no_document(id: &str) -> bool {
         || id.starts_with("file.adopt")
         || id.starts_with("file.templates")
         || id.starts_with("file.recovery")
-        || id.starts_with("deck.build")
         || id.starts_with("app.")
 }
 
@@ -767,7 +766,7 @@ impl Server {
         let renamed: Vec<Value> = renamed.iter().map(|r| json!({"path": absolute(&r.path), "previous": absolute(&r.previous)})).collect();
         // Paths in answers are absolute, so the agent knows where a relative name landed.
         let outcome = outcome.map(|mut o| {
-            if matches!(name, "save" | "build_deck" | "render" | "execute")
+            if matches!(name, "save" | "render" | "execute")
                 && let Some(p) = o.value.get("path").and_then(Value::as_str).map(absolute)
             {
                 o.value["path"] = json!(p);
@@ -970,7 +969,7 @@ impl Server {
                 a["max_bytes"] = json!(crate::answer_cap::MAX_ANSWER_CHARS - (12 << 10));
                 self.tool(name, &a)
             }
-            "build_deck" | "new" => {
+            "new" => {
                 let o = self.tool(name, args)?;
                 self.shared.clear_evicted();
                 Ok(o)

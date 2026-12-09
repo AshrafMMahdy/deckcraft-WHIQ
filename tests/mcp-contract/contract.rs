@@ -7,7 +7,7 @@ mod common;
 
 use std::time::{Duration, Instant};
 
-use common::{CODES, Mcp, files_with, scratch, zip_text};
+use common::{CODES, Mcp, files_with, native_deck, scratch, zip_text};
 use serde_json::{Value, json};
 
 fn roots(dir: &std::path::Path) -> Vec<String> {
@@ -260,9 +260,9 @@ fn one_answer_size_reading_tools_page_and_editing_tools_list_25() {
     let dir = scratch("trim");
     let mut m = start(&dir, &[], &[]);
     // 1,500 slides with a long paragraph each: their outline is larger than one answer
-    let slides: Vec<Value> = (0..1500).map(|i| json!({"layout": "bullets", "title": format!("Slide {i}"), "bullets": [format!("{i} {}", "word ".repeat(40))]})).collect();
-    let built = m.ok("build_deck", json!({"title": "Big", "titleSlide": false, "slides": slides}));
-    assert_eq!(built["slides"], 1500);
+    let slides: Vec<Value> = (0..1500).map(|i| json!({"title": format!("Slide {i}"), "bullets": [format!("{i} {}", "word ".repeat(40))]})).collect();
+    native_deck(&mut m, None, &slides, None);
+    m.ok("execute", json!({"command": "slide.go", "params": {"index": 1499}}));
     // a changing tool's list (a batch's results, one a command) shows 25, with the total and the file holding all of them
     let cmds: Vec<Value> = (0..30).map(|i| json!({"command": "slide.go", "params": {"index": i}})).collect();
     let r = m.ok("batch", json!({"commands": cmds}));
@@ -309,7 +309,7 @@ fn one_answer_size_reading_tools_page_and_editing_tools_list_25() {
     let e = m.err("execute", json!({"command": "transition.set", "params": {"kind": "fade", "duration": 90000}}));
     assert!(e.to_string().contains("0 to 59000"), "{e}");
     // one item larger than a page is answered (cut by structure, whole in a file) and the pages move on
-    m.ok("build_deck", json!({"title": "One", "titleSlide": false, "slides": [{"layout": "bullets", "title": "x".repeat(200_000)}, {"layout": "bullets", "title": "after"}]}));
+    native_deck(&mut m, None, &[json!({"title": "x".repeat(200_000), "bullets": ["a"]}), json!({"title": "after", "bullets": ["a"]})], None);
     let r = m.call("inspect", json!({}));
     assert!(r["structuredContent"].to_string().encode_utf16().count() <= 131_072, "within the rule");
     assert!(r["structuredContent"].to_string().contains("result_truncated") || r["structuredContent"]["continue_from"].as_u64() != Some(0), "{}", r.to_string().chars().take(400).collect::<String>());
@@ -362,12 +362,28 @@ fn eviction_auto_saves_and_the_next_call_names_the_file() {
 fn a_save_after_a_memory_eviction_writes_the_auto_saved_work() {
     let dir = scratch("evict-save");
     let mut m = start(&dir, &["--max-memory-mb", "1"], &[]);
-    // One call makes the unsaved work (the watchdog may close the deck as soon as a call ends).
-    let built = m.ok("build_deck", json!({"slides": [{"layout": "bullets", "title": "Saved after the eviction", "bullets": ["a"]}]}));
-    let slides = built["slides"].clone();
-    // The watchdog closes it once no call runs (every resident byte is over a 1 MB limit).
-    std::thread::sleep(Duration::from_millis(1500));
-    let st = m.ok("server_status", json!({}));
+    // A new deck and a slide on it (the unsaved work). The watchdog may close the new deck, still clean, between the two calls; it
+    // waits 10 s between two evictions, so the second try holds.
+    let mut built = Value::Null;
+    for _ in 0..2 {
+        m.ok("new", json!({}));
+        let r = m.call("execute", json!({"command": "slide.new", "params": {"layout": "titleAndContent", "title": "Saved after the eviction", "body": "a"}}));
+        if r["isError"] == false {
+            built = r;
+            break;
+        }
+    }
+    assert!(!built.is_null(), "the slide was added");
+    let slides = json!(2);
+    // The watchdog closes it once no call runs (every resident byte is over a 1 MB limit), within 10 s of an earlier eviction.
+    let until = Instant::now() + Duration::from_secs(15);
+    let st = loop {
+        let st = m.ok("server_status", json!({}));
+        if st["evicted"][0]["recovered_path"].is_string() || Instant::now() > until {
+            break st;
+        }
+        std::thread::sleep(Duration::from_millis(250));
+    };
     let rec = st["evicted"][0]["recovered_path"].as_str().unwrap_or_else(|| panic!("evicted: {st}")).to_string();
     assert!(st["evicted"][0]["reason"].as_str().unwrap().contains("MB limit"), "{st}");
     let target = dir.join("after-eviction.pptx");
@@ -482,7 +498,8 @@ fn document_handles_keep_an_export_apart_from_the_open_presentation() {
     let mut m = start(&dir, &[], &[]);
     let user = m.ok("new", json!({}))["document"].as_str().unwrap().to_string();
     m.ok("execute", json!({"command": "slide.new", "params": {"title": "User slide"}}));
-    let r = m.ok("build_deck", json!({"slides": [{"layout": "bullets", "title": "Export slide", "bullets": ["a"]}]}));
+    let r = m.ok("new", json!({}));
+    m.ok("execute", json!({"command": "slide.new", "params": {"title": "Export slide"}}));
     let export = r["document"].as_str().unwrap().to_string();
     assert!(user.starts_with("doc-") && export.starts_with("doc-") && user != export, "{r}");
     m.ok("save", json!({"path": "export.pptx", "document": export}));
@@ -519,7 +536,9 @@ fn old_copies_can_be_turned_off_for_a_supervisor() {
         assert!(r.get("previous_files_renamed").is_none() && r.get("notice").is_none(), "{r}");
     }
     assert!(files_with(&dir, "OLD_").is_empty(), "replaced in place, no OLD_ copies");
-    let r = m.ok("build_deck", json!({"slides": [{"layout": "bullets", "title": "T", "bullets": ["a"]}], "path": "deck.pptx"}));
+    m.ok("new", json!({}));
+    m.ok("execute", json!({"command": "slide.new", "params": {"title": "T"}}));
+    let r = m.ok("save", json!({"path": "deck.pptx"}));
     assert!(r.get("previous_files_renamed").is_none(), "{r}");
     assert!(files_with(&dir, "OLD_").is_empty());
     let mut m2 = start(&dir, &[], &[]);
@@ -565,9 +584,9 @@ fn annotations_tell_reads_from_writes() {
     let mut m = start(&dir, &[], &[]);
     let tools = m.request("tools/list", json!({}))["result"]["tools"].as_array().unwrap().clone();
     let reads = ["list_commands", "inspect", "render", "server_status", "job_status"];
-    let destructive = ["execute", "batch", "save", "close", "build_deck"];
+    let destructive = ["execute", "batch", "save", "close"];
     let idempotent = ["cancel", "evict", "render_preview", "export_markdown"];
-    assert_eq!(tools.len(), 16, "the fourteen tools and the platform's two (headless)");
+    assert_eq!(tools.len(), 15, "the thirteen tools and the platform's two (headless)");
     for t in &tools {
         let name = t["name"].as_str().unwrap();
         let a = &t["annotations"];
@@ -591,7 +610,6 @@ fn annotations_tell_reads_from_writes() {
     let files = |n: &str| tools.iter().find(|t| t["name"] == n).unwrap()["_meta"]["whiq/files"].clone();
     assert_eq!(files("open"), json!({"read": ["path"], "opens": true}));
     assert_eq!(files("new"), json!({"read": [], "opens": true}));
-    assert_eq!(files("build_deck"), json!({"read": ["template", "logo"], "opens": true}), "build_deck's `path` is written, not read");
     for n in ["render_preview", "export_markdown"] {
         assert_eq!(files(n), json!({"read": ["path"], "opens": false}), "{n}");
     }

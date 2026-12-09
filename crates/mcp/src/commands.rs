@@ -6,7 +6,7 @@
 //! `align` (add_text_box), `insert.picture` takes `x`, `y`, `w`, `h` and keeps the aspect ratio (insert_picture), and `format.shape`
 //! styles a shape's fill, outline and text in one step (format_shape). A step made of several commands is whole: one that fails
 //! leaves the presentation as it was. The commands that open, make, save or close a presentation are the tools new / open / save /
-//! close / build_deck, and are refused here naming the tool.
+//! close, and are refused here naming the tool.
 
 use serde_json::{Map, Value, json};
 
@@ -23,7 +23,6 @@ const LIFECYCLE: &[(&str, &str)] = &[
     ("file.saveAs", "save"),
     ("file.saveTemplate", "save"),
     ("file.close", "close"),
-    ("deck.build", "build_deck"),
 ];
 
 /// The tool a lifecycle command is, with why: `(reason, next_step)`; None for any other command.

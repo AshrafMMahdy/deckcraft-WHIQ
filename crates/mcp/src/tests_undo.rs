@@ -124,7 +124,7 @@ fn a_call_that_panics_after_its_work_is_undone_before_the_work_is_saved() {
     let reopened = deckcraft_engine::cmd::file::read_presentation_file(saved).unwrap();
     assert_eq!(reopened.doc.slides.len(), 2, "the auto-saved file holds the presentation as it was before the call");
     // A call that opened a presentation and then failed leaves it closed.
-    let (text, _) = err(&mut s, "build_deck", json!({"title": "Half", "slides": [{"layout": "bullets", "title": "One"}], "_panic": true}));
+    let (text, _) = err(&mut s, "new", json!({"_panic": true}));
     assert!(text.contains("nothing of this call was applied"), "{text}");
     assert_eq!(ok(&mut s, "server_status", json!({}))["documents"].as_array().unwrap().len(), 1, "no second deck stays open");
     assert_eq!(slides(&mut s), 2);

@@ -84,7 +84,7 @@ fn tool(name: &str, title: &str, desc: &str, schema: Value, read_only: bool) -> 
     {
         props.insert(
             "document".into(),
-            json!({"type": "string", "description": "The presentation to act on: the `document` handle open / new / build_deck returned (default: the active one)"}),
+            json!({"type": "string", "description": "The presentation to act on: the `document` handle open / new returned (default: the active one)"}),
         );
     }
     let mut def = json!({"name": name, "title": title, "description": desc, "inputSchema": schema, "annotations": {
@@ -137,8 +137,6 @@ fn files_meta(name: &str) -> Option<Value> {
     let (read, opens): (&[&str], bool) = match name {
         "open" => (&["path"], true),
         "new" => (&[], true),
-        // `path` is where the deck is saved, not read.
-        "build_deck" => (&["template", "logo"], true),
         // WHIQ: read by path for a window, never opened as a document.
         "render_preview" | "export_markdown" => (&["path"], false),
         _ => return None,
@@ -155,7 +153,7 @@ fn hints(name: &str, read_only: bool) -> (bool, bool) {
     }
     match name {
         "execute" | "batch" | "call_app" | "key" | "pointer" | "type_text" => (true, false),
-        "save" | "build_deck" => (true, false),
+        "save" => (true, false),
         // They change no presentation; `out` is written like an export (an existing file kept as OLD_).
         "render_preview" | "export_markdown" => (false, true),
         "close" => (true, false),
@@ -207,7 +205,7 @@ finds them and says their params). E.g. {\"command\": \"slide.new\", \"params\":
 80], \"text\": \"Next steps\", \"fill\": \"accent1\"}}, {\"command\": \"format.shape\", \"params\": {\"ids\": [5], \"line\": \"none\", \
 \"bold\": true, \"size\": 20}}. `slide` makes that slide current first (shape commands act on the current slide). A parameter the \
 command does not read is said in `warnings`; one of the wrong type is refused and nothing runs. Opening, creating, saving and \
-closing are the tools new / open / build_deck / save / close.";
+closing are the tools new / open / save / close.";
 
 pub fn tool_definitions() -> Vec<Value> {
     vec![
@@ -314,28 +312,6 @@ pub fn tool_definitions() -> Vec<Value> {
             "Close presentation",
             "Close an open presentation (by its `document` handle, default the active one) to free its memory; the other open presentations are untouched. A presentation with unsaved changes stays open unless discard: true.",
             obj(json!({"discard": boolean("Close even with unsaved changes (they are lost). Default false")}), &[]),
-            false,
-        ),
-        tool(
-            "build_deck",
-            "Build deck",
-            "Build a whole deck from a JSON spec in one call, in the platform's nine layouts: bullets, two-column (left/right or bullets split), table (auto-paged over slides, header repeated), callout, kpi (2-4 {label, value} cards or `Label: Value` bullets), section, quote, chart (chart: {kind: PowerPoint's chart names — column, bar (horizontal), line, pie…, categories, series:[{name, values}]} or a numeric table), image (image: {path, position: full|left|right|logo, caption}). Every slide takes `notes` (speaker notes) and inline **bold** / *italic* / `code`. An image slide takes `overlays` drawn over the picture in percent of the visible picture (a letterboxed drawing's own area): [{kind: rect|ellipse|line|text|path, x, y, w, h, color, label, points: \"5,50 12,48\", dashed, arrow: end|both, filled, relativeTo?}] (a line's w/h are its end point); relativeTo: box on the slide, its image or one mark measures the picture's slot instead. theme: corporate|slate|warm|mono or {bg, text, heading, muted, accent, accent2, tableHeadBg, tableHeadText, bandBg, bandText, fontHead, fontBody}; template: a company .pptx/.potx whose theme, masters and layouts the deck uses. Saves to `path` when given (.pptx, .potx template, .deckcraft); an existing file is renamed OLD_<name> unless overwrite. What a layout holds: bullets nest 5 levels (0–4; deeper is drawn at 4), a kpi slide 4 cards, a chart from a table its first 4 numeric columns (a pie 1); a table is 6–40 pt (default 12); one call builds at most 2,000 slide specs, 5,000 slides, a table of 200 slides.",
-            obj(
-                json!({
-                    "slides": {"type": "array", "description": "Slide specs in order: {layout, title, notes, bullets, paragraphs, left, right, table, kpis, quote, attribution, text, chart, image, images, overlays, relativeTo}", "items": {"type": "object"}},
-                    "title": string("Title slide heading (and the deck's title)"),
-                    "subtitle": string("Title slide subtitle"),
-                    "titleSlide": boolean("Make the title slide (default true when title is given)"),
-                    "theme": {"description": "Preset name or palette object", "oneOf": [{"type": "string"}, {"type": "object"}]},
-                    "template": string("Company .pptx/.potx to take theme, masters and layouts from"),
-                    "logo": string("Logo image for every slide (bottom right)"),
-                    "slideNumbers": boolean("Slide numbers (default true)"),
-                    "notes": string("Speaker notes of the title slide"),
-                    "path": string("Save the deck here (.pptx, .potx, .deckcraft)"),
-                    "overwrite": boolean("Replace an existing file instead of renaming it OLD_<name>")
-                }),
-                &["slides"],
-            ),
             false,
         ),
         tool(
@@ -585,7 +561,6 @@ pub fn call_tool(b: &mut dyn Backend, name: &str, a: &Value) -> ToolResult {
             },
             Err(e) => ToolResult::error(e),
         },
-        "build_deck" => wrap(exec(b, "deck.build", a)),
         "pointer" => wrap(b.call("ui.pointer", a)),
         "select_tool" => wrap(b.call("ui.tool.select", a)),
         "key" => {

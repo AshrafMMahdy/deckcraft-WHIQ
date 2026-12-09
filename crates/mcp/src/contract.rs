@@ -150,13 +150,7 @@ pub fn classify(msg: &str, cx: &ErrorContext<'_>) -> ToolError {
         .with("retry_after_ms", json!(5000));
     }
     if l.contains("no space left") || l.contains("os error 28") || l.contains("os error 112") || l.contains("disk full") {
-        // WHIQ: a build_deck whose save failed kept nothing open (the deck it built was closed).
-        let next = if tool == "build_deck" {
-            "free space on the disk and call build_deck again"
-        } else {
-            "free space on the disk and save again; the presentation is still open"
-        };
-        return ToolError::new(code::DISK_FULL, msg, next);
+        return ToolError::new(code::DISK_FULL, msg, "free space on the disk and save again; the presentation is still open");
     }
     if l.contains("password") && (l.contains("wrong") || l.contains("incorrect")) {
         return ToolError::new(code::WRONG_PASSWORD, msg, "call open again with the right `password`");
@@ -172,7 +166,7 @@ pub fn classify(msg: &str, cx: &ErrorContext<'_>) -> ToolError {
         return ToolError::new(code::CANCELLED, msg, "the call stopped at a safe point and changed nothing past it; call it again to do the work");
     }
     if l.contains("no presentation open") || l.contains("no document") || l.contains("no active") || l.contains("nothing is open") {
-        return ToolError::new(code::NO_DOCUMENT, msg, "call new, open or build_deck first");
+        return ToolError::new(code::NO_DOCUMENT, msg, "call new or open first");
     }
     if l.contains("unknown command") {
         return ToolError::new(code::NOT_FOUND, msg, "call list_commands with a filter to find the command id");
@@ -304,7 +298,6 @@ const TOOL_ALIASES: &[(&str, &str)] = &[
     ("save_file", "save"),
     ("new_deck", "new"),
     ("status", "server_status"),
-    ("build", "build_deck"),
     ("job", "job_status"),
     ("stop", "cancel"),
     ("commands", "list_commands"),
