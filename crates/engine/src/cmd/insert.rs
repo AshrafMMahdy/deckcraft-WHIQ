@@ -1225,8 +1225,16 @@ fn table(s: &mut Session, p: &Value) -> Result<Value> {
     Ok(json!({"id": id}))
 }
 
-pub fn chart_type(name: &str) -> ChartType {
-    match name.to_ascii_lowercase().replace(['-', '_', ' '], "").as_str() {
+/// The chart kinds by PowerPoint's names (Insert Chart), as every chart tool reads them: insert.chart, chart.type and build_deck.
+pub const CHART_KINDS: &str = "column, bar (horizontal), stackedColumn, percentColumn, stackedBar, percentBar, line, lineMarkers, stackedLine, \
+     area, stackedArea, pie, doughnut, scatter, bubble, radar, filledRadar, waterfall, funnel, histogram, pareto, treemap, sunburst, \
+     boxWhisker, stock, surface, combo";
+
+/// A chart kind by its PowerPoint name — "bar" is the horizontal one, "column" the vertical one, as in PowerPoint. A name that
+/// is none of them is `None`: the caller refuses it in words (it was read as a column chart before, without a word).
+pub fn chart_type(name: &str) -> Option<ChartType> {
+    Some(match name.to_ascii_lowercase().replace(['-', '_', ' '], "").as_str() {
+        "column" | "clusteredcolumn" => ChartType::Column,
         "bar" | "clusteredbar" => ChartType::Bar,
         "stackedbar" => ChartType::StackedBar,
         "percentbar" => ChartType::PercentBar,
@@ -1253,12 +1261,18 @@ pub fn chart_type(name: &str) -> ChartType {
         "stock" => ChartType::Stock,
         "surface" => ChartType::Surface,
         "combo" => ChartType::Combo,
-        _ => ChartType::Column,
-    }
+        _ => return None,
+    })
+}
+
+/// The refusal of a chart kind no chart tool draws: what was sent and what to send instead.
+pub(crate) fn unknown_chart_kind(cmd: &str, name: &str) -> EngineError {
+    bad(cmd, format!("chart kind `{name}` is not one DeckCraft draws; send one of: {CHART_KINDS}"))
 }
 
 fn chart(s: &mut Session, p: &Value) -> Result<Value> {
-    let kind = chart_type(str_param(p, "type").unwrap_or("column"));
+    let name = str_param(p, "type").unwrap_or("column");
+    let kind = chart_type(name).ok_or_else(|| unknown_chart_kind("insert.chart", name))?;
     let mut c = Chart::sample(kind);
     if let Some(cats) = p.get("categories").and_then(Value::as_array) {
         c.categories = cats.iter().map(|v| v.as_str().map(String::from).unwrap_or_else(|| v.to_string())).collect();
@@ -1727,7 +1741,8 @@ fn with_chart(s: &mut Session, p: &Value, cmd: &str, f: impl Fn(&mut Chart) -> R
 }
 
 fn chart_type_cmd(s: &mut Session, p: &Value) -> Result<Value> {
-    let k = chart_type(str_param(p, "type").unwrap_or("column"));
+    let name = str_param(p, "type").unwrap_or("column");
+    let k = chart_type(name).ok_or_else(|| unknown_chart_kind("chart.type", name))?;
     with_chart(s, p, "chart.type", |c| {
         c.kind = k;
         c.vary_colors =

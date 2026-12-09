@@ -1302,12 +1302,13 @@ fn chart_slide(b: &mut Builder, title: &str, spec: &Value, notes: Option<&str>) 
             }
         },
     };
-    let kind = match kind_name.to_ascii_lowercase().as_str() {
-        // The platform's `bar` is pptxgenjs's vertical bar: a column chart.
-        "bar" | "column" => ChartType::Column,
-        "hbar" | "horizontal" | "horizontalbar" => ChartType::Bar,
-        other => super::insert::chart_type(other),
-    };
+    // One reading of a chart kind for every chart tool (insert.chart, chart.type, here): PowerPoint's names, "bar" horizontal.
+    let kind = super::insert::chart_type(kind_name).ok_or_else(|| {
+        bad(
+            "deck.build",
+            format!("chart slide `{title}`: chart kind `{kind_name}` is not one DeckCraft draws; send one of: {}", super::insert::CHART_KINDS),
+        )
+    })?;
     let pie = matches!(kind, ChartType::Pie | ChartType::Doughnut);
     let palette = [b.theme.accent, b.theme.accent2, b.theme.heading, b.theme.muted];
     let mut chart = Chart::sample(kind);
@@ -2025,6 +2026,40 @@ mod tests {
         s.execute("deck.build", &json!({"title": "Whole"})).unwrap();
         assert_eq!(s.documents().len(), 2);
         let _ = std::fs::remove_file(&blocker);
+    }
+
+    /// Item 63.1 (owner, 2026-12-09): a chart kind reads the same in every chart tool — PowerPoint's names, `bar` the horizontal
+    /// one (build_deck drew it as columns, insert.chart as bars) — and a kind no tool knows is refused with the list, not drawn
+    /// as a column chart.
+    #[test]
+    fn whiq_chart_kinds_read_as_powerpoint_in_every_chart_tool() {
+        let kinds = |s: &Session| -> Vec<ChartType> {
+            s.doc()
+                .unwrap()
+                .doc
+                .slides
+                .iter()
+                .flat_map(|sl| sl.shapes.iter())
+                .filter_map(|sh| match &sh.kind {
+                    ShapeKind::Chart(c) => Some(c.kind),
+                    _ => None,
+                })
+                .collect()
+        };
+        let mut s = Session::with_new();
+        let chart = |k: &str| json!({"layout": "chart", "title": k, "chart": {"kind": k, "categories": ["A", "B"], "series": [{"name": "n", "values": [1, 2]}]}});
+        s.execute("deck.build", &json!({"title": "Kinds", "slides": [chart("bar"), chart("column"), chart("Stacked Bar")]})).unwrap();
+        assert_eq!(kinds(&s), [ChartType::Bar, ChartType::Column, ChartType::StackedBar]);
+        for bad_kind in ["hbar", "horizontal", "columns"] {
+            let e = s.execute("deck.build", &json!({"title": "Bad", "slides": [chart(bad_kind)]})).unwrap_err().to_string();
+            assert!(e.contains(&format!("chart kind `{bad_kind}` is not one DeckCraft draws")) && e.contains("bar (horizontal)"), "{e}");
+        }
+        let e = s.execute("insert.chart", &json!({"type": "barz"})).unwrap_err().to_string();
+        assert!(e.contains("chart kind `barz`") && e.contains("column,"), "{e}");
+        s.execute("insert.chart", &json!({"type": "bar"})).unwrap();
+        let e = s.execute("chart.type", &json!({"type": "sideways"})).unwrap_err().to_string();
+        assert!(e.contains("chart kind `sideways`"), "{e}");
+        s.execute("chart.type", &json!({"type": "column"})).unwrap();
     }
 
     #[test]

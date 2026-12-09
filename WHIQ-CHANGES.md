@@ -57,7 +57,7 @@ heading with its accent rule, and the layouts:
 | `kpi` | `kpis: [{label, value}]` or `Label: Value` bullets (2–4) | cards, value size by length |
 | `section` | `title`, `subtitle?` | band-coloured divider on the Section Header layout |
 | `quote` | `quote`, `attribution` | accent2 band, italic, `— attribution` |
-| `chart` | `chart: {kind: bar\|column\|line\|pie\|…, categories, series}` or a numeric `table` | native chart in the theme palette, legend when several series, data labels except line |
+| `chart` | `chart: {kind: column\|bar\|line\|pie\|…, categories, series}` (PowerPoint's names, as insert.chart and chart.type read them: `bar` is horizontal; a name none of them knows is refused with the list) or a numeric `table` | native chart in the theme palette, legend when several series, data labels except line |
 | `image` | `image` / `images`: `{path, position: full\|left\|right\|logo, caption}`, `overlays` | full (up to two side by side), half-slide left/right with the body narrowed beside it, logo top right |
 
 Every slide takes `notes` (speaker notes). Inline `**bold**`, `*italic*`, `` `code` `` become
