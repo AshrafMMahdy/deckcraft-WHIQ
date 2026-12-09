@@ -118,14 +118,18 @@ fn new(s: &mut Session, p: &Value) -> Result<Value> {
             }
         };
         let mut slide = defaults::new_slide(doc, layout).ok_or_else(|| bad("slide.new", NO_ID_SPACE))?;
-        if let Some(t) = str_param(p, "title")
-            && let Some(sh) = slide.shapes.iter_mut().find(|x| x.ph_type().is_some_and(|k| k.is_title()))
-        {
+        // WHIQ (item 63 review): a title or body for a layout without that box is refused in words (it was dropped without one)
+        let layout_name = doc.layout(layout).map(|(_, l)| l.name.clone()).unwrap_or_default();
+        if let Some(t) = str_param(p, "title") {
+            let sh = slide.shapes.iter_mut().find(|x| x.ph_type().is_some_and(|k| k.is_title())).ok_or_else(|| {
+                bad("slide.new", format!("the layout \"{layout_name}\" has no title box for `title`: choose a layout with one (title, titleOnly, titleAndContent …) or add the text with insert.textBox after the slide"))
+            })?;
             sh.text = Some(TextBody::from_text(t));
         }
-        if let Some(b) = str_param(p, "body")
-            && let Some(sh) = body_placeholder(&mut slide.shapes)
-        {
+        if let Some(b) = str_param(p, "body") {
+            let sh = body_placeholder(&mut slide.shapes).ok_or_else(|| {
+                bad("slide.new", format!("the layout \"{layout_name}\" has no content box for `body`: choose a layout with one (titleAndContent, twoContent …) or add the text with insert.textBox after the slide"))
+            })?;
             let mut body = TextBody::from_text(b);
             // Leading tabs set the outline level, as in text.set.
             for para in &mut body.paragraphs {
@@ -168,7 +172,8 @@ fn body_placeholder(shapes: &mut [deckcraft_model::Shape]) -> Option<&mut deckcr
     use deckcraft_model::PhType;
     let rank = |sh: &deckcraft_model::Shape| {
         let ph = sh.ph.as_ref()?;
-        if ph.kind.is_title() {
+        // (item 63 review) never the date, footer, slide number or header box: the body would have gone into the footer
+        if ph.kind.is_title() || matches!(ph.kind, PhType::Date | PhType::Footer | PhType::SlideNum | PhType::Header | PhType::SlideImage) {
             return None;
         }
         let text = matches!(ph.kind, PhType::Body | PhType::Obj | PhType::SubTitle);
@@ -724,5 +729,40 @@ mod tests {
         let got: Vec<(u8, String)> = paras.iter().map(|p| (p.level, p.text())).collect();
         let want = [(0, "Level one"), (1, "Level two"), (2, "Level three"), (0, "Level one again")];
         assert_eq!(got, want.iter().map(|(l, t)| (*l, t.to_string())).collect::<Vec<_>>());
+    }
+
+    /// Item 63 review: text for a box the layout does not have is refused in words, nothing added; a table's and a chart's data
+    /// are read whole (a number is its text, "2" a number) or refused in words.
+    #[test]
+    fn item63_review_slide_table_and_chart_inputs() {
+        let mut s = Session::with_new();
+        let before = s.doc().expect("doc").doc.slides.len();
+        let e = s.execute("slide.new", &json!({"layout": "titleOnly", "title": "T", "body": "dropped before"})).expect_err("body refused");
+        assert!(e.to_string().contains("no content box for `body`"), "{e}");
+        let e = s.execute("slide.new", &json!({"layout": "blank", "title": "T"})).expect_err("title refused");
+        assert!(e.to_string().contains("no title box for `title`"), "{e}");
+        assert_eq!(s.doc().expect("doc").doc.slides.len(), before, "nothing added");
+        s.execute("slide.new", &json!({"layout": "titleOnly", "title": "Table"})).expect("slide");
+        // the table takes the data's size; a number is its text
+        let id = s.execute("insert.table", &json!({"data": [["Item", "Qty"], ["Bolts", 12], ["Nuts", "7"]]})).expect("table")["id"].as_u64().expect("id");
+        let st = s.doc().expect("doc");
+        let slide = st.doc.slides.get(st.selection.slide).expect("slide");
+        let sh = slide.shapes.iter().find(|x| u64::from(x.id.0) == id).expect("table shape");
+        let deckcraft_model::ShapeKind::Table(t) = &sh.kind else { panic!("not a table") };
+        let text = |r: usize, c: usize| t.cell(r, c).map(|x| x.text.text()).unwrap_or_default();
+        assert_eq!((t.rows.len(), text(1, 1), text(2, 0)), (3, "12".to_string(), "Nuts".to_string()));
+        let e = s.execute("insert.table", &json!({"rows": 2, "cols": 2, "data": [["a"], ["b"], ["c"]]})).expect_err("too many rows");
+        assert!(e.to_string().contains("more than the table's 2 by 2"), "{e}");
+        let e = s.execute("insert.table", &json!({"data": [["a", {"x": 1}]]})).expect_err("object cell");
+        assert!(e.to_string().contains("row 1, cell 2"), "{e}");
+        // a chart value written as text is a number; a word is refused; a series without a name is "Series N"
+        s.execute("insert.chart", &json!({"type": "column", "categories": ["A", "B"], "series": [{"values": [1, "2"]}]})).expect("chart");
+        let e = s.execute("insert.chart", &json!({"type": "column", "series": [{"name": "S", "values": [1, "two"]}]})).expect_err("word refused");
+        assert!(e.to_string().contains("series 1, value 2 is a number"), "{e}");
+        let st = s.doc().expect("doc");
+        let slide = st.doc.slides.get(st.selection.slide).expect("slide");
+        let chart = slide.shapes.iter().find_map(|x| match &x.kind { deckcraft_model::ShapeKind::Chart(c) => Some(c), _ => None }).expect("chart");
+        assert_eq!(chart.series[0].values, vec![Some(1.0), Some(2.0)]);
+        assert_eq!(chart.series[0].name, "Series 1");
     }
 }

@@ -864,3 +864,15 @@ of a macro-enabled deck named .pptx, which a .pptx cannot hold (below).
   `chart.type` read the kinds the same way — PowerPoint's names, `bar` horizontal, `column` vertical — and a name neither knows
   is refused with the list (it was drawn as a column chart without a word). Test: `insert.rs`
   `whiq_chart_kinds_read_as_powerpoint_and_an_unknown_kind_is_refused`.
+
+## Item 63 review (2026-12-09): a table's and a chart's data read whole or refused; text for a missing box refused
+
+- **insert.table `data`**: a number or true / false is its text, null an empty cell; without `rows` / `cols` the table takes the
+  data's size; more rows or columns than the table, a row that is not a list or a cell that is an object is refused in words. A
+  number was left empty and rows past `rows` dropped, without a word.
+- **insert.chart / chart.data `series`**: each value a number, a number written as text ("2", as the chart's data sheet reads what is
+  typed) or null (an empty point); anything else is refused (it became an empty point). A series without a name is "Series N", as
+  PowerPoint names it. **chart.data `levels`** past the chart's 16 are refused (they were cut).
+- **slide.new** refuses a `title` or `body` for a layout without that box (it was dropped), and a body never goes into a date,
+  footer or slide-number box.
+- Test: `item63_review_slide_table_and_chart_inputs`.

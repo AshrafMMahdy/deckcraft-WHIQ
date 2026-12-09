@@ -1212,18 +1212,61 @@ fn table(s: &mut Session, p: &Value) -> Result<Value> {
             n => Err(bad("insert.table", format!("`{key}` {n} is outside 1 to 75, what Insert Table takes"))),
         }
     };
-    let (rows, cols) = (count("rows")?, count("cols")?);
+    // WHIQ (item 63 review): `data` is read whole or refused in words — a number or a true / false is its text, null an empty
+    // cell; more rows or columns than the table has, a row that is not a list, or a cell that is a list or an object is refused
+    // (a number was left empty and the rows past `rows` dropped, without a word). Without `rows` / `cols`, the table takes the
+    // data's size.
+    let data: Option<Vec<Vec<String>>> = match p.get("data") {
+        None | Some(Value::Null) => None,
+        Some(Value::Array(rs)) => Some(
+            rs.iter()
+                .enumerate()
+                .map(|(r, row)| {
+                    let row = row.as_array().ok_or_else(|| bad("insert.table", format!("`data` row {} is not a list of cells (got {row})", r + 1)))?;
+                    row.iter()
+                        .enumerate()
+                        .map(|(c, v)| match v {
+                            Value::String(t) => Ok(t.clone()),
+                            Value::Number(n) => Ok(n.to_string()),
+                            Value::Bool(b) => Ok(b.to_string()),
+                            Value::Null => Ok(String::new()),
+                            other => Err(bad("insert.table", format!("`data` row {}, cell {} is text or a number (got {other})", r + 1, c + 1))),
+                        })
+                        .collect::<Result<Vec<String>>>()
+                })
+                .collect::<Result<Vec<_>>>()?,
+        ),
+        Some(other) => return Err(bad("insert.table", format!("`data` is a list of rows, each a list of cells (got {other})"))),
+    };
+    let given = |key: &str| p.get(key).is_some_and(|v| !v.is_null());
+    let (rows, cols) = match &data {
+        Some(d) if !given("rows") && !given("cols") && !d.is_empty() => {
+            let c = d.iter().map(Vec::len).max().unwrap_or(1).max(1);
+            if d.len() > 75 || c > 75 {
+                return Err(bad("insert.table", format!("`data` is {} rows by {c} columns, and Insert Table takes 1 to 75 of each", d.len())));
+            }
+            (d.len(), c)
+        }
+        _ => (count("rows")?, count("cols")?),
+    };
+    if let Some(d) = &data {
+        let widest = d.iter().map(Vec::len).max().unwrap_or(0);
+        if d.len() > rows || widest > cols {
+            return Err(bad(
+                "insert.table",
+                format!("`data` is {} rows by {widest} columns, more than the table's {rows} by {cols}: send `rows` and `cols` that hold it (or leave them out: the table takes the data's size)", d.len()),
+            ));
+        }
+    }
     let size = s.doc()?.doc.slide_size;
     let w = size.width * 0.8;
     let rh = 40.0;
     let rect = rect_param(p, "rect").unwrap_or(Xfrm::new(size.width * 0.1, (size.height - rh * rows as f64).max(0.0) / 2.0, w, rh * rows as f64));
     let mut t = Table::new(rows, cols, rect.w, rect.h / rows as f64);
-    if let Some(data) = p.get("data").and_then(Value::as_array) {
-        for (r, row) in data.iter().enumerate() {
-            for (c, v) in row.as_array().map(|a| a.as_slice()).unwrap_or(&[]).iter().enumerate() {
-                if let (Some(cell), Some(text)) = (t.cell_mut(r, c), v.as_str()) {
-                    cell.text = TextBody::from_text(text);
-                }
+    for (r, row) in data.iter().flatten().enumerate() {
+        for (c, text) in row.iter().enumerate() {
+            if let Some(cell) = t.cell_mut(r, c) {
+                cell.text = TextBody::from_text(text);
             }
         }
     }
@@ -1276,22 +1319,66 @@ pub(crate) fn unknown_chart_kind(cmd: &str, name: &str) -> EngineError {
     bad(cmd, format!("chart kind `{name}` is not one DeckCraft draws; send one of: {CHART_KINDS}"))
 }
 
+/// WHIQ (item 63 review): a chart's `categories`, each a label (a number is its text); not a list is refused.
+fn categories_param(p: &Value, cmd: &str) -> Result<Option<Vec<String>>> {
+    match p.get("categories") {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::Array(a)) => Ok(Some(a.iter().map(|v| v.as_str().map(String::from).unwrap_or_else(|| v.to_string())).collect())),
+        Some(other) => Err(bad(cmd, format!("`categories` is a list of labels (got {other})"))),
+    }
+}
+
+/// WHIQ (item 63 review): a chart's `series`, read whole or refused in words: each {name?, values}, a value a number, a number
+/// written as text ("2", as the chart's data sheet reads what is typed) or null (an empty point); anything else is refused (a
+/// value that was not a number became an empty point without a word). A series without a name is "Series N", as PowerPoint
+/// names it.
+fn series_param(p: &Value, cmd: &str) -> Result<Option<Vec<deckcraft_model::chart::Series>>> {
+    let list = match p.get("series") {
+        None | Some(Value::Null) => return Ok(None),
+        Some(Value::Array(a)) => a,
+        Some(other) => return Err(bad(cmd, format!("`series` is a list of {{name, values}} (got {other})"))),
+    };
+    list.iter()
+        .enumerate()
+        .map(|(i, sv)| {
+            let n = i + 1;
+            if !sv.is_object() {
+                return Err(bad(cmd, format!("`series` entry {n} is {{name, values}} (got {sv})")));
+            }
+            let values = match sv.get("values") {
+                None | Some(Value::Null) => Vec::new(),
+                Some(Value::Array(a)) => a
+                    .iter()
+                    .enumerate()
+                    .map(|(k, v)| match v {
+                        Value::Number(x) => Ok(x.as_f64()),
+                        Value::Null => Ok(None),
+                        Value::String(t) if t.trim().parse::<f64>().is_ok_and(f64::is_finite) => Ok(t.trim().parse::<f64>().ok()),
+                        other => Err(bad(cmd, format!("series {n}, value {} is a number (or null for an empty point); got {other}", k + 1))),
+                    })
+                    .collect::<Result<Vec<_>>>()?,
+                Some(other) => return Err(bad(cmd, format!("series {n}'s `values` is a list of numbers (got {other})"))),
+            };
+            let name = match sv.get("name") {
+                None | Some(Value::Null) => format!("Series {n}"),
+                Some(Value::String(t)) => t.clone(),
+                Some(other) => other.to_string(),
+            };
+            Ok(deckcraft_model::chart::Series { name, values, ..Default::default() })
+        })
+        .collect::<Result<Vec<_>>>()
+        .map(Some)
+}
+
 fn chart(s: &mut Session, p: &Value) -> Result<Value> {
     let name = str_param(p, "type").unwrap_or("column");
     let kind = chart_type(name).ok_or_else(|| unknown_chart_kind("insert.chart", name))?;
     let mut c = Chart::sample(kind);
-    if let Some(cats) = p.get("categories").and_then(Value::as_array) {
-        c.categories = cats.iter().map(|v| v.as_str().map(String::from).unwrap_or_else(|| v.to_string())).collect();
+    if let Some(cats) = categories_param(p, "insert.chart")? {
+        c.categories = cats;
     }
-    if let Some(series) = p.get("series").and_then(Value::as_array) {
-        c.series = series
-            .iter()
-            .map(|sv| deckcraft_model::chart::Series {
-                name: sv.get("name").and_then(Value::as_str).unwrap_or("Series").to_string(),
-                values: sv.get("values").and_then(Value::as_array).map(|a| a.iter().map(Value::as_f64).collect()).unwrap_or_default(),
-                ..Default::default()
-            })
-            .collect();
+    if let Some(series) = series_param(p, "insert.chart")? {
+        c.series = series;
     }
     if let Some(t) = p.get("title") {
         c.title = t.as_str().map(String::from);
@@ -1770,27 +1857,28 @@ fn chart_type_cmd(s: &mut Session, p: &Value) -> Result<Value> {
 }
 
 fn chart_data(s: &mut Session, p: &Value) -> Result<Value> {
-    let cats: Option<Vec<String>> = p
-        .get("categories")
-        .and_then(Value::as_array)
-        .map(|a| a.iter().map(|v| v.as_str().map(String::from).unwrap_or_else(|| v.to_string())).collect());
-    let series: Option<Vec<deckcraft_model::chart::Series>> = p.get("series").and_then(Value::as_array).map(|a| {
-        a.iter()
-            .map(|sv| deckcraft_model::chart::Series {
-                name: sv.get("name").and_then(Value::as_str).unwrap_or("Series").to_string(),
-                values: sv.get("values").and_then(Value::as_array).map(|v| v.iter().map(Value::as_f64).collect()).unwrap_or_default(),
-                ..Default::default()
-            })
-            .collect()
-    });
-    let levels: Option<Vec<Vec<String>>> = p.get("levels").and_then(Value::as_array).map(|a| {
-        a.iter()
-            .take(deckcraft_model::chart::MAX_LEVELS)
-            .map(|l| {
-                l.as_array().map(|v| v.iter().map(|x| x.as_str().map(String::from).unwrap_or_else(|| x.to_string())).collect()).unwrap_or_default()
-            })
-            .collect()
-    });
+    let cats = categories_param(p, "chart.data")?;
+    let series = series_param(p, "chart.data")?;
+    // WHIQ (item 63 review): levels past the chart's 16 are refused (they were cut without a word), a level that is not a list too
+    let levels: Option<Vec<Vec<String>>> = match p.get("levels") {
+        None | Some(Value::Null) => None,
+        Some(Value::Array(a)) => {
+            if a.len() > deckcraft_model::chart::MAX_LEVELS {
+                return Err(bad("chart.data", format!("`levels` has {} category levels; a chart holds at most {}", a.len(), deckcraft_model::chart::MAX_LEVELS)));
+            }
+            Some(
+                a.iter()
+                    .enumerate()
+                    .map(|(i, l)| {
+                        l.as_array()
+                            .map(|v| v.iter().map(|x| x.as_str().map(String::from).unwrap_or_else(|| x.to_string())).collect())
+                            .ok_or_else(|| bad("chart.data", format!("`levels` entry {} is a list of labels (got {l})", i + 1)))
+                    })
+                    .collect::<Result<_>>()?,
+            )
+        }
+        Some(other) => return Err(bad("chart.data", format!("`levels` is a list of label lists (got {other})"))),
+    };
     with_chart(s, p, "chart.data", |c| {
         if let Some(cs) = &cats {
             c.categories = cs.clone();
