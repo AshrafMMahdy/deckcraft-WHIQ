@@ -48,8 +48,8 @@ params:{none:true}}, {command:\"shape.line\", params:{color:\"#C53030\"}}, {comm
 percentOf:7, rect:[5,60,90,30]}}, {command:\"shape.line\", params:{color:\"#C53030\", tail:\"triangle\"}}, {command:\"insert.textBox\", \
 params:{percentOf:7, rect:[40,92,30,6], text:\"Delivery route\"}}] (a line runs from its rect's top-left to bottom-right, flip: \"v\" from \
 bottom-left; it holds no text: its label is a text box; a shape's text keeps the theme's colour, white on an accent fill, so with \
-fill none set its text colour with format.color). list_commands {filter: \"chart.\"} gives a family's full \
-params (filter: the whole list is long). Every answer \
+fill none set its text colour with format.color). list_commands {query: \"chart.\"} gives a family's full \
+params (query: the whole list is long). Every answer \
 names in `documents_touched` the presentations the call opened, closed, saved or changed; open of a PowerPoint file says in \
 `would_drop` what a save would lose, when anything.";
 
@@ -175,7 +175,7 @@ fn command_needs_no_document(id: &str) -> bool {
 /// The array a tool's `offset` / `limit` page through.
 fn page_pointer(name: &str, args: &Value) -> Option<&'static str> {
     match name {
-        "list_commands" => Some(""),
+        "list_commands" => Some("/items"),
         "inspect" if args.get("slide").is_some_and(|v| !v.is_null()) => Some("/shapes"),
         "inspect" => Some("/slides"),
         _ => None,
@@ -1017,7 +1017,7 @@ impl Server {
             ToolError::new(
                 code::NOT_FOUND,
                 format!("unknown command `{id}`"),
-                format!("call list_commands with a filter; closest: {}", close.join(", ")),
+                format!("call list_commands with a query; closest: {}", close.join(", ")),
             )
             .with("closest", json!(close))
         })

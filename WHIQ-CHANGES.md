@@ -901,3 +901,7 @@ of a macro-enabled deck named .pptx, which a .pptx cannot hold (below).
   - `overwrite` is an argument of the tools that write a file (save, execute, batch, export_markdown, render, render_preview — in
     their schemas), refused on any other (it was a common argument every tool took and most ignored). The instructions no longer say
     an unknown argument is ignored with a warning (it is refused). Test: `overwrite_only_where_a_tool_writes`.
+- **Item 64.3 and 64.4 (owner, 2026-12-10).** list_commands takes `query` (it was `filter`), `offset`, `limit` and answers {items,
+  total, offset}. A batch whose step fails is undone whole, as GridCraft's is, unless keepGoing (it kept the steps before it).
+  Tests: `a_batch_error_undoes_the_batch_and_nothing_of_the_failed_step_stays`, `a_failed_batch_says_what_it_changed`, the
+  contract's list_commands paging.

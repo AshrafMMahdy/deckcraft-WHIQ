@@ -223,9 +223,9 @@ pub fn tool_definitions() -> Vec<Value> {
         tool(
             "list_commands",
             "List commands",
-            "Every command (id, label, ribbon/menu place, shortcut, parameter summary, whether it is enabled now). Filter by a substring of id or label.",
+            "Every command (id, label, ribbon/menu place, shortcut, parameter summary, whether it is enabled now), as {items, total, offset}. Filter with `query` (a substring of id or label); page with offset / limit.",
             obj(
-                json!({"filter": string("Substring of the id or label, e.g. `format.` or `slide`"), "offset": int("Skip this many (continue_from of a truncated answer)"), "limit": int("At most this many")}),
+                json!({"query": string("Substring of the id or label, e.g. `format.` or `slide`"), "offset": int("Skip this many (continue_from of a truncated answer)"), "limit": int("At most this many")}),
                 &[],
             ),
             true,
@@ -248,7 +248,7 @@ pub fn tool_definitions() -> Vec<Value> {
         tool(
             "batch",
             "Run several commands",
-            "Run many commands in one call, in order: each item is {command, params} as for execute; `slide` on an item makes that slide current first. Stops at the first error unless keepGoing: the steps before the error are kept and nothing of the failed step is applied, so send only the failed step and the ones after it again (fixed); with keepGoing the rest run and each result says ok or its error. A cancel (stop) undoes the whole batch: the presentation is as it was before the call. Returns each result. Thousands of items fit one call.",
+            "Run many commands in one call, in order: each item is {command, params} as for execute; `slide` on an item makes that slide current first. A step that fails undoes the whole batch (the presentation is as it was before the call) and the error says which failed: fix it and send the batch again; with keepGoing the rest run past a failure, what worked is kept and each result says ok or its error. A cancel (stop) undoes the whole batch too. Returns each result. Thousands of items fit one call.",
             obj(
                 json!({"commands": {"type": "array", "items": obj(json!({
                     "command": string("Command id from list_commands"),
@@ -462,10 +462,10 @@ fn wrap(r: Result<Value, String>) -> ToolResult {
     }
 }
 
-/// The text a batch's failed step carries when the cancelled batch was undone as a whole.
+/// The text a batch's failed step carries when the batch was undone as a whole (a cancel, or a failed step without keepGoing).
 pub(crate) const BATCH_UNDONE: &str = "; the batch was undone (the presentation is as it was before it)";
 
-/// Put back what a cancelled batch did; the note its failed step carries.
+/// Put back what a cancelled or failed batch did; the note its failed step carries.
 fn undo_batch(b: &mut dyn Backend, before: Option<Before>) -> &'static str {
     match (before, b.session()) {
         (Some(before), Some(s)) => {
@@ -480,18 +480,19 @@ fn undo_batch(b: &mut dyn Backend, before: Option<Before>) -> &'static str {
 pub fn call_tool(b: &mut dyn Backend, name: &str, a: &Value) -> ToolResult {
     let a = if a.is_object() { a.clone() } else { json!({}) };
     match name {
+        // (item 64.3, owner 2026-12-10: one way in the five engines — query, offset, limit, continue_from — and one answer,
+        // {items, total, offset}; offset / limit page it as every reading list pages)
         "list_commands" => wrap(b.call("engine.commands", json!({})).map(|v| {
-            let f = a.get("filter").and_then(Value::as_str).unwrap_or("").to_lowercase();
-            Value::Array(
-                crate::commands::listed(v.as_array().cloned().unwrap_or_default())
-                    .into_iter()
-                    .filter(|c| {
-                        f.is_empty()
-                            || c.get("id").and_then(Value::as_str).is_some_and(|i| i.to_lowercase().contains(&f))
-                            || c.get("label").and_then(Value::as_str).is_some_and(|i| i.to_lowercase().contains(&f))
-                    })
-                    .collect(),
-            )
+            let f = a.get("query").and_then(Value::as_str).unwrap_or("").to_lowercase();
+            let items: Vec<Value> = crate::commands::listed(v.as_array().cloned().unwrap_or_default())
+                .into_iter()
+                .filter(|c| {
+                    f.is_empty()
+                        || c.get("id").and_then(Value::as_str).is_some_and(|i| i.to_lowercase().contains(&f))
+                        || c.get("label").and_then(Value::as_str).is_some_and(|i| i.to_lowercase().contains(&f))
+                })
+                .collect();
+            json!({"total": items.len(), "offset": 0, "items": items})
         })),
         "execute" => {
             let Some(c) = a.get("command").and_then(Value::as_str) else { return ToolResult::error("missing `command`") };
@@ -509,7 +510,8 @@ pub fn call_tool(b: &mut dyn Backend, name: &str, a: &Value) -> ToolResult {
             let n = commands.len();
             deckcraft_engine::task::phase("running commands", 0.0, 1.0);
             // WHIQ parity pass: a cancelled batch is undone as a whole (the presentation as it was
-            // before the call), as in every craft app. An error keeps the steps before it.
+            // before the call), as in every craft app. WHIQ (item 64.4, owner 2026-12-10): a failed step undoes it as a whole too,
+            // unless keepGoing, as GridCraft's batch does.
             let mut before = b.session().map(|s| Before::take(s));
             for (k, c) in commands.into_iter().enumerate() {
                 let id = c.get("command").and_then(Value::as_str).unwrap_or("");
@@ -544,10 +546,12 @@ pub fn call_tool(b: &mut dyn Backend, name: &str, a: &Value) -> ToolResult {
                         return ToolResult { content: vec![json!({"type": "text", "text": Value::Array(out).to_string()})], is_error: true };
                     }
                     Err(e) => {
-                        out.push(json!({"command": id, "ok": false, "error": e}));
                         if !keep {
+                            let note = undo_batch(b, before.take());
+                            out.push(json!({"command": id, "ok": false, "error": format!("{e}{note}")}));
                             return ToolResult { content: vec![json!({"type": "text", "text": Value::Array(out).to_string()})], is_error: true };
                         }
+                        out.push(json!({"command": id, "ok": false, "error": e}));
                     }
                 }
             }

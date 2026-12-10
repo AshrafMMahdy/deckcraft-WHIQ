@@ -318,7 +318,7 @@ fn one_answer_size_reading_tools_page_and_editing_tools_list_25() {
     assert!(r["structuredContent"].to_string().encode_utf16().count() <= 131_072, "within the rule");
     assert!(r["structuredContent"].to_string().contains("result_truncated") || r["structuredContent"]["continue_from"].as_u64() != Some(0), "{}", r.to_string().chars().take(400).collect::<String>());
     let next = m.ok("list_commands", json!({"offset": 3, "limit": 5}));
-    assert_eq!(next["result"].as_array().unwrap().len(), 5);
+    assert!(next["items"].as_array().unwrap().len() == 5 && next["offset"] == 3 && next["total"].as_u64().unwrap() > 5, "{next}");
     // the old size argument is not one this tool takes
     let r = m.ok("server_status", json!({}));
     assert_eq!(r["limits"]["max_answer_chars"], 131_072);
@@ -627,11 +627,11 @@ fn annotations_tell_reads_from_writes() {
     assert_eq!(files("execute"), cmds);
     assert_eq!(files("batch"), cmds);
     for id in cmds["commands"].as_object().unwrap().keys() {
-        let l = m.ok("list_commands", json!({"filter": id}));
+        let l = m.ok("list_commands", json!({"query": id}));
         assert!(l.to_string().contains(&format!("\"{id}\"")), "{id} is a command: {l}");
     }
     // a command shows the parameters its route reads (the tool it replaced read them): an agent finds them with the command
-    let l = m.ok("list_commands", json!({"filter": "shape.insert"}));
+    let l = m.ok("list_commands", json!({"query": "shape.insert"}));
     assert!(l.to_string().contains("fill?: #RRGGBB|accent1..6|none"), "{l}");
     for t in &tools {
         for k in t["_meta"]["whiq/files"]["read"].as_array().into_iter().flatten() {

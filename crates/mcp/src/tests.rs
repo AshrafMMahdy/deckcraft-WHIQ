@@ -174,11 +174,13 @@ fn unknown_arguments_and_params_are_refused_in_words() {
     let w = r["result"]["structuredContent"]["error"].to_string();
     assert!(w.contains("`data` is not a param of this command") && w.contains("categories") && w.contains("series"), "{w}");
     assert_eq!(charts(&tool(&mut s, "execute", json!({"command": "slide.inspect", "params": {}}))), before, "nothing was inserted");
-    let r = call(&mut s, 3, "tools/call", json!({"name": "list_commands", "arguments": {"query": "theme", "limit": 1}}));
+    // (item 64.3) one way in the five engines: query, offset, limit — `filter` went; one answer, {items, total, offset}
+    let r = call(&mut s, 3, "tools/call", json!({"name": "list_commands", "arguments": {"filter": "theme", "limit": 1}}));
     assert_eq!(r["result"]["isError"], true, "{r}");
-    assert!(r["result"]["structuredContent"]["error"].to_string().contains("`query` is not an argument"), "{r}");
-    let r = call(&mut s, 4, "tools/call", json!({"name": "list_commands", "arguments": {"filter": "theme", "limit": 1}}));
-    assert_eq!(r["result"]["structuredContent"]["result"].as_array().unwrap().len(), 1, "limit is honoured");
+    assert!(r["result"]["structuredContent"]["error"].to_string().contains("`filter` is not an argument") && r["result"]["structuredContent"]["error"].to_string().contains("query"), "{r}");
+    let r = call(&mut s, 4, "tools/call", json!({"name": "list_commands", "arguments": {"query": "theme", "offset": 1, "limit": 1}}));
+    let sc = &r["result"]["structuredContent"];
+    assert!(sc["items"].as_array().unwrap().len() == 1 && sc["total"].as_u64().unwrap() > 1 && sc["offset"] == 1, "limit and offset are honoured: {sc}");
     // The command's own parameters stay inside `params`.
     tool(&mut s, "execute", json!({"command": "slide.new", "params": {"layout": "blank"}}));
     let tools = call(&mut s, 5, "tools/list", json!({}));
@@ -385,7 +387,7 @@ fn every_answer_names_the_presentations_it_touched() {
         ("inspect", json!({})),
         ("execute", json!({"command": "slide.inspect", "params": {}})),
         ("execute", json!({"command": "edit.select", "params": {"ids": []}})),
-        ("list_commands", json!({"filter": "slide."})),
+        ("list_commands", json!({"query": "slide."})),
     ] {
         assert!(answer(&mut s, name, args.clone()).get("documents_touched").is_none(), "{name} {args} touches nothing");
     }
@@ -496,7 +498,7 @@ fn the_commands_do_what_the_tools_they_replaced_did() {
     assert!(shape_on(&mut s, ink["ink"].as_u64().unwrap()).to_string().to_lowercase().contains("ink"), "an ink layer");
     let e = refused(&mut s, "execute", json!({"command": "draw.ink", "params": {"points": [[1, 2]]}}));
     assert!(e["reason"].as_str().unwrap().contains("at least two"), "{e}");
-    let l = answer(&mut s, "list_commands", json!({"filter": "draw.ink"}));
+    let l = answer(&mut s, "list_commands", json!({"query": "draw.ink"}));
     assert!(l.to_string().contains("highlighter"), "{l}");
     let v = answer(&mut s, "execute", json!({"command": "format.shape", "params": {"ids": [id], "fill": "none", "bold": true, "size": 20}}));
     assert_eq!(v["ids"], json!([id]), "{v}");
@@ -529,10 +531,10 @@ fn the_commands_do_what_the_tools_they_replaced_did() {
     assert_eq!(answer(&mut s, "execute", json!({"command": "slide.delete", "params": {"indices": [3, 1]}}))["deleted"], json!([1, 3]));
     assert_eq!(titles(&mut s)[1], "C");
     // list_commands shows format.shape and the parameters the routes read
-    let l = answer(&mut s, "list_commands", json!({"filter": "format.shape"}));
-    assert_eq!(l["result"][0]["id"], "format.shape", "{l}");
-    let l = answer(&mut s, "list_commands", json!({"filter": "shape.insert"}));
-    assert!(l["result"][0]["params"].as_str().unwrap().contains("fill?"), "{l}");
+    let l = answer(&mut s, "list_commands", json!({"query": "format.shape"}));
+    assert_eq!(l["items"][0]["id"], "format.shape", "{l}");
+    let l = answer(&mut s, "list_commands", json!({"query": "shape.insert"}));
+    assert!(l["items"][0]["params"].as_str().unwrap().contains("fill?"), "{l}");
     // the same in a batch, one call
     let v = answer(
         &mut s,
@@ -569,20 +571,18 @@ fn a_command_that_only_reads_pages_like_a_read() {
     assert_eq!(seen, 4000, "every match, page by page");
 }
 
-/// (item 29.8, blind review) A batch that fails part-way keeps the steps before the failure: its error says the presentation changed,
-/// so the platform knows there is work to save.
+/// (item 29.8, blind review) A batch run with keepGoing that fails part-way keeps the steps that worked: its error says the presentation
+/// changed, so the platform knows there is work to save. (Item 64.4: without keepGoing it is undone whole, and changes nothing.)
 #[test]
 fn a_failed_batch_says_what_it_changed() {
     let mut s = Server::new(Box::new(Headless::new()));
     let h = answer(&mut s, "new", json!({}))["document"].as_str().unwrap().to_string();
-    let r = call(
-        &mut s,
-        9,
-        "tools/call",
-        json!({"name": "batch", "arguments": {"commands": [{"command": "slide.new", "params": {}}, {"command": "slide.delete", "params": {"index": 99}}]}}),
-    );
-    assert_eq!(r["result"]["isError"], true, "{r}");
+    let cmds = json!([{"command": "slide.new", "params": {}}, {"command": "slide.delete", "params": {"index": 99}}]);
+    let r = call(&mut s, 9, "tools/call", json!({"name": "batch", "arguments": {"commands": cmds, "keepGoing": true}}));
     assert_eq!(r["result"]["structuredContent"]["documents_touched"], json!({"changed": [h]}), "{r}");
+    let r = call(&mut s, 10, "tools/call", json!({"name": "batch", "arguments": {"commands": cmds}}));
+    assert_eq!(r["result"]["isError"], true, "{r}");
+    assert!(r["result"]["structuredContent"].get("documents_touched").is_none(), "undone whole, it changed nothing: {r}");
 }
 
 /// (item 29.8, blind review) The calls that only read are declared for the platform (its Plan mode and read-only advisor): the

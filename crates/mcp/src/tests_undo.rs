@@ -75,7 +75,7 @@ fn add_text_box_whose_formatting_fails_adds_nothing() {
 }
 
 #[test]
-fn a_batch_error_keeps_the_steps_before_it_and_nothing_of_the_failed_step() {
+fn a_batch_error_undoes_the_batch_and_nothing_of_the_failed_step_stays() {
     let (mut s, id) = with_shape();
     let before = shape(&mut s, id);
     let n = slides(&mut s);
@@ -88,18 +88,29 @@ fn a_batch_error_keeps_the_steps_before_it_and_nothing_of_the_failed_step() {
             {"command": "slide.new", "params": {"title": "Never run"}}
         ]}),
     );
-    assert_eq!(slides(&mut s), n + 1, "the step before the error is kept, the one after it never ran");
+    // (item 64.4, owner 2026-12-10) a failed step undoes the whole batch, as GridCraft's does: the step before it is undone too
+    assert_eq!(slides(&mut s), n, "the step before the error is undone, the one after it never ran");
     ok(&mut s, "execute", json!({"command": "slide.go", "params": {"index": 0}}));
     assert_eq!(shape(&mut s, id), before, "nothing of the failed step is applied");
     let reason = e["results"][1]["error"]["reason"].as_str().unwrap();
     assert!(reason.contains("nothing of this command was applied"), "{reason}");
-    assert!(text.contains("the steps before it were kept"), "{text}");
+    assert!(text.contains("the whole batch was undone"), "{text}");
+    // with keepGoing what worked is kept (the answer lists the failed step)
+    ok(
+        &mut s,
+        "batch",
+        json!({"commands": [
+            {"command": "slide.new", "params": {"title": "Kept"}},
+            {"command": "format.shape", "params": {"ids": [id], "fill": "FF0000", "color": "notacolor"}, "slide": 0}
+        ], "keepGoing": true}),
+    );
+    assert_eq!(slides(&mut s), n + 1, "with keepGoing the step that worked is kept");
     // The description says the same.
     let line = json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}}).to_string();
     let tools: Value = serde_json::from_str(&s.handle_line(&line).unwrap()).unwrap();
     let batch = tools["result"]["tools"].as_array().unwrap().iter().find(|t| t["name"] == "batch").unwrap()["description"].clone();
     let d = batch.as_str().unwrap();
-    assert!(d.contains("the steps before the error are kept") && d.contains("A cancel (stop) undoes the whole batch"), "{d}");
+    assert!(d.contains("A step that fails undoes the whole batch") && d.contains("A cancel (stop) undoes the whole batch too"), "{d}");
 }
 
 fn hooked() -> (Server, std::path::PathBuf) {
