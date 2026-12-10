@@ -25,7 +25,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Freeform",
             ["Insert", "Shapes"],
             None,
-            "{points: [[x, y], …] slide pt (≥ 2), closed?: bool (filled shape), smooth?: bool (curve through the points)} → {id}",
+            "{points: [[x, y], …] slide pt (≥ 2), closed?: bool (filled shape), smooth?: bool (curve through the points), percentOf?: shape id (points in percent of that shape's box), relativeTo?: box|image} → {id}",
             has_slide,
             freeform
         ),
@@ -1313,19 +1313,22 @@ pub fn freeform_path(pts: &[deckcraft_geom::Point], closed: bool, smooth: bool) 
 }
 
 fn freeform(s: &mut Session, p: &Value) -> Result<Value> {
-    let pts: Vec<deckcraft_geom::Point> = p
-        .get("points")
-        .and_then(Value::as_array)
-        .map(|a| {
-            a.iter()
-                .filter_map(|v| Some(deckcraft_geom::Point::new(v.get(0)?.as_f64()?, v.get(1)?.as_f64()?)))
-                .filter(|q| q.x.is_finite() && q.y.is_finite())
-                .take(20_000)
-                .collect()
-        })
-        .unwrap_or_default();
+    // Each point is a pair of numbers; one that is not is refused in words, never skipped (item 64: a stray point was dropped
+    // without a word, and a path past 20,000 points cut at 20,000 by a limit nobody agreed).
+    let raw = p.get("points").and_then(Value::as_array).ok_or_else(|| bad("shape.freeform", "`points` takes a list of [x, y] pairs (at least two)"))?;
+    let mut pts: Vec<deckcraft_geom::Point> = Vec::with_capacity(raw.len());
+    for (i, v) in raw.iter().enumerate() {
+        let xy = v.as_array().filter(|a| a.len() == 2).and_then(|a| Some((a[0].as_f64()?, a[1].as_f64()?))).filter(|(x, y)| x.is_finite() && y.is_finite());
+        let (x, y) = xy.ok_or_else(|| bad("shape.freeform", format!("point {i} is {v}: each point is [x, y], two numbers")))?;
+        pts.push(deckcraft_geom::Point::new(x, y));
+    }
     if pts.len() < 2 {
         return Err(bad("shape.freeform", "need at least two points"));
+    }
+    if let Some(bx) = super::insert::percent_box(s, p, "shape.freeform")? {
+        for q in &mut pts {
+            *q = deckcraft_geom::Point::new(bx.x + q.x / 100.0 * bx.w, bx.y + q.y / 100.0 * bx.h);
+        }
     }
     let closed = bool_or(p, "closed", false) && pts.len() > 2;
     let smooth = bool_or(p, "smooth", false);

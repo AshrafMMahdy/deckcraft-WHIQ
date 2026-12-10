@@ -40,7 +40,8 @@ shapes, else on the selected ones. Other common ones: text.find {text} (each mat
 with} (every match) · text.set {id, text} · slide.notes {text, index?} · slide.delete {indices} · edit.delete {ids} · \
 shape.sizePosition {ids, x?, y?, w?, h?} (a picture keeps its aspect ratio unless lockAspect: false) · chart.type {id, type} · \
 chart.data {id, categories?, series: [{name, values}]} · chart.options {id, title?, legend?} · shape.freeform {points, smooth?} · \
-draw.ink {points, tool?} · picture.overlay · design.adoptTemplate {path}. list_commands {filter: \"chart.\"} gives a family's full \
+draw.ink {points, tool?} · design.adoptTemplate {path}. To mark up a picture, shape.insert, insert.textBox and shape.freeform take \
+`percentOf: <picture id>`: the rect or points are then in percent of that picture's box. list_commands {filter: \"chart.\"} gives a family's full \
 params (filter: the whole list is long). Every answer \
 names in `documents_touched` the presentations the call opened, closed, saved or changed; open of a PowerPoint file says in \
 `would_drop` what a save would lose, when anything.";
@@ -60,6 +61,9 @@ pub const DOC_URI: &str = "deckcraft://document";
 pub const COMMANDS_URI: &str = "deckcraft://commands";
 
 /// An MCP server bound to one backend.
+/// The arguments of the test hooks (`--test-hooks`): read by the server, never a tool's.
+const TEST_HOOK_ARGS: &[&str] = &["_panic", "_delay_ms"];
+
 pub struct Server {
     backend: Box<dyn Backend>,
     initialized: bool,
@@ -565,9 +569,6 @@ impl Server {
             }
         };
         let mut warnings = vec![];
-        if name != raw_name {
-            warnings.push(format!("tool `{raw_name}` read as `{name}`"));
-        }
         // Arguments that are not an object can't be understood (as in every craft app).
         if !raw_args.is_object() && !raw_args.is_null() {
             let e = ToolError::new(
@@ -578,7 +579,20 @@ impl Server {
             return self.finish(name, &json!({}), Err(e), warnings, vec![]);
         }
         let schema = tool_def(name).and_then(|d| d.get("inputSchema").cloned()).unwrap_or(json!({}));
-        let norm = contract::normalize_args(name, &schema, raw_args);
+        // (`_panic` and `_delay_ms` are test hooks, read below when the hooks are on; they are not the tool's arguments)
+        let hooked;
+        let checked = match raw_args.as_object() {
+            Some(o) if self.shared.config.test_hooks && TEST_HOOK_ARGS.iter().any(|k| o.contains_key(*k)) => {
+                let mut o = o.clone();
+                for k in TEST_HOOK_ARGS {
+                    o.remove(*k);
+                }
+                hooked = Value::Object(o);
+                &hooked
+            }
+            _ => raw_args,
+        };
+        let norm = contract::normalize_args(name, &schema, checked);
         warnings.extend(norm.warnings);
         if let Some(e) = norm.error {
             return self.finish(name, &json!({}), Err(e), warnings, vec![]);

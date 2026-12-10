@@ -18,7 +18,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Shapes",
             ["Insert", "Illustrations"],
             None,
-            "{preset: rect|roundRect|ellipse|triangle|rightArrow|star5|… (see shape.presets), rect: [x,y,w,h] pt, text?: string}",
+            "{preset: rect|roundRect|ellipse|triangle|rightArrow|star5|… (see shape.presets), rect: [x,y,w,h] pt, text?: string, adj?: [n] (the preset's adjustments, its yellow handles), flip?: h|v|hv (a line drawn right-to-left or upwards), percentOf?: shape id (rect in percent of that shape's box, e.g. a mark over a picture), relativeTo?: box|image (with percentOf on a picture: image measures the visible picture inside a letterboxed box)}",
             has_slide,
             insert_shape
         ),
@@ -33,7 +33,15 @@ pub fn specs() -> Vec<CommandSpec> {
         ),
         cmd!(query "insert.icons", "Icon Gallery", [], None, "{} → [{name, label, category}]", always, list_icons),
         cmd!(query "shape.presets", "Shape Gallery", [], None, "{} → [{name, label, category}]", always, presets),
-        cmd!("insert.textBox", "Text Box", ["Insert", "Text"], None, "{rect?: [x,y,w,h], text?: string}", has_slide, text_box),
+        cmd!(
+            "insert.textBox",
+            "Text Box",
+            ["Insert", "Text"],
+            None,
+            "{rect?: [x,y,w,h], text?: string, percentOf?: shape id (rect in percent of that shape's box), relativeTo?: box|image}",
+            has_slide,
+            text_box
+        ),
         cmd!(
             "insert.picture",
             "Picture from File…",
@@ -67,7 +75,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Chart…",
             ["Insert", "Illustrations"],
             None,
-            "{type?: column|bar|line|pie|doughnut|area|scatter|stackedColumn|…, rect?, categories?: [..], series?: [{name, values}]}",
+            "{type?: column|bar|line|pie|doughnut|area|scatter|stackedColumn|…, rect?, categories?: [..], series?: [{name, values}], title?: string}",
             has_slide,
             chart
         ),
@@ -144,6 +152,78 @@ pub fn specs() -> Vec<CommandSpec> {
 }
 
 /// Default size for a click-inserted shape (1 inch square, PowerPoint style).
+/// WHIQ (item 64, A2: picture.overlay's placing kept as an option of inserting a shape): the box `percentOf` names, in which a
+/// `rect` (or a freeform's `points`) is read in percent; with `relativeTo: image` on a picture, the visible picture inside a
+/// letterboxed box. None when `percentOf` is not given.
+pub(crate) fn percent_box(s: &Session, p: &Value, cmd: &str) -> Result<Option<Xfrm>> {
+    let rel = p.get("relativeTo").filter(|v| !v.is_null());
+    let Some(id) = id_param(p, "percentOf", cmd)? else {
+        if rel.is_some() {
+            return Err(bad(cmd, "`relativeTo` measures the shape named in `percentOf`: give `percentOf: <shape id>` with it, or leave both out and give the rect in points"));
+        }
+        return Ok(None);
+    };
+    let st = s.doc()?;
+    let shape = st.shape(id).ok_or_else(|| bad(cmd, format!("`percentOf`: no shape {id} on this slide (slide.inspect lists them)")))?;
+    let bx = xfrm_of(&st.doc, &st.selection, shape);
+    if bx.rot.rem_euclid(360.0) != 0.0 {
+        return Err(bad(
+            cmd,
+            format!("`percentOf`: shape {id} is rotated {}°, and a percent measures an unrotated box; give the rect in points (slide.inspect has the shape's box) or straighten the shape first", bx.rot),
+        ));
+    }
+    if bx.w <= 0.0 || bx.h <= 0.0 {
+        return Err(bad(cmd, format!("`percentOf`: shape {id} has no width or no height to measure a percent of; give the rect in points")));
+    }
+    match rel.map(|v| v.as_str().unwrap_or_default().trim().to_ascii_lowercase()).as_deref() {
+        None | Some("box") => Ok(Some(bx)),
+        Some("image") => match &shape.kind {
+            ShapeKind::Picture { fill } => Ok(Some(visible_picture(bx, fill.crop))),
+            _ => Err(bad(cmd, format!("`relativeTo: image` measures the visible part of a picture, and shape {id} is not a picture; leave `relativeTo` out to measure its box"))),
+        },
+        Some(_) => Err(bad(cmd, format!("`relativeTo` takes box or image, and {} was sent", rel.cloned().unwrap_or_default()))),
+    }
+}
+
+/// `r` given in percent of `bx`, in points.
+pub(crate) fn from_percent(bx: Xfrm, r: Xfrm) -> Xfrm {
+    Xfrm::new(bx.x + r.x / 100.0 * bx.w, bx.y + r.y / 100.0 * bx.h, r.w / 100.0 * bx.w, r.h / 100.0 * bx.h)
+}
+
+/// The rect of an insert: `rect` in points, or in percent of the `percentOf` box (where `rect` is required: there is no default
+/// place inside another shape). None when neither is given.
+fn placed_rect(s: &Session, p: &Value, cmd: &str) -> Result<Option<Xfrm>> {
+    let bx = percent_box(s, p, cmd)?;
+    let given = p.get("rect").filter(|v| !v.is_null());
+    let rect = match given {
+        None => None,
+        Some(_) => Some(rect_param(p, "rect").ok_or_else(|| bad(cmd, "`rect` takes four numbers [x, y, w, h]"))?),
+    };
+    match (bx, rect) {
+        (Some(_), None) => Err(bad(cmd, "`percentOf` needs `rect: [x, y, w, h]` in percent of that shape's box")),
+        (Some(bx), Some(r)) => Ok(Some(from_percent(bx, r))),
+        (None, r) => Ok(r),
+    }
+}
+
+/// The visible picture inside its box `bx`, from the picture's crop (fractions of the picture per side, left/top/right/bottom; a
+/// negative crop is padding, the letterbox). The box itself when nothing pads it.
+pub fn visible_picture(bx: Xfrm, crop: [f64; 4]) -> Xfrm {
+    let [l, t, r, b] = crop.map(|c| if c.is_finite() { c } else { 0.0 });
+    // The box shows the source rectangle [l, 1-r] × [t, 1-b] of the picture; the picture's own [0, 1] × [0, 1] lands at
+    // (u - l) / (1 - l - r) of the box, clipped to the box.
+    let span = |a: f64, z: f64, len: f64, origin: f64| -> (f64, f64) {
+        let f = (1.0 - a - z).max(1e-6);
+        let lo = (0.0f64.max(a) - a) / f;
+        let hi = ((1.0 - z).min(1.0) - a) / f;
+        let (lo, hi) = (lo.clamp(0.0, 1.0), hi.clamp(0.0, 1.0));
+        (origin + lo * len, ((hi - lo) * len).max(1e-3))
+    };
+    let (x, w) = span(l, r, bx.w, bx.x);
+    let (y, h) = span(t, b, bx.h, bx.y);
+    Xfrm { x, y, w, h, ..bx }
+}
+
 fn default_rect(s: &Session, w: f64, h: f64) -> Xfrm {
     let size = s.active().map(|d| d.doc.slide_size).unwrap_or(deckcraft_model::defaults::WIDE);
     Xfrm::new((size.width - w) / 2.0, (size.height - h) / 2.0, w, h)
@@ -186,7 +266,7 @@ fn insert_shape(s: &mut Session, p: &Value) -> Result<Value> {
     let preset = str_param(p, "preset").unwrap_or("rect");
     let info = deckcraft_geom::preset::info(preset).ok_or_else(|| bad("shape.insert", format!("unknown preset `{preset}`")))?;
     let line_like = deckcraft_geom::preset::is_line_like(preset);
-    let rect = rect_param(p, "rect").unwrap_or_else(|| default_rect(s, 72.0, if line_like { 0.0 } else { 72.0 }));
+    let rect = placed_rect(s, p, "shape.insert")?.unwrap_or_else(|| default_rect(s, 72.0, if line_like { 0.0 } else { 72.0 }));
     let adj: Vec<f64> = p.get("adj").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_f64).collect()).unwrap_or_default();
     let mut shape = Shape {
         xfrm: Some(rect),
@@ -281,7 +361,7 @@ pub(crate) fn new_text_box(rect: Xfrm, text: &str) -> Shape {
 
 fn text_box(s: &mut Session, p: &Value) -> Result<Value> {
     let text = str_param(p, "text").unwrap_or("");
-    let rect = rect_param(p, "rect").unwrap_or_else(|| default_rect(s, 216.0, 36.0));
+    let rect = placed_rect(s, p, "insert.textBox")?.unwrap_or_else(|| default_rect(s, 216.0, 36.0));
     let mut shape = new_text_box(rect, text);
     // Click-to-create (no width) text boxes grow sideways without wrapping.
     if rect.w < 1.0 {
@@ -2009,6 +2089,58 @@ mod tests {
 
     fn undo(s: &Session) -> usize {
         s.doc().unwrap().history.undo.len()
+    }
+
+    /// Item 64 (A2, picture.overlay's letterbox case kept): `relativeTo: image` measures the visible picture inside a letterboxed
+    /// box (padded by a negative crop, as PowerPoint's Crop > Fit writes it; one padded more than half its width too, where an old
+    /// formula collapsed it to a point), both ways; a real crop measures the box; the default is the box.
+    #[test]
+    fn percent_of_the_image_measures_a_letterboxed_picture_inside_its_padding() {
+        use deckcraft_geom::Xfrm;
+        let near = |a: Xfrm, b: [f64; 4]| {
+            for (x, y) in [a.x, a.y, a.w, a.h].into_iter().zip(b) {
+                assert!((x - y).abs() < 1e-6, "{a:?} vs {b:?}");
+            }
+        };
+        let bx = Xfrm::new(43.2, 122.4, 873.6, 288.0);
+        let ia = 4967.0 / 3509.0;
+        let pad = (bx.w / bx.h / ia - 1.0) / 2.0;
+        assert!(pad > 0.5);
+        let iw = bx.h * ia;
+        near(super::visible_picture(bx, [-pad, 0.0, -pad, 0.0]), [43.2 + (873.6 - iw) / 2.0, 122.4, iw, 288.0]);
+        near(super::visible_picture(Xfrm::new(0.0, 0.0, 100.0, 400.0), [0.0, -0.5, 0.0, -0.5]), [0.0, 100.0, 100.0, 200.0]);
+        near(super::visible_picture(bx, [0.1, 0.0, 0.2, 0.0]), [43.2, 122.4, 873.6, 288.0]);
+        near(super::visible_picture(bx, [0.0; 4]), [43.2, 122.4, 873.6, 288.0]);
+
+        // Through the command, on a picture letterboxed in its slot.
+        let mut s = session();
+        let png = crate::cmd::base64_encode(&{
+            let mut b = vec![];
+            image::RgbImage::from_pixel(4, 3, image::Rgb([200, 200, 200])).write_to(&mut std::io::Cursor::new(&mut b), image::ImageFormat::Png).unwrap();
+            b
+        });
+        let id = s.execute("insert.picture", &json!({"data": png, "name": "d.png", "rect": [43.2, 122.4, 873.6, 288.0]})).unwrap()["id"].as_u64().unwrap();
+        s.edit(|doc, sel| {
+            let list = crate::shapes_mut(doc, sel).unwrap();
+            let pic = deckcraft_model::find_shape_mut(list, deckcraft_model::ShapeId(id as u32)).unwrap();
+            pic.xfrm = Some(bx);
+            if let deckcraft_model::ShapeKind::Picture { fill } = &mut pic.kind {
+                fill.crop = [-pad, 0.0, -pad, 0.0];
+            }
+            Ok(())
+        })
+        .unwrap();
+        let boxed = |s: &mut Session, p: serde_json::Value| {
+            let r = s.execute("shape.insert", &p).unwrap()["id"].as_u64().unwrap();
+            let st = s.doc().unwrap();
+            crate::cmd::xfrm_of(&st.doc, &st.selection, st.shape(deckcraft_model::ShapeId(r as u32)).unwrap())
+        };
+        let image = boxed(&mut s, json!({"preset": "rect", "percentOf": id, "relativeTo": "image", "rect": [0, 0, 100, 100]}));
+        near(image, [43.2 + (873.6 - iw) / 2.0, 122.4, iw, 288.0]);
+        let quarter = boxed(&mut s, json!({"preset": "rect", "percentOf": id, "relativeTo": "image", "rect": [50, 50, 50, 50]}));
+        near(quarter, [43.2 + (873.6 - iw) / 2.0 + iw / 2.0, 122.4 + 144.0, iw / 2.0, 144.0]);
+        let slot = boxed(&mut s, json!({"preset": "rect", "percentOf": id, "rect": [0, 0, 100, 100]}));
+        near(slot, [43.2, 122.4, 873.6, 288.0]);
     }
 
     fn date_run(s: &Session) -> Option<deckcraft_model::Run> {

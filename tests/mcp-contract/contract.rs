@@ -77,17 +77,23 @@ fn errors_have_a_code_a_reason_and_a_next_step() {
     assert!(e["closest"].to_string().contains("report-2026.pptx"), "closest files: {e}");
 }
 
-// §5 ─ forgiving names and arguments: either spelling, case, strings for numbers; unknown
-// arguments are warnings on a successful call.
+// §5 ─ names and arguments as the tools list them (item 64, rule A): another spelling of a tool, a command or an argument, an
+// alias or a name the tool does not take is refused in words with the closest names, and nothing is done.
 #[test]
-fn inputs_are_forgiving() {
-    let dir = scratch("forgiving");
+fn names_and_arguments_are_taken_as_listed_and_others_refused_in_words() {
+    let dir = scratch("exact-names");
     let mut m = start(&dir, &[], &[]);
-    let r = m.ok("New", json!({"Theme": "Harbor", "colour_scheme": "x"}));
-    let w = r["warnings"].to_string();
-    assert!(w.contains("read as `new`") && w.contains("colour_scheme"), "{r}");
-    let r = m.ok("Execute", json!({"command": "slide-new", "params": {"layout": "titleAndContent", "title": "Two"}}));
-    assert!(r["warnings"].to_string().contains("read as `execute`") && r["warnings"].to_string().contains("read as `slide.new`"), "{r}");
+    let e = m.err("New", json!({}));
+    assert!(e["reason"].as_str().unwrap().contains("unknown tool `New`") && e["closest"].to_string().contains("new"), "{e}");
+    let e = m.err("new", json!({"Theme": "Harbor"}));
+    assert!(e["reason"].as_str().unwrap().contains("`Theme` is not an argument") && e["next_step"].as_str().unwrap().contains("theme"), "{e}");
+    m.ok("new", json!({"theme": "Harbor"}));
+    let e = m.err("execute", json!({"command": "slide-new", "params": {"layout": "titleAndContent", "title": "Two"}}));
+    assert!(e["reason"].as_str().unwrap().contains("unknown command `slide-new`") && e["closest"].to_string().contains("slide.new"), "{e}");
+    let e = m.err("execute", json!({"cmd": "slide.new", "params": {"title": "Two"}}));
+    assert!(e["reason"].as_str().unwrap().contains("`cmd` is not an argument"), "{e}");
+    let e = m.err("execute", json!({"command": "slide.go", "params": {"index": 0, "junk": 1}}));
+    assert!(e.to_string().contains("`junk` is not a param of this command (it takes: index"), "{e}");
     // (item 26, rule 1: a number sent as text is refused in words — it was read as the number)
     let e = m.err("execute", json!({"command": "slide.go", "params": {"index": "0"}}));
     assert!(e["reason"].as_str().unwrap().contains("`index` takes integer, and a string was sent") && e["reason"].as_str().unwrap().contains("without quotes"), "{e}");
@@ -95,11 +101,9 @@ fn inputs_are_forgiving() {
     assert!(e["reason"].as_str().unwrap().contains("`w` takes number, and a string was sent"), "{e}");
     let e = m.err("execute", json!({"command": "shape.insert", "params": {"preset": "rect", "rect": [1, 2, "3", 4]}}));
     assert!(e["reason"].as_str().unwrap().contains("without quotes"), "{e}");
-    m.ok("execute", json!({"command": "slide.go", "params": {"index": 0}}));
-    let r = m.ok("execute", json!({"cmd": "Slide.New", "params": {"title": "Three"}}));
-    assert!(r["warnings"].to_string().contains("slide.new"), "{r}");
+    m.ok("execute", json!({"command": "slide.new", "params": {"layout": "titleAndContent", "title": "Two"}}));
     let doc = m.ok("inspect", json!({}));
-    assert_eq!(doc["slides"].as_array().unwrap().len(), 3);
+    assert_eq!(doc["slides"].as_array().unwrap().len(), 2, "nothing refused was done");
 }
 
 // §2 ─ nothing hangs: a call stuck behind a slow one answers busy with retry_after_ms, and
@@ -291,9 +295,9 @@ fn one_answer_size_reading_tools_page_and_editing_tools_list_25() {
         from = sc["continue_from"].as_u64().unwrap();
     }
     assert_eq!(seen.len(), 1500, "every slide once");
-    // a changing tool takes no continue_from: it is an unknown argument there, said and not used
-    let r = m.ok("batch", json!({"commands": [{"command": "slide.new", "params": {"layout": "titleAndContent", "title": "x"}}], "continue_from": 5}));
-    assert!(r.to_string().contains("unknown argument `continue_from`"), "{r}");
+    // a changing tool takes no continue_from: it is not an argument there, refused and nothing done
+    let e = m.err("batch", json!({"commands": [{"command": "slide.new", "params": {"layout": "titleAndContent", "title": "x"}}], "continue_from": 5}));
+    assert!(e["reason"].as_str().unwrap().contains("`continue_from` is not an argument"), "{e}");
     // rule 1: a negative index, a value outside an enum, a flag as text — refused in words, nothing done
     let e = m.err("render", json!({"slide": -1}));
     assert!(e["reason"].as_str().unwrap().contains("must be 0 or more"), "{e}");
@@ -303,9 +307,9 @@ fn one_answer_size_reading_tools_page_and_editing_tools_list_25() {
     assert!(e["reason"].as_str().unwrap().contains("takes boolean"), "{e}");
     let e = m.err("save", json!({"path": "x.bmp"}));
     assert!(e.to_string().contains("names no format DeckCraft writes"), "{e}");
-    // a command's params against its own doc: an unknown one said, a typed one sent as another type refused
-    let r = m.ok("execute", json!({"command": "slide.go", "params": {"index": 0, "junk": 1}}));
-    assert!(r.to_string().contains("unknown param `junk` ignored"), "{r}");
+    // a command's params against its own doc: an unknown one refused, a typed one sent as another type refused
+    let e = m.err("execute", json!({"command": "slide.go", "params": {"index": 0, "junk": 1}}));
+    assert!(e.to_string().contains("`junk` is not a param of this command"), "{e}");
     let e = m.err("execute", json!({"command": "transition.set", "params": {"kind": "fade", "duration": 90000}}));
     assert!(e.to_string().contains("0 to 59000"), "{e}");
     // one item larger than a page is answered (cut by structure, whole in a file) and the pages move on
@@ -400,10 +404,10 @@ fn a_save_after_an_eviction_saves_the_presentation_it_names() {
     let dir = scratch("evict-names");
     let mut m = start(&dir, &[], &[]);
     let a = m.ok("new", json!({}))["document"].as_str().unwrap().to_string();
-    m.ok("execute", json!({"command": "slide.new", "params": {"title": "A1", "document": a}}));
+    m.ok("execute", json!({"command": "slide.new", "params": {"title": "A1"}, "document": a}));
     let b = m.ok("new", json!({}))["document"].as_str().unwrap().to_string();
     for t in ["B1", "B2", "B3"] {
-        m.ok("execute", json!({"command": "slide.new", "params": {"title": t, "document": b}}));
+        m.ok("execute", json!({"command": "slide.new", "params": {"title": t}, "document": b}));
     }
     assert_ne!(a, b);
     m.ok("evict", json!({}));
@@ -627,8 +631,8 @@ fn annotations_tell_reads_from_writes() {
         assert!(l.to_string().contains(&format!("\"{id}\"")), "{id} is a command: {l}");
     }
     // a command shows the parameters its route reads (the tool it replaced read them): an agent finds them with the command
-    let l = m.ok("list_commands", json!({"filter": "insert.chart"}));
-    assert!(l.to_string().contains("title?: the chart's title"), "{l}");
+    let l = m.ok("list_commands", json!({"filter": "shape.insert"}));
+    assert!(l.to_string().contains("fill?: #RRGGBB|accent1..6|none"), "{l}");
     for t in &tools {
         for k in t["_meta"]["whiq/files"]["read"].as_array().into_iter().flatten() {
             assert!(t["inputSchema"]["properties"][k.as_str().unwrap()].is_object(), "{}: `{k}` is in its schema", t["name"]);

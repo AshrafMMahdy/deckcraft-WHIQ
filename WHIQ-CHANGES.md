@@ -45,40 +45,14 @@ help mcp`). Test hooks (`_delay_ms`, `_panic` arguments) work only with
 `build_deck` (engine command `deck.build`), a whole deck from a JSON spec in the platform's nine fixed layouts, was removed in
 item 63.3 (2026-12-09): a deck is made PowerPoint's way. See the last section.
 
-## 3. The overlay vocabulary on pictures (command `picture.overlay`)
+## 3. (Removed in item 64) The overlay vocabulary on pictures; placing in percent of a shape
 
-The platform's markup on a picture as native, editable shapes, positioned in percent of the
-picture box (`relativeTo: image` measures against the visible picture of a letterboxed one):
-`rect`, `ellipse` (filled at 35 % opacity, or an outline when `dashed`), `line` (w/h are the end
-point; right-to-left and upward legs are a positive box flipped, never a negative extent),
-`path` (freeform through `points` `"5,50 12,48"` or `[[x,y],…]`, open as a route or closed and
-filled with `filled`), `text` labels; `dashed`, `arrow: end|both` on lines and paths; labels centred
-in boxes and above paths, as on the platform. Objects or the platform's overlay table rows
-(`[shape, x, y, w, h, colour, label, points?, style?]`, with its `shape` header placing the
-columns) are both accepted. `add_overlays` works on a picture already on a slide (in place, one undo
-step). Tests: `overlay_regression_deck_renders_every_mark` (renders the regression deck to PNG —
-kept as `target/tmp/overlay-regression.png` and `.pptx` — and probes each mark's pixels and the
-DrawingML: `prstDash`, `headEnd`/`tailEnd`, `custGeom`, `close`, alpha),
-`overlays_go_on_an_existing_picture_from_the_platform_table`.
-
-**Corrected 2026-10-21 (platform corpus check, D1 / D2).** A picture is placed `contain` (the whole
-picture in its slot, centred, the letterbox as negative crop), so on a drawing whose aspect differs
-from the slot the slot's percentages miss the drawing (the Polaris DC-1 site-logistics markup landed
-off the scan). Now:
-
-- **D1** — (the deck builder's default, measured on the visible picture; it went with `build_deck` in item 63.3.)
-- **D2** — `add_overlays {relativeTo: image}` computed the visible width as
-  `(1 − pad_left − pad_right) / (1 + pad_left + pad_right)` of the box, which goes negative once the
-  letterbox is more than the picture's own width (a 1.415:1 scan in a 3:1 slot) and was clamped to
-  one point: every mark collapsed onto the picture's left edge. The visible picture is now one
-  function for both tools (`visible_picture(slot, crop)`: the picture's [0, 1] mapped through the
-  crop's source rectangle and clipped to the box). `add_overlays` keeps the box as its default and
-  takes `relativeTo` on a mark too.
-
-Tests: `build.rs` `whiq_overlays_measure_the_visible_picture_of_a_letterboxed_box`;
-`deck.rs` `add_overlays_relative_to_the_image_keeps_each_mark_on_the_drawing` (since item 63.3 on a picture inserted
-natively: the letterbox itself was made only by `build_deck`, and is covered by the engine test above);
-`overlay_regression_deck_renders_every_mark` now probes the visible picture.
+`picture.overlay` (rows of our own — shape, x, y, w, h in percent of the picture, colour, label — drawn as shapes) went in item 64
+(owner, 2026-12-10, finding A2): a mark on a picture is drawn as in PowerPoint, with the shape commands. What it gave that they did
+not, placing in percent of the picture, is an option of inserting: `shape.insert`, `insert.textBox` and `shape.freeform` take
+`percentOf: <shape id>` (the `rect`, or the freeform's `points`, in percent of that shape's box) and, on a picture, `relativeTo:
+image` (the visible picture inside a letterboxed box, padded by a negative crop as PowerPoint's Crop > Fit writes it). See the
+item 64 entry below.
 
 - **D4 (owner, 2026-11-02) — a picture keeps its aspect ratio, as in PowerPoint.** `insert_picture` and `set_bounds` on a
   picture lock the ratio by default (the engine's `lockAspect`, never set by the tools before): one side given, the other
@@ -704,7 +678,7 @@ app only: headless nobody sees them, and the commands do the same work.
   is said in `warnings`. A copy in a native format is the command `file.export`. **new** takes `template` and `size` (file.new's).
 - **Removed, the command does it**: find_text `text.find` (each match's shape name, each paragraph once), replace_text
   `text.replace`, set_text `text.set`, set_notes `slide.notes`, add_slide `slide.new`, go_to_slide `slide.go`, insert_chart
-  `insert.chart`, select `edit.select`, add_overlays `picture.overlay`, adopt_template `design.adoptTemplate`, edit_chart
+  `insert.chart`, select `edit.select`, add_overlays `picture.overlay` (itself removed in item 64), adopt_template `design.adoptTemplate`, edit_chart
   `chart.type` / `chart.data` / `chart.options`; delete_shapes `edit.delete` (an empty `ids` refused; the answer names the shapes),
   delete_slides `slide.delete {indices}` (last first; any entry that is not an index refuses all), set_bounds `shape.sizePosition` (a
   shape not on the slide refused; a picture keeps its aspect ratio unless `lockAspect: false`, each picture's answer says which side
@@ -876,3 +850,34 @@ of a macro-enabled deck named .pptx, which a .pptx cannot hold (below).
 - **slide.new** refuses a `title` or `body` for a layout without that box (it was dropped), and a body never goes into a date,
   footer or slide-number box.
 - Test: `item63_review_slide_table_and_chart_inputs`.
+
+## Item 64 (2026-12-10): no format of our own; names and parameters as listed, others refused in words
+
+- **`picture.overlay` removed** (finding A2): marks on a picture are shapes drawn over it, as in PowerPoint. Its one capability the
+  shape commands lacked, placing in percent of the picture, moved: `shape.insert`, `insert.textBox` and `shape.freeform` take
+  `percentOf: <shape id>` (`rect` / `points` in percent of that shape's box) and `relativeTo: box|image` (on a picture, `image`
+  measures the visible picture inside a letterboxed box — `visible_picture`, kept from the overlay code). A rect that is not four
+  numbers, `percentOf` without a `rect`, `relativeTo` without `percentOf`, `image` on a shape that is not a picture, a shape not on
+  the slide and a rotated shape (a percent measures an unrotated box) are refused in words. The rest of the overlay code (its rows,
+  its theme reading, its inline-Markdown labels) went with it; `build.rs` is now `template.rs` (`design.adoptTemplate` only).
+  Tests: `deck.rs` `marking_up_a_picture_in_percent_renders_every_mark` (the old regression slide's pixels and DrawingML, drawn
+  with shape.insert / shape.fill / shape.line / shape.freeform / insert.textBox), `percent_of_a_picture_places_each_mark_on_it`,
+  `percent_placing_is_refused_in_words_when_it_cannot_be_read`; `insert.rs`
+  `percent_of_the_image_measures_a_letterboxed_picture_inside_its_padding`; `smoke.py` marks its site plan the same way.
+- **shape.freeform**: a point that is not two numbers is refused in words (it was skipped); the unagreed cut at 20,000 points is
+  gone.
+- **64.1, a param a command's doc does not name is refused** (it was a warning, and the command ran without it), naming the params
+  the command takes; `format.shape` and `draw.ink` the same. A command that reads `ids` takes one `id` too (its `targets`). Docs
+  that left out params their commands read now name them: `shape.insert` (`adj`, `flip`), `animation.set` (`start`, `duration`,
+  `delay`), `animation.timing` / `animation.options` (`ids`), `edit.cut` (`ids`), `format.paragraph` (`lineSpacingPt`),
+  `insert.chart` (`title`: the engine reads it, so the server's own title step went), `show.setup` (`all`).
+- **Rule A (owner, 2026-11-28), names as listed**: a tool, a command or an argument by its exact name. The aliases (`open_deck`,
+  `load`, `run`…), case and spelling matching (`Slide.New`, `slide_new`), argument aliases (`file` for `path`, `cmd`, `idx`…)
+  and an unknown argument read as a warning are refused, with the closest names (`not_found` for a tool or command,
+  `invalid_argument` for an argument); arguments that are not an object are refused. `continue_from` stays the reading tools'
+  continuation (item 26): a tool that pages with `offset` reads it as its offset. The test hooks' `_panic` / `_delay_ms` are the
+  server's, not a tool's.
+- Tests: `contract.rs` `names_and_arguments_are_taken_as_listed_and_others_refused_in_words`, `crates/mcp`
+  `unknown_arguments_and_params_are_refused_in_words`, `contract::tests::names_are_taken_exactly`,
+  `args_are_taken_by_their_names_and_others_refused`. A contract test that sent `document` inside a command's params (it was
+  dropped with a warning and the command ran on the active presentation) sends it as the tool's argument.

@@ -7,7 +7,7 @@ Usage:
 
 Starts `deckcraft-cli mcp` confined to a scratch folder, speaks MCP over stdio and checks the
 contract end to end: handshake, annotations, a deck made PowerPoint's way in one batch (slides on
-layouts, a table, a chart, a picture with overlays, notes), a deck from a .potx, PNG / PDF /
+layouts, a table, a chart, a picture marked up in percent of it, notes), a deck from a .potx, PNG / PDF /
 outline export, a lossless in-place edit,
 OLD_ renames, a job, a structured error and server_status. Prints one line per step and exits
 non-zero on the first failure. Standard library only.
@@ -123,20 +123,29 @@ def main():
             {"command": "slide.notes", "params": {"text": "Chart."}},
             {"command": "slide.new", "params": {"layout": "titleOnly", "title": "Site plan"}},
             {"command": "insert.picture", "params": {"path": "site-plan.png", "rect": [224, 144, 512, 288]}},
-            {"command": "slide.notes", "params": {"text": "Overlays."}},
+            {"command": "slide.notes", "params": {"text": "Mark-up."}},
         ]
         m.ok("new", {"theme": "Harbor", "blank": True})
         m.ok("batch", {"commands": cmds})
         doc = m.ok("inspect")
         image_slide = next(s["index"] for s in doc["slides"] if s.get("title") == "Site plan")
         pic = next(x for x in m.ok("inspect", {"slide": image_slide})["shapes"] if x.get("kind") == "picture")
-        m.ok("execute", {"command": "picture.overlay", "params": {"id": pic["id"], "overlays": [
-            {"kind": "rect", "x": 10, "y": 10, "w": 25, "h": 20, "color": "#2B6CB0", "label": "Storage"},
-            {"kind": "ellipse", "x": 55, "y": 15, "w": 30, "h": 40, "color": "#C53030", "dashed": True, "label": "Crane radius"},
-            {"kind": "line", "x": 5, "y": 90, "w": 95, "h": 60, "color": "#2F855A", "arrow": "both"},
-            {"kind": "path", "points": "5,50 20,45 35,55 50,48", "color": "#B7791F", "arrow": "end", "label": "Haul road"},
-            {"kind": "path", "points": [[60, 70], [80, 65], [90, 85], [65, 90]], "color": "#6B46C1", "filled": True, "label": "Compound"},
-            {"kind": "text", "x": 40, "y": 92, "w": 30, "h": 6, "color": "#1A202C", "label": "Gate 1"}]}, "slide": image_slide})
+        # the picture marked up the PowerPoint way: shapes over it, placed in percent of it (item 64: picture.overlay went)
+        pid = pic["id"]
+        m.ok("batch", {"commands": [
+            {"command": "slide.go", "params": {"index": image_slide}},
+            {"command": "shape.insert", "params": {"preset": "rect", "percentOf": pid, "rect": [10, 10, 25, 20], "text": "Storage"}},
+            {"command": "shape.fill", "params": {"color": "#2B6CB0", "transparency": 0.65}},
+            {"command": "shape.insert", "params": {"preset": "ellipse", "percentOf": pid, "rect": [55, 15, 30, 40], "text": "Crane radius"}},
+            {"command": "shape.fill", "params": {"none": True}},
+            {"command": "shape.line", "params": {"color": "#C53030", "dash": "dash"}},
+            {"command": "shape.insert", "params": {"preset": "line", "percentOf": pid, "rect": [5, 60, 90, 30], "flip": "v"}},
+            {"command": "shape.line", "params": {"color": "#2F855A", "width": 2, "head": "triangle", "tail": "triangle"}},
+            {"command": "shape.freeform", "params": {"percentOf": pid, "points": [[5, 50], [20, 45], [35, 55], [50, 48]]}},
+            {"command": "shape.line", "params": {"color": "#B7791F", "width": 2, "tail": "triangle"}},
+            {"command": "shape.freeform", "params": {"percentOf": pid, "points": [[60, 70], [80, 65], [90, 85], [65, 90]], "closed": True}},
+            {"command": "shape.fill", "params": {"color": "#6B46C1", "transparency": 0.65}},
+            {"command": "insert.textBox", "params": {"percentOf": pid, "rect": [40, 92, 30, 6], "text": "Gate 1", "color": "#1A202C"}}]})
         m.ok("save", {"path": "review.pptx"})
         doc = m.ok("inspect")
         without_notes = [s["index"] for s in doc["slides"] if s["index"] > 0 and not s.get("notes")]
@@ -149,11 +158,11 @@ def main():
             xml = "".join(z.read(n).decode("utf-8", "replace") for n in z.namelist() if n.startswith("ppt/slides/slide"))
         for needle in ['prstDash val="dash"', 'tailEnd type="triangle"', 'headEnd type="triangle"', "<a:custGeom>", "<c:chart", "<a:tbl>"]:
             assert needle in xml, needle
-        step("overlays: dashed, arrowed, freeform and filled shapes in the pptx")
+        step("mark-up: dashed, arrowed, freeform and filled shapes in the pptx")
 
-        out = os.path.join(folder, "overlay.png")
+        out = os.path.join(folder, "markup.png")
         m.ok("render", {"slide": image_slide, "path": out, "scale": 1})
-        step(f"overlay regression slide rendered to {out}")
+        step(f"mark-up regression slide rendered to {out}")
 
         m.ok("save", {"path": "template.potx"})
         with zipfile.ZipFile(os.path.join(folder, "template.potx")) as zt:

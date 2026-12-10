@@ -225,31 +225,6 @@ fn slide_number_in(l: &str) -> Option<u64> {
     digits.parse().ok()
 }
 
-/// Lowercase with `_` between words: `renderSlide`, `Render-Slide`, `render slide` → `render_slide`.
-pub fn snake(name: &str) -> String {
-    let mut out = String::new();
-    let mut prev_lower = false;
-    for c in name.trim().chars() {
-        if c.is_ascii_uppercase() {
-            if prev_lower {
-                out.push('_');
-            }
-            out.push(c.to_ascii_lowercase());
-            prev_lower = false;
-        } else if matches!(c, '-' | ' ' | '.' | '/') {
-            out.push('_');
-            prev_lower = false;
-        } else {
-            out.push(c);
-            prev_lower = c.is_ascii_lowercase() || c.is_ascii_digit();
-        }
-    }
-    while out.contains("__") {
-        out = out.replace("__", "_");
-    }
-    out.trim_matches('_').to_string()
-}
-
 /// A key squashed for loose matching: lowercase, no `_`, `-`, spaces.
 pub fn squash(k: &str) -> String {
     k.chars().filter(|c| !matches!(c, '_' | '-' | ' ' | '.')).flat_map(char::to_lowercase).collect()
@@ -288,77 +263,17 @@ pub fn closest<'a>(want: &str, names: impl IntoIterator<Item = &'a str>, n: usiz
     scored.into_iter().take(n).map(|(_, s)| s.to_string()).collect()
 }
 
-/// Short names agents use for tools.
-const TOOL_ALIASES: &[(&str, &str)] = &[
-    ("open_deck", "open"),
-    ("open_file", "open"),
-    ("load", "open"),
-    ("save_deck", "save"),
-    ("save_as", "save"),
-    ("save_file", "save"),
-    ("new_deck", "new"),
-    ("status", "server_status"),
-    ("job", "job_status"),
-    ("stop", "cancel"),
-    ("commands", "list_commands"),
-    ("run", "execute"),
-];
-
-/// Resolve a tool name forgivingly. `Err` carries the closest names.
+/// A tool by its exact name (WHIQ item 64, rule A: another spelling or a short name was read as a tool). `Err` carries the
+/// closest names.
 pub fn resolve_tool<'a>(name: &str, names: &[&'a str]) -> Result<&'a str, Vec<String>> {
-    if let Some(n) = names.iter().find(|n| **n == name) {
-        return Ok(n);
-    }
-    let s = snake(name);
-    if let Some(n) = names.iter().find(|n| **n == s || squash(n) == squash(name)) {
-        return Ok(n);
-    }
-    if let Some((_, to)) = TOOL_ALIASES.iter().find(|(a, _)| *a == s)
-        && let Some(n) = names.iter().find(|n| *n == to)
-    {
-        return Ok(n);
-    }
-    Err(closest(name, names.iter().copied(), 3))
+    names.iter().find(|n| **n == name).copied().ok_or_else(|| closest(name, names.iter().copied(), 3))
 }
 
-/// Resolve a command id forgivingly (`Slide.New`, `slide_new`, `slideNew` → `slide.new`).
+/// A command by its exact id (WHIQ item 64, rule A: `Slide.New`, `slide_new` or `slideNew` was read as `slide.new`). `Err`
+/// carries the closest ids.
 pub fn resolve_command<'a>(id: &str, ids: &[&'a str]) -> Result<&'a str, Vec<String>> {
-    if let Some(i) = ids.iter().find(|i| **i == id) {
-        return Ok(i);
-    }
-    if let Some(i) = ids.iter().find(|i| i.eq_ignore_ascii_case(id)) {
-        return Ok(i);
-    }
-    let want = squash(id);
-    let hits: Vec<&&str> = ids.iter().filter(|i| squash(i) == want).collect();
-    if let [one] = hits.as_slice() {
-        return Ok(one);
-    }
-    Err(closest(id, ids.iter().copied(), 5))
+    ids.iter().find(|i| **i == id).copied().ok_or_else(|| closest(id, ids.iter().copied(), 5))
 }
-
-/// Argument-name aliases agents commonly use: (alias, canonical).
-const ARG_ALIASES: &[(&str, &str)] = &[
-    ("file", "path"),
-    ("filename", "path"),
-    ("filepath", "path"),
-    ("file_path", "path"),
-    ("output", "path"),
-    ("out", "path"),
-    ("idx", "index"),
-    ("slideindex", "slide"),
-    ("page", "slide"),
-    ("args", "params"),
-    ("arguments", "params"),
-    ("parameters", "params"),
-    ("cmd", "command"),
-    ("id_list", "ids"),
-    ("jobid", "job_id"),
-    ("job", "job_id"),
-    ("background", "async"),
-    ("continuefrom", "offset"),
-    ("offset", "continue_from"),
-];
 
 /// Normalised arguments plus warnings about what was renamed or dropped; `error`: the call is refused (an argument of another
 /// type, a required one missing — item 26, rule 1).
@@ -368,36 +283,34 @@ pub struct Normalized {
     pub error: Option<ToolError>,
 }
 
-/// Map `args` onto the tool's schema: keys matched case-insensitively and with either spelling,
-/// numbers and booleans given as strings coerced, unknown keys dropped with a warning.
+/// Map `args` onto the tool's schema: each argument by its exact name (WHIQ item 64, rule A: another spelling, an alias or a name
+/// the tool does not take is refused with the closest names — it was read as another argument, or dropped with a warning).
 pub fn normalize_args(tool: &str, schema: &Value, args: &Value) -> Normalized {
     let mut warnings = vec![];
-    let Some(obj) = args.as_object() else {
-        if !args.is_null() {
-            warnings.push(format!("{tool}: arguments must be an object; ignored {}", short(args)));
-        }
-        return Normalized { args: json!({}), warnings, error: None };
-    };
     let props = schema.get("properties").and_then(Value::as_object).cloned().unwrap_or_default();
+    let Some(obj) = args.as_object() else {
+        if args.is_null() {
+            return Normalized { args: json!({}), warnings, error: None };
+        }
+        let e = ToolError::new(
+            code::INVALID_ARGUMENT,
+            format!("{tool}: arguments must be an object, and {} was sent; nothing was done", short(args)),
+            "send the arguments as a JSON object, e.g. {\"path\": \"deck.pptx\"}",
+        );
+        return Normalized { args: json!({}), warnings, error: Some(e) };
+    };
     let mut out = Map::new();
     for (k, v) in obj {
+        // (item 26: `continue_from` is every reading tool's continuation; one that pages with `offset` reads it as its offset)
         let canonical = if props.contains_key(k) || (COMMON_ARGS.contains(&k.as_str()) && !props.contains_key("offset")) {
             Some(k.clone())
+        } else if k == "continue_from" && props.contains_key("offset") && !obj.contains_key("offset") {
+            Some("offset".to_string())
         } else {
-            let sq = squash(k);
-            props.keys().find(|p| squash(p) == sq).cloned().or_else(|| {
-                ARG_ALIASES
-                    .iter()
-                    .find(|(a, _)| squash(a) == sq)
-                    .map(|(_, c)| (*c).to_string())
-                    .filter(|c| props.contains_key(c) && !obj.contains_key(c))
-            })
+            None
         };
         match canonical {
             Some(c) => {
-                if &c != k {
-                    warnings.push(format!("{tool}: argument `{k}` read as `{c}`"));
-                }
                 let v = coerce(&c, v, props.get(&c), tool, &mut warnings);
                 // (item 26, rule 1: a value of another type is refused, saying what was sent — "2" was read as a number, "yes" /
                 // "on" / 1 as true, "a, b" as a list, "12pt" as 12; null is a value left out)
@@ -423,11 +336,16 @@ pub fn normalize_args(tool: &str, schema: &Value, args: &Value) -> Normalized {
                 let mut names: Vec<&str> = props.keys().map(String::as_str).collect();
                 names.sort_unstable();
                 let near = closest(k, names.iter().copied(), 2);
-                warnings.push(format!(
-                    "{tool}: unknown argument `{k}` ignored (expected one of: {}; closest: {})",
-                    names.join(", "),
-                    near.join(", ")
-                ));
+                let e = ToolError::new(
+                    code::INVALID_ARGUMENT,
+                    format!("{tool}: `{k}` is not an argument of this tool; nothing was done"),
+                    if near.is_empty() {
+                        format!("the tool takes: {}", names.join(", "))
+                    } else {
+                        format!("send it as {} (the tool takes: {})", near.join(" or "), names.join(", "))
+                    },
+                );
+                return Normalized { args: Value::Object(out), warnings, error: Some(e) };
             }
         }
     }
@@ -670,27 +588,33 @@ mod tests {
     use super::*;
 
     #[test]
-    fn names_are_forgiving() {
+    fn names_are_taken_exactly() {
         let names = ["render", "open", "server_status", "list_commands"];
-        assert_eq!(resolve_tool("Render", &names), Ok("render"));
-        assert_eq!(resolve_tool("listCommands", &names), Ok("list_commands"));
-        assert_eq!(resolve_tool("load", &names), Ok("open"));
-        assert_eq!(resolve_tool("STATUS", &names), Ok("server_status"));
+        assert_eq!(resolve_tool("render", &names), Ok("render"));
+        for other in ["Render", "listCommands", "load", "STATUS"] {
+            assert!(resolve_tool(other, &names).is_err(), "{other}");
+        }
         let e = resolve_tool("rendr", &names).unwrap_err();
         assert_eq!(e.first().map(String::as_str), Some("render"));
         let ids = ["slide.new", "slide.notes", "shape.fill"];
-        assert_eq!(resolve_command("Slide.New", &ids), Ok("slide.new"));
-        assert_eq!(resolve_command("slide_new", &ids), Ok("slide.new"));
+        assert_eq!(resolve_command("slide.new", &ids), Ok("slide.new"));
+        for other in ["Slide.New", "slide_new"] {
+            assert!(resolve_command(other, &ids).unwrap_err().contains(&"slide.new".to_string()), "{other}");
+        }
         assert!(resolve_command("slide.nwe", &ids).unwrap_err().contains(&"slide.new".to_string()));
     }
 
     #[test]
-    fn args_are_mapped_and_unknown_ones_warned() {
+    fn args_are_taken_by_their_names_and_others_refused() {
         let schema = json!({"properties": {"path": {"type": "string"}, "keepGoing": {"type": "boolean"}, "slide": {"type": "integer"}}});
-        let n = normalize_args("t", &schema, &json!({"File": "a.pptx", "keep_going": true, "slide": 3.0, "bogus": 1}));
+        let n = normalize_args("t", &schema, &json!({"path": "a.pptx", "keepGoing": true, "slide": 3.0}));
         assert_eq!(n.args, json!({"path": "a.pptx", "keepGoing": true, "slide": 3}));
-        assert!(n.warnings.iter().any(|w| w.contains("bogus")), "{:?}", n.warnings);
         assert!(n.error.is_none());
+        for (sent, near) in [("File", "path"), ("keep_going", "keepGoing"), ("bogus", "")] {
+            let e = normalize_args("t", &schema, &json!({sent: 1})).error.unwrap();
+            assert!(e.reason.contains(&format!("`{sent}` is not an argument")) && e.next_step.contains(near), "{e:?}");
+        }
+        assert!(normalize_args("t", &schema, &json!([1])).error.is_some(), "arguments that are not an object");
         // item 26, rule 1: another type is refused in words (it was read: "3" as 3, "true" as true)
         let e = normalize_args("t", &schema, &json!({"slide": "3"})).error.unwrap();
         assert!(e.reason.contains("`slide` takes integer, and a string was sent") && e.next_step.contains("without quotes"), "{e:?}");

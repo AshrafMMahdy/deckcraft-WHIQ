@@ -4,7 +4,7 @@ pub mod animation;
 pub mod arrange;
 pub mod artistic;
 pub mod background;
-pub mod build;
+pub mod template;
 pub mod compress;
 pub mod design;
 pub mod edit;
@@ -192,7 +192,7 @@ pub fn command_specs() -> &'static [CommandSpec] {
         v.extend(artistic::specs());
         v.extend(zoom::specs());
         v.extend(compress::specs());
-        v.extend(build::specs());
+        v.extend(template::specs());
         v.extend(preview::specs());
         v
     })
@@ -203,23 +203,24 @@ pub fn find_command(id: &str) -> Option<&'static CommandSpec> {
 }
 
 /// WHIQ (item 26, rule 1, blind review: a command's params were taken as sent — an unknown one dropped without a word, a "yes" for a
-/// flag or "-1" for an index read as absent): `p` against the command's params doc. Returns the warnings (an unknown param, ignored,
-/// naming the ones the command takes) or the refusal of a param the doc types (`bool`, `index`, a list of values `a|b|c`) sent as
-/// something else. A command whose doc names no params, or one not found, is not checked here.
-pub fn check_params(id: &str, p: &serde_json::Value) -> std::result::Result<Vec<String>, String> {
-    let Some(spec) = find_command(id) else { return Ok(vec![]) };
-    let Ok(params) = parse_params(spec.params) else { return Ok(vec![]) };
-    let Some(obj) = p.as_object() else { return Ok(vec![]) };
-    let mut warnings = vec![];
+/// flag or "-1" for an index read as absent): `p` against the command's params doc. Refuses a param the doc does not name (item 64.1:
+/// it was a warning and the command ran without it), naming the ones the command takes, and a param the doc types (`bool`, `index`,
+/// a list of values `a|b|c`) sent as something else. A command not found, or whose doc cannot be read, is not checked here.
+pub fn check_params(id: &str, p: &serde_json::Value) -> std::result::Result<(), String> {
+    let Some(spec) = find_command(id) else { return Ok(()) };
+    let Ok(params) = parse_params(spec.params) else { return Ok(()) };
+    let Some(obj) = p.as_object() else { return Ok(()) };
     for (k, v) in obj {
+        // `targets` reads `id` as one of `ids`: a command that takes `ids` takes one `id` too.
+        let k = if k == "id" && params.iter().all(|d| d.name != "id") && params.iter().any(|d| d.name == "ids") { "ids" } else { k.as_str() };
         let Some(d) = params.iter().find(|d| d.name == k) else {
-            let names: Vec<&str> = params.iter().map(|d| d.name).collect();
-            warnings.push(if names.is_empty() {
-                format!("{id}: unknown param `{k}` ignored (the command takes none)")
+            let mut names: Vec<&str> = params.iter().map(|d| d.name).collect();
+            names.dedup();
+            return Err(if names.is_empty() {
+                format!("{id}: `{k}` is not a param of this command (it takes none)")
             } else {
-                format!("{id}: unknown param `{k}` ignored (the command takes: {})", names.join(", "))
+                format!("{id}: `{k}` is not a param of this command (it takes: {})", names.join(", "))
             });
-            continue;
         };
         if v.is_null() {
             continue;
@@ -247,7 +248,7 @@ pub fn check_params(id: &str, p: &serde_json::Value) -> std::result::Result<Vec<
             }
         }
     }
-    Ok(warnings)
+    Ok(())
 }
 
 pub(crate) fn param_keys(doc: &str) -> std::result::Result<Vec<&str>, String> {

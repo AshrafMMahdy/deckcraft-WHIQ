@@ -155,10 +155,11 @@ fn invalid_id_never_falls_back_to_selection() {
     tool(&mut s, "execute", json!({"command": "shape.inspect", "params": {"id": title_id}}));
 }
 
-/// WHIQ contract §5: arguments outside the schema are a warning on a successful call, not a
-/// failure (they were refused before the fork).
+/// WHIQ item 64, rule A: an argument outside the schema, or a command param outside the command's doc, is refused in words with
+/// the names the tool or command takes, and nothing is done (item 26 made them warnings on a call that went ahead without them;
+/// the tools refused them before the fork).
 #[test]
-fn unknown_tool_arguments_are_warnings() {
+fn unknown_arguments_and_params_are_refused_in_words() {
     let mut s = Server::new(Box::new(Headless::new()));
     tool(&mut s, "new", json!({}));
     let charts = |v: &Value| v["shapes"].as_array().unwrap().iter().filter(|sh| sh["kind"] == "chart").count();
@@ -169,24 +170,23 @@ fn unknown_tool_arguments_are_warnings() {
         "tools/call",
         json!({"name": "execute", "arguments": {"command": "insert.chart", "params": {"type": "column", "data": [["x", "A"], ["q1", 1]]}}}),
     );
-    assert_eq!(r["result"]["isError"], false, "{r}");
-    // a parameter the command does not read is said (the command's own check)
-    let warnings = r["result"]["structuredContent"]["warnings"].as_array().unwrap();
-    let w = warnings[0].as_str().unwrap();
-    assert!(w.contains("unknown param `data`") && w.contains("categories") && w.contains("series"), "{w}");
-    assert_eq!(charts(&tool(&mut s, "execute", json!({"command": "slide.inspect", "params": {}}))), before + 1);
+    assert_eq!(r["result"]["isError"], true, "{r}");
+    let w = r["result"]["structuredContent"]["error"].to_string();
+    assert!(w.contains("`data` is not a param of this command") && w.contains("categories") && w.contains("series"), "{w}");
+    assert_eq!(charts(&tool(&mut s, "execute", json!({"command": "slide.inspect", "params": {}}))), before, "nothing was inserted");
     let r = call(&mut s, 3, "tools/call", json!({"name": "list_commands", "arguments": {"query": "theme", "limit": 1}}));
-    assert_eq!(r["result"]["isError"], false, "{r}");
-    assert!(r["result"]["structuredContent"]["warnings"].to_string().contains("query"), "{r}");
+    assert_eq!(r["result"]["isError"], true, "{r}");
+    assert!(r["result"]["structuredContent"]["error"].to_string().contains("`query` is not an argument"), "{r}");
+    let r = call(&mut s, 4, "tools/call", json!({"name": "list_commands", "arguments": {"filter": "theme", "limit": 1}}));
     assert_eq!(r["result"]["structuredContent"]["result"].as_array().unwrap().len(), 1, "limit is honoured");
     // The command's own parameters stay inside `params`.
     tool(&mut s, "execute", json!({"command": "slide.new", "params": {"layout": "blank"}}));
-    let tools = call(&mut s, 4, "tools/list", json!({}));
+    let tools = call(&mut s, 5, "tools/list", json!({}));
     let execute = tools["result"]["tools"].as_array().unwrap().iter().find(|t| t["name"] == "execute").unwrap();
     assert_eq!(execute["inputSchema"]["additionalProperties"], false);
-    let r = call(&mut s, 5, "tools/call", json!({"name": "inspect", "arguments": {"slides": 1}}));
-    assert_eq!(r["result"]["isError"], false, "{r}");
-    assert!(r["result"]["structuredContent"]["warnings"].to_string().contains("slides"), "an argument the tool does not take is said: {r}");
+    let r = call(&mut s, 6, "tools/call", json!({"name": "inspect", "arguments": {"slides": 1}}));
+    assert_eq!(r["result"]["isError"], true, "{r}");
+    assert!(r["result"]["structuredContent"]["error"].to_string().contains("send it as slide"), "the closest name: {r}");
 }
 
 #[test]

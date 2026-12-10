@@ -63,8 +63,6 @@ const EXTRAS: &[(&str, &[&str], &str)] = &[
          keeps its aspect ratio, as in PowerPoint — given both sides the width is used and the answer says so; false sets both freely)",
     ),
     ("slide.delete", &["indices"], "indices?: [index] (several slides at once)"),
-    // the tool insert_chart took a title and passed it on; the engine's insert.chart never read it (a title asked for was dropped)
-    ("insert.chart", &["title"], "title?: the chart's title"),
 ];
 
 /// The command list with the parameters each route adds, and `format.shape`.
@@ -144,14 +142,14 @@ fn whole(b: &mut dyn Backend, run: impl FnOnce(&mut dyn Backend) -> Result<Value
 }
 
 /// Run command `id` (its canonical id) for `execute` or a `batch` step: its params checked against its own summary (a misspelt one is
-/// said in `warnings`, one of the wrong type refused and nothing runs), then the command, with what the tool it replaced did.
+/// refused, as is one of the wrong type, and nothing runs), then the command, with what the tool it replaced did.
 pub fn run(b: &mut dyn Backend, id: &str, params: Value) -> Result<Value, String> {
     if let Some((reason, next)) = lifecycle_refusal(id) {
         return Err(format!("{reason}: {next}"));
     }
     let params = if params.is_null() { json!({}) } else { params };
     typed_check(id, &params)?;
-    let said = if id == FORMAT_SHAPE {
+    if id == FORMAT_SHAPE {
         check_format_shape(&params)?
     } else if id == DRAW_INK {
         check_ink(&params)?
@@ -159,8 +157,8 @@ pub fn run(b: &mut dyn Backend, id: &str, params: Value) -> Result<Value, String
         let extra: &[&str] = EXTRAS.iter().find(|(c, _, _)| *c == id).map_or(&[], |(_, k, _)| k);
         deckcraft_engine::cmd::check_params(id, &without(&params, extra))
             .map_err(|e| format!("{e} (nothing was done; list_commands has the command's params)"))?
-    };
-    let mut v = match id {
+    }
+    let v = match id {
         FORMAT_SHAPE => whole(b, |b| format_shape(b, &params))?,
         DRAW_INK => whole(b, |b| draw_ink(b, &params))?,
         "text.find" => find(b, &params)?,
@@ -170,15 +168,8 @@ pub fn run(b: &mut dyn Backend, id: &str, params: Value) -> Result<Value, String
         "shape.insert" if given(&params, "fill") || given(&params, "line") => whole(b, |b| insert_shape(b, &params))?,
         "insert.textBox" if ["size", "color", "align"].iter().any(|k| given(&params, k)) => whole(b, |b| text_box(b, &params))?,
         "insert.picture" if ["x", "y", "w", "h", "rect", "lockAspect"].iter().any(|k| given(&params, k)) => whole(b, |b| picture(b, &params))?,
-        "insert.chart" if given(&params, "title") => whole(b, |b| chart_with_title(b, &params))?,
         _ => exec(b, id, params)?,
     };
-    if !said.is_empty() {
-        if !v.is_object() {
-            v = json!({"result": v});
-        }
-        v["warnings"] = json!(said);
-    }
     Ok(v)
 }
 
@@ -213,8 +204,9 @@ fn typed(id: &str) -> Option<Value> {
         "text.replace" => json!({"text": s, "with": s, "matchCase": b, "wholeWords": b}),
         "edit.delete" => json!({"ids": ids}),
         "edit.select" => json!({"ids": ids, "add": b, "toggle": b}),
-        "shape.insert" => json!({"preset": s, "rect": rect, "text": s, "fill": s, "line": s}),
-        "insert.textBox" => json!({"rect": rect, "text": s, "size": n, "color": s, "align": s}),
+        "shape.insert" => json!({"preset": s, "rect": rect, "text": s, "fill": s, "line": s, "percentOf": i, "relativeTo": s}),
+        "insert.textBox" => json!({"rect": rect, "text": s, "size": n, "color": s, "align": s, "percentOf": i, "relativeTo": s}),
+        "shape.freeform" => json!({"points": a, "closed": b, "smooth": b, "percentOf": i, "relativeTo": s}),
         "insert.picture" => json!({"path": s, "data": s, "name": s, "rect": rect, "x": n, "y": n, "w": n, "h": n, "lockAspect": b}),
         "insert.table" => json!({"rows": i, "cols": i, "rect": rect, "data": a}),
         "insert.chart" => json!({"type": s, "rect": rect, "categories": a, "series": a, "title": s}),
@@ -222,7 +214,6 @@ fn typed(id: &str) -> Option<Value> {
         "chart.type" => json!({"id": i, "type": s}),
         "chart.data" => json!({"id": i, "categories": a, "series": a}),
         "chart.options" => json!({"id": i, "title": {"type": ["string", "null"]}}),
-        "picture.overlay" => json!({"id": i, "overlays": a, "rows": a, "relativeTo": {"type": "string", "enum": ["box", "image"]}}),
         "design.adoptTemplate" => json!({"path": s}),
         DRAW_INK => json!({"points": a, "tool": s}),
         FORMAT_SHAPE => {
@@ -418,15 +409,11 @@ fn size_position(b: &mut dyn Backend, p: &Value) -> Result<Value, String> {
     })
 }
 
-/// `draw.ink`'s parameters: points of two numbers each, at least two; a tool the pens have; another key said.
-fn check_ink(p: &Value) -> Result<Vec<String>, String> {
-    let said = p
-        .as_object()
-        .into_iter()
-        .flat_map(|o| o.keys())
-        .filter(|k| !matches!(k.as_str(), "points" | "tool"))
-        .map(|k| format!("{DRAW_INK}: unknown param `{k}` ignored (the command takes: points, tool)"))
-        .collect();
+/// `draw.ink`'s parameters: points of two numbers each, at least two; a tool the pens have; another key refused.
+fn check_ink(p: &Value) -> Result<(), String> {
+    if let Some(k) = p.as_object().into_iter().flat_map(|o| o.keys()).find(|k| !matches!(k.as_str(), "points" | "tool")) {
+        return Err(format!("{DRAW_INK}: `{k}` is not a param of this command (it takes: points, tool) (nothing was done)"));
+    }
     let ok = p["points"].as_array().is_some_and(|a| a.len() >= 2 && a.iter().all(|pt| pt.as_array().is_some_and(|xy| xy.len() == 2 && xy.iter().all(Value::is_number))));
     if !ok {
         return Err(format!("{DRAW_INK}: `points` takes at least two [x, y] points in slide pt ([[100, 100], [160, 130]]), and {} was sent (nothing was done)", p["points"]));
@@ -436,7 +423,7 @@ fn check_ink(p: &Value) -> Result<Vec<String>, String> {
             return Err(format!("{DRAW_INK}: `tool` is pen, highlighter or eraser, and {t} was sent (nothing was done)"));
         }
     }
-    Ok(said)
+    Ok(())
 }
 
 /// `draw.ink`: the pen chosen, the stroke drawn through the points (down, drags, up), the pointer back to selecting.
@@ -460,13 +447,10 @@ fn draw_ink(b: &mut dyn Backend, p: &Value) -> Result<Value, String> {
     })
 }
 
-/// `format.shape`'s parameters: a misspelt one said, a wrong type refused, nothing asked refused.
-fn check_format_shape(p: &Value) -> Result<Vec<String>, String> {
-    let mut said = vec![];
-    for k in p.as_object().into_iter().flat_map(|o| o.keys()) {
-        if !FORMAT_SHAPE_KEYS.contains(&k.as_str()) {
-            said.push(format!("{FORMAT_SHAPE}: unknown param `{k}` ignored (the command takes: {})", FORMAT_SHAPE_KEYS.join(", ")));
-        }
+/// `format.shape`'s parameters: a misspelt one refused, a wrong type refused, nothing asked refused.
+fn check_format_shape(p: &Value) -> Result<(), String> {
+    if let Some(k) = p.as_object().into_iter().flat_map(|o| o.keys()).find(|k| !FORMAT_SHAPE_KEYS.contains(&k.as_str())) {
+        return Err(format!("{FORMAT_SHAPE}: `{k}` is not a param of this command (it takes: {}) (nothing was done)", FORMAT_SHAPE_KEYS.join(", ")));
     }
     for k in ["bold", "italic"] {
         if p.get(k).is_some_and(|v| !v.is_null() && !v.is_boolean()) {
@@ -487,7 +471,7 @@ fn check_format_shape(p: &Value) -> Result<Vec<String>, String> {
     if !FORMAT_SHAPE_KEYS[2..].iter().any(|k| given(p, k)) {
         return Err(format!("{FORMAT_SHAPE}: missing what to change: give at least one of {} (nothing was done)", FORMAT_SHAPE_KEYS[2..].join(", ")));
     }
-    Ok(said)
+    Ok(())
 }
 
 /// `format.shape`: fill, outline, then the text formats on the shapes (selected first when named).
@@ -577,13 +561,6 @@ fn text_box(b: &mut dyn Backend, a: &Value) -> Result<Value, String> {
     if let Some(al) = a.get("align").filter(|v| !v.is_null()) {
         exec(b, "format.align", json!({"align": al}))?;
     }
-    Ok(v)
-}
-
-/// `insert.chart` with a `title`: the chart, then its title (chart.options), as one step.
-fn chart_with_title(b: &mut dyn Backend, a: &Value) -> Result<Value, String> {
-    let v = exec(b, "insert.chart", without(a, &["title"]))?;
-    exec(b, "chart.options", json!({"id": v.get("id").cloned().unwrap_or_default(), "title": a["title"]}))?;
     Ok(v)
 }
 

@@ -1,5 +1,5 @@
 //! WHIQ deck work over MCP, against the built binary: decks made PowerPoint's way (a new slide on a
-//! layout, the inserts, in one batch), the overlay vocabulary (with a regression slide rendered to
+//! layout, the inserts, in one batch), a picture marked up in percent of it (with a regression slide rendered to
 //! PNG), a deck from a company template with its masters and layouts, `.potx`, export, and in-place
 //! editing that keeps media, animations, embedded fonts and unmodelled parts.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
@@ -50,38 +50,47 @@ fn around(img: &image::RgbaImage, x: f64, y: f64, r: i64) -> Vec<[u8; 3]> {
     v
 }
 
-/// Every mark kind, solid and dashed, arrowed, open and filled, labelled.
-fn overlay_marks() -> Value {
+/// The marks a site picture gets, the PowerPoint way: shapes drawn over it, placed in percent of the picture (`percentOf`), then
+/// filled and outlined with shape.fill and shape.line (item 64 A2: what picture.overlay drew, without a format of our own).
+fn markup(id: &Value) -> Value {
     json!([
-        {"kind": "rect", "x": 10, "y": 10, "w": 25, "h": 20, "color": "#2B6CB0", "label": "Storage"},
-        {"kind": "ellipse", "x": 55, "y": 15, "w": 30, "h": 40, "color": "#C53030", "dashed": true, "label": "Crane radius"},
-        {"kind": "line", "x": 5, "y": 90, "w": 95, "h": 60, "color": "#2F855A", "arrow": "both"},
-        {"kind": "path", "points": "5,50 20,45 35,55 50,48", "color": "#DD6B20", "arrow": "end", "label": "Haul road"},
-        {"kind": "path", "points": [[60, 70], [80, 65], [90, 85], [65, 90]], "color": "#6B46C1", "filled": true, "label": "Compound"},
-        {"kind": "text", "x": 40, "y": 92, "w": 30, "h": 6, "color": "#1A202C", "label": "Gate 1"}
+        {"command": "shape.insert", "params": {"preset": "rect", "percentOf": id, "rect": [10, 10, 25, 20], "text": "Storage"}},
+        {"command": "shape.fill", "params": {"color": "#2B6CB0", "transparency": 0.65}},
+        {"command": "shape.line", "params": {"color": "#2B6CB0"}},
+        {"command": "shape.insert", "params": {"preset": "ellipse", "percentOf": id, "rect": [55, 15, 30, 40], "text": "Crane radius"}},
+        {"command": "shape.fill", "params": {"none": true}},
+        {"command": "shape.line", "params": {"color": "#C53030", "dash": "dash"}},
+        {"command": "shape.insert", "params": {"preset": "line", "percentOf": id, "rect": [5, 60, 90, 30], "flip": "v"}},
+        {"command": "shape.line", "params": {"color": "#2F855A", "width": 2, "head": "triangle", "tail": "triangle"}},
+        {"command": "shape.freeform", "params": {"percentOf": id, "points": [[5, 50], [20, 45], [35, 55], [50, 48]]}},
+        {"command": "shape.line", "params": {"color": "#DD6B20", "width": 2, "tail": "triangle"}},
+        {"command": "shape.freeform", "params": {"percentOf": id, "points": [[60, 70], [80, 65], [90, 85], [65, 90]], "closed": true}},
+        {"command": "shape.fill", "params": {"color": "#6B46C1", "transparency": 0.65}},
+        {"command": "shape.line", "params": {"color": "#6B46C1"}},
+        {"command": "insert.textBox", "params": {"percentOf": id, "rect": [40, 92, 30, 6], "text": "Gate 1", "color": "#1A202C"}}
     ])
 }
 
-/// The overlay regression slide: every mark kind on a 16:9 picture placed at 224, 122.4, 512 × 288,
-/// rendered to PNG and probed where each mark must be, in percent of the picture.
+/// The mark-up regression slide: every kind of mark on a 16:9 picture placed at 224, 122.4, 512 × 288, rendered to PNG and probed
+/// where each mark must be, in percent of the picture.
 #[test]
-fn overlay_regression_deck_renders_every_mark() {
-    let dir = scratch("overlays");
+fn marking_up_a_picture_in_percent_renders_every_mark() {
+    let dir = scratch("markup");
     let mut m = start(&dir);
     picture(&mut m, &dir, "plain.png");
     m.ok("new", json!({"blank": true}));
     m.ok("execute", json!({"command": "slide.new", "params": {"layout": "blank"}}));
     let id = m.ok("execute", json!({"command": "insert.picture", "params": {"path": "plain.png", "x": 224, "y": 122.4, "w": 512, "h": 288}}))["id"].clone();
-    let r = m.ok("execute", json!({"command": "picture.overlay", "params": {"id": id, "overlays": overlay_marks()}}));
-    assert!(r.get("warnings").and_then(Value::as_array).is_none_or(|w| w.is_empty()), "{r}");
-    m.ok("save", json!({"path": "overlays.pptx"}));
-    let png = dir.join("overlay-regression.png");
+    let r = m.call("batch", json!({"commands": markup(&id)}));
+    assert_eq!(r["isError"], false, "{r}");
+    m.ok("save", json!({"path": "markup.pptx"}));
+    let png = dir.join("markup-regression.png");
     m.ok("render", json!({"slide": 0, "scale": 1, "path": png.to_str().unwrap()}));
     let bytes = std::fs::read(&png).unwrap();
     // Kept for people to look at.
-    let out = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("overlay-regression.png");
+    let out = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("markup-regression.png");
     let _ = std::fs::write(&out, &bytes);
-    let _ = std::fs::copy(dir.join("overlays.pptx"), PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("overlay-regression.pptx"));
+    let _ = std::fs::copy(dir.join("markup.pptx"), PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("markup-regression.pptx"));
     let img = image::load_from_memory(&bytes).unwrap().to_rgba8();
     assert_eq!((img.width(), img.height()), (960, 540));
     let (bx, by, bw, bh) = (224.0, 122.4, 512.0, 288.0);
@@ -89,7 +98,7 @@ fn overlay_regression_deck_renders_every_mark() {
     let any = |pts: &[[u8; 3]], f: &dyn Fn([u8; 3]) -> bool| pts.iter().any(|p| f(*p));
     let all = |pts: &[[u8; 3]], f: &dyn Fn([u8; 3]) -> bool| pts.iter().all(|p| f(*p));
     let (r_, g_, b_) = (|p: [u8; 3]| i32::from(p[0]), |p: [u8; 3]| i32::from(p[1]), |p: [u8; 3]| i32::from(p[2]));
-    // Filled rectangle: tinted blue inside (away from its label).
+    // Filled rectangle: tinted blue inside (away from its text).
     let (x, y) = at(13.0, 12.0);
     assert!(all(&around(&img, x, y, 2), &|p| b_(p) > r_(p) + 25), "rect fill at {x},{y}");
     // Dashed ellipse: an outline, not filled; its left edge is red somewhere along a dash.
@@ -106,12 +115,12 @@ fn overlay_regression_deck_renders_every_mark() {
     // Filled freeform compound: tinted purple inside.
     let (x, y) = at(75.0, 75.0);
     assert!(all(&around(&img, x, y, 2), &|p| b_(p) > g_(p) + 20 && r_(p) > g_(p)), "compound fill at {x},{y}");
-    // Text label: dark letters in its box.
+    // Text box: dark letters in its box.
     let (x, y) = at(45.0, 94.5);
     assert!(any(&around(&img, x, y, 8), &|p| r_(p) + g_(p) + b_(p) < 250), "label at {x},{y}");
 
     // The shapes are native and editable: geometry and line ends in the file.
-    let xml = zip_text(&dir.join("overlays.pptx"), "ppt/slides/slide1.xml");
+    let xml = zip_text(&dir.join("markup.pptx"), "ppt/slides/slide1.xml");
     for needle in [
         "<a:prstDash val=\"dash\"/>",
         "<a:tailEnd type=\"triangle\"",
@@ -124,8 +133,7 @@ fn overlay_regression_deck_renders_every_mark() {
     ] {
         assert!(xml.contains(needle), "{needle}");
     }
-    let sh = shapes(&mut m, 0);
-    assert_eq!(sh.iter().filter(|s| s["name"].as_str().unwrap().starts_with("Overlay")).count(), 6 + 4, "6 marks, 4 labels");
+    assert_eq!(shapes(&mut m, 0).len(), 1 + 6, "the picture and six marks");
 }
 
 /// A drawing with the Polaris scan's aspect (4967 × 3509), letterboxed in a full-width slot.
@@ -135,8 +143,8 @@ fn drawing(dir: &Path) -> PathBuf {
     p
 }
 
-fn boxed(shapes: &[Value], name: &str) -> [f64; 4] {
-    let s = shapes.iter().find(|s| s["name"] == name).unwrap_or_else(|| panic!("no {name}"));
+fn box_of(shapes: &[Value], id: &Value) -> [f64; 4] {
+    let s = shapes.iter().find(|s| s["id"] == *id).unwrap_or_else(|| panic!("no shape {id}"));
     let b = s["box"].as_array().unwrap();
     [0, 1, 2, 3].map(|k| b[k].as_f64().unwrap())
 }
@@ -145,69 +153,67 @@ fn assert_box(got: [f64; 4], want: [f64; 4], what: &str) {
     assert!(got.iter().zip(want).all(|(g, w)| (g - w).abs() < 0.05), "{what}: {got:?}, expected {want:?}");
 }
 
-/// picture.overlay {relativeTo: image} measures the picture as it shows (a letterboxed one, padded by a negative crop, as PowerPoint's
-/// Crop > Fit writes it, is measured inside its padding: build::tests::whiq_overlays_measure_the_visible_picture_of_a_letterboxed_box);
-/// the default is the picture's box. Every mark keeps its width.
+/// `percentOf` places each mark in percent of the picture's box; `relativeTo: image` measures the picture as it shows, which is the
+/// box itself when nothing pads it (a letterboxed picture, padded by a negative crop as PowerPoint's Crop > Fit writes it, is
+/// measured inside its padding: insert::tests::percent_of_the_image_measures_a_letterboxed_picture_inside_its_padding).
 #[test]
-fn add_overlays_relative_to_the_image_keeps_each_mark_on_the_drawing() {
-    let dir = scratch("overlay-image");
+fn percent_of_a_picture_places_each_mark_on_it() {
+    let dir = scratch("markup-image");
     let mut m = start(&dir);
     drawing(&dir);
     m.ok("new", json!({"blank": true}));
     m.ok("batch", json!({"commands": [
         {"command": "slide.new", "params": {"layout": "titleOnly", "title": "Plan"}},
-        {"command": "insert.picture", "params": {"path": "drawing.png", "rect": [43.2, 122.4, 873.6, 288.0]}}
+        {"command": "insert.picture", "params": {"path": "drawing.png", "x": 43.2, "y": 122.4, "w": 400}}
     ]}));
     let sh = shapes(&mut m, 0);
     let pic = sh.iter().find(|s| s["kind"] == "picture").unwrap();
-    let id = pic["id"].as_u64().unwrap();
+    let id = pic["id"].clone();
     let b = pic["box"].as_array().unwrap().iter().map(|v| v.as_f64().unwrap()).collect::<Vec<_>>();
-    m.ok(
-        "execute", json!({"command": "picture.overlay", "params": {"id": id, "relativeTo": "image", "overlays": [
-            {"kind": "rect", "x": 0, "y": 0, "w": 100, "h": 100, "label": "Whole"},
-            {"kind": "rect", "x": 8, "y": 12, "w": 22, "h": 14, "label": "TP-001 Storage compound"},
-            {"kind": "line", "x": 5, "y": 85, "w": 92, "h": 85, "label": "Haul road"}
-        ]}}),
-    );
+    let ins = |m: &mut Mcp, p: Value| m.ok("execute", json!({"command": "shape.insert", "params": p}))["id"].clone();
+    let whole = ins(&mut m, json!({"preset": "rect", "percentOf": id, "relativeTo": "image", "rect": [0, 0, 100, 100], "text": "Whole"}));
+    let compound = ins(&mut m, json!({"preset": "rect", "percentOf": id, "rect": [8, 12, 22, 14], "text": "TP-001"}));
+    let road = ins(&mut m, json!({"preset": "line", "percentOf": id, "rect": [5, 85, 87, 0]}));
+    let route = m.ok("execute", json!({"command": "shape.freeform", "params": {"percentOf": id, "points": [[0, 0], [100, 100]]}}))["id"].clone();
+    let label = m.ok("execute", json!({"command": "insert.textBox", "params": {"percentOf": id, "rect": [40, 92, 30, 6], "text": "Gate 1"}}))["id"].clone();
     let sh = shapes(&mut m, 0);
     let (ix, iy, iw, ih) = (b[0], b[1], b[2], b[3]);
-    assert_box(boxed(&sh, "Overlay: Whole"), [ix, iy, iw, ih], "the whole drawing");
-    assert_box(boxed(&sh, "Overlay: TP-001 Storage compound"), [ix + 0.08 * iw, iy + 0.12 * ih, 0.22 * iw, 0.14 * ih], "a compound");
-    let line = boxed(&sh, "Overlay Line: Haul road");
-    assert_box(line, [ix + 0.05 * iw, iy + 0.85 * ih, 0.87 * iw, 0.0], "a haul road");
-    // The default stays the picture box.
-    m.ok("execute", json!({"command": "picture.overlay", "params": {"id": id, "overlays": [{"kind": "rect", "x": 0, "y": 0, "w": 100, "h": 100, "label": "Box"}]}}));
-    assert_box(boxed(&shapes(&mut m, 0), "Overlay: Box"), [ix, iy, iw, ih], "relativeTo box by default");
+    assert_box(box_of(&sh, &whole), [ix, iy, iw, ih], "the whole picture");
+    assert_box(box_of(&sh, &compound), [ix + 0.08 * iw, iy + 0.12 * ih, 0.22 * iw, 0.14 * ih], "a compound");
+    assert_box(box_of(&sh, &road), [ix + 0.05 * iw, iy + 0.85 * ih, 0.87 * iw, 0.0], "a haul road");
+    assert_box(box_of(&sh, &route), [ix, iy, iw, ih], "a route corner to corner");
+    let lb = box_of(&sh, &label);
+    assert!((lb[0] - (ix + 0.4 * iw)).abs() < 0.05 && (lb[1] - (iy + 0.92 * ih)).abs() < 0.05, "a label where it was put: {lb:?}");
 }
 
-/// The same vocabulary on a picture already on a slide (in place), from the platform's table rows.
+/// Placing in percent is refused in words when it cannot be read, and nothing is inserted.
 #[test]
-fn overlays_go_on_an_existing_picture_from_the_platform_table() {
-    let dir = scratch("overlay-existing");
+fn percent_placing_is_refused_in_words_when_it_cannot_be_read() {
+    let dir = scratch("markup-refused");
     let mut m = start(&dir);
     let pic = picture(&mut m, &dir, "p.png");
     m.ok("new", json!({}));
-    let id = m.ok("execute", json!({"command": "insert.picture", "params": {"path": pic.to_str().unwrap(), "x": 100, "y": 100, "w": 400, "h": 225}}))["id"].as_u64().unwrap();
-    let r = m.ok(
-        "execute", json!({"command": "picture.overlay", "params": {"id": id, "rows": [
-            ["shape", "x", "y", "w", "h", "colour", "label", "points", "style"],
-            ["rect", "10", "10", "20", "20", "2b6cb0", "TP-001", "", "dashed"],
-            ["line", "0", "0", "100", "100", "C05621", "", "", "arrows"],
-            ["path", "", "", "", "", "6B46C1", "Route", "5,50 12,48 20,55", "arrow"],
-            ["text", "50", "50", "", "", "000000", "Note", "", ""]
-        ]}}),
-    );
-    assert_eq!(r["ids"].as_array().unwrap().len(), 6, "{r}");
-    let sh = shapes(&mut m, 0);
-    let rect = sh.iter().find(|s| s["name"] == "Overlay: TP-001").unwrap();
-    assert_eq!(rect["box"], json!([140.0, 122.5, 80.0, 45.0]), "percent of the picture box");
-    let line = sh.iter().find(|s| s["name"] == "Overlay Line").unwrap();
-    assert_eq!(line["box"], json!([100.0, 100.0, 400.0, 225.0]));
-    // Undo removes them in one step.
-    m.ok("execute", json!({"command": "edit.undo"}));
-    assert!(!shapes(&mut m, 0).iter().any(|s| s["name"].as_str().unwrap().starts_with("Overlay")));
-    let e = m.err("execute", json!({"command": "picture.overlay", "params": {"id": id, "overlays": []}}));
-    assert_eq!(e["code"], "invalid_argument", "{e}");
+    let id = m.ok("execute", json!({"command": "insert.picture", "params": {"path": pic.to_str().unwrap(), "x": 100, "y": 100, "w": 400, "h": 225}}))["id"].clone();
+    let rect = m.ok("execute", json!({"command": "shape.insert", "params": {"preset": "rect", "percentOf": id, "rect": [10, 10, 20, 20]}}));
+    assert_eq!(box_of(&shapes(&mut m, 0), &rect["id"]), [140.0, 122.5, 80.0, 45.0], "percent of the picture box");
+    let before = shapes(&mut m, 0).len();
+    for (params, says) in [
+        (json!({"preset": "rect", "percentOf": id}), "needs `rect"),
+        (json!({"preset": "rect", "relativeTo": "image", "rect": [0, 0, 10, 10]}), "give `percentOf"),
+        (json!({"preset": "rect", "percentOf": rect["id"], "relativeTo": "image", "rect": [0, 0, 10, 10]}), "not a picture"),
+        (json!({"preset": "rect", "percentOf": 9999, "rect": [0, 0, 10, 10]}), "no shape 9999"),
+        (json!({"preset": "rect", "percentOf": id, "rect": [0, 0, 10]}), "4 numbers"),
+        (json!({"preset": "rect", "percentOf": id, "relativeTo": "visible", "rect": [0, 0, 10, 10]}), "box, image"),
+    ] {
+        let e = m.err("execute", json!({"command": "shape.insert", "params": params}));
+        assert!(e.to_string().contains(says), "{params}: {e}");
+    }
+    m.ok("execute", json!({"command": "shape.rotate", "params": {"ids": [id], "deg": 30}}));
+    let e = m.err("execute", json!({"command": "shape.insert", "params": {"preset": "rect", "percentOf": id, "rect": [0, 0, 10, 10]}}));
+    assert!(e.to_string().contains("rotated"), "{e}");
+    let e = m.err("execute", json!({"command": "shape.freeform", "params": {"points": [[0, 0], [10, "x"]]}}));
+    assert!(e.to_string().contains("point 1"), "{e}");
+    assert_eq!(shapes(&mut m, 0).len(), before, "nothing was inserted");
 }
 
 /// A company template: its theme (colours, fonts), masters with their logo and decorations, and
@@ -511,7 +517,7 @@ fn one_batch_applies_hundreds_of_edits() {
         items.push(json!({"slide": k, "command": "shape.insert", "params": {"preset": "rightArrow", "rect": [400, 300, 120, 60]}}));
     }
     items.push(json!({"slide": 0, "command": "insert.picture", "params": {"path": pic.to_str().unwrap(), "x": 500, "y": 300, "w": 300, "h": 180}}));
-    items.push(json!({"slide": 0, "command": "picture.overlay", "params": {"overlays": [{"kind": "rect", "x": 10, "y": 10, "w": 30, "h": 30, "color": "#FF0000"}, {"kind": "line", "x": 5, "y": 90, "w": 90, "h": 10, "arrow": "end"}]}}));
+    items.push(json!({"slide": 0, "command": "shape.freeform", "params": {"points": [[500, 300], [600, 350], [550, 420]], "closed": true}}));
     let n = items.len();
     assert!(n >= 200, "{n}");
     let r = m.call("batch", json!({"commands": items}));
