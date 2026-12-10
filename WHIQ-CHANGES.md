@@ -898,3 +898,6 @@ of a macro-enabled deck named .pptx, which a .pptx cannot hold (below).
   - The instructions' markup example sets the rect's text colour (format.color): with fill none its text was white.
   - Tests: `lines_rects_groups_and_flips_are_taken_as_shown`; the soak's floor is one edit in 11 steps (its hostile rect is refused
     now, not made a shape); the CLI's describe and roots tests updated to the current descriptions and tool names.
+  - `overwrite` is an argument of the tools that write a file (save, execute, batch, export_markdown, render, render_preview — in
+    their schemas), refused on any other (it was a common argument every tool took and most ignored). The instructions no longer say
+    an unknown argument is ignored with a warning (it is refused). Test: `overwrite_only_where_a_tool_writes`.

@@ -59,7 +59,7 @@ any call past --job-after-ms) returns a `job_id`: poll job_status (status, progr
 is kept; cancel stops it). Unsaved work is auto-saved to `<name>.recovered-<stamp>.<ext>` in the write root \
 when the server must close it (idle, memory, SIGTERM, a crash, evict) and the next answer names the file (`recovered_files`). \
 One answer holds at most 131,072 characters: a reading tool's answer over it comes `truncated` with `continue_from` (pass it back for the rest); any other answer over it is cut by structure and saved whole to the file `result_truncated` names — a tool that changes the presentation is never called again for the rest. Saving never silently replaces a \
-file: the old one becomes OLD_<name> unless `overwrite: true`. Unknown arguments are ignored with a `warnings` entry. \
+file: the old one becomes OLD_<name> unless `overwrite: true`. An argument a tool does not take is refused, naming the closest. \
 `document` names the presentation a call acts on \
 (the handle new and open return; default the active one).";
 

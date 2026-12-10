@@ -57,6 +57,10 @@ fn obj(props: Value, required: &[&str]) -> Value {
     }
     o
 }
+/// The tools that can write a file: save, the commands of execute and batch (exports), export_markdown and render_preview (`out`),
+/// render (`path`).
+pub const WRITES_FILES: &[&str] = &["save", "execute", "batch", "export_markdown", "render_preview", "render"];
+
 fn tool(name: &str, title: &str, desc: &str, schema: Value, read_only: bool) -> Value {
     let (destructive, idempotent) = hints(name, read_only);
     let mut schema = schema;
@@ -73,6 +77,13 @@ fn tool(name: &str, title: &str, desc: &str, schema: Value, read_only: bool) -> 
             if read_only && !props.contains_key("offset") {
                 props.entry("continue_from").or_insert(
                     json!({"type": "integer", "minimum": 0, "description": "Where to resume an answer cut to the answer size (its continue_from)"}),
+                );
+            }
+            // (review of item 64) `overwrite` is an argument of the tools that write a file, in their schemas; on any other tool it
+            // was taken and did nothing
+            if WRITES_FILES.contains(&name) {
+                props.entry("overwrite").or_insert(
+                    json!({"type": "boolean", "description": "Replace an existing file at the path instead of renaming it OLD_<name>"}),
                 );
             }
         }

@@ -52,7 +52,7 @@ pub mod code {
 /// Arguments every tool takes besides its own: the same in every craft app (CONTRACT-PARITY.md).
 // (item 26 blind review: continue_from is a reading tool's own argument — in its schema — never a common one: a tool that changes the
 // presentation took it untyped and ran again)
-pub const COMMON_ARGS: &[&str] = &["caller", "async", "overwrite"];
+pub const COMMON_ARGS: &[&str] = &["caller", "async"];
 
 /// The types of the common arguments (they were accepted untyped: overwrite "yes" was read as false).
 fn common_type(k: &str) -> Value {
@@ -339,7 +339,9 @@ pub fn normalize_args(tool: &str, schema: &Value, args: &Value) -> Normalized {
                 let e = ToolError::new(
                     code::INVALID_ARGUMENT,
                     format!("{tool}: `{k}` is not an argument of this tool; nothing was done"),
-                    if near.is_empty() {
+                    if k == "overwrite" {
+                        "leave it out: this tool writes no file (save, execute, batch, export_markdown, render and render_preview write one)".to_string()
+                    } else if near.is_empty() {
                         format!("the tool takes: {}", names.join(", "))
                     } else {
                         format!("send it as {} (the tool takes: {})", near.join(" or "), names.join(", "))
@@ -587,6 +589,17 @@ mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used)]
     use super::*;
 
+
+    /// Review of item 64: `overwrite` is an argument of the tools that write a file (in their schemas), refused on any other.
+    #[test]
+    fn overwrite_only_where_a_tool_writes() {
+        let reads = json!({"type": "object", "properties": {"slide": {"type": "integer"}}});
+        let n = normalize_args("inspect", &reads, &json!({"overwrite": true}));
+        let e = n.error.expect("refused");
+        assert!(e.reason.contains("`overwrite` is not an argument") && e.next_step.contains("writes no file"), "{e:?}");
+        let writes = json!({"type": "object", "properties": {"path": {"type": "string"}, "overwrite": {"type": "boolean"}}});
+        assert!(normalize_args("save", &writes, &json!({"overwrite": true})).error.is_none());
+    }
     #[test]
     fn names_are_taken_exactly() {
         let names = ["render", "open", "server_status", "list_commands"];
