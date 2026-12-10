@@ -881,3 +881,8 @@ of a macro-enabled deck named .pptx, which a .pptx cannot hold (below).
   `unknown_arguments_and_params_are_refused_in_words`, `contract::tests::names_are_taken_exactly`,
   `args_are_taken_by_their_names_and_others_refused`. A contract test that sent `document` inside a command's params (it was
   dropped with a warning and the command ran on the active presentation) sends it as the tool's argument.
+- **Found by item 64's before / after test, fixed.** Text given to a line or connector (`shape.insert {preset: "line", text}`) was
+  dropped and the call answered ok, so an arrow's label went missing; it is now refused in words naming insert.textBox (in PowerPoint
+  a line holds no text), and shape.insert's parameters say so. The instructions give a picture's markup in one batch (a box and its
+  outline, an arrow by a line and its arrowhead, a label in a text box; how a line runs; a shape's text colour with fill none). Test:
+  `text_on_a_line_is_refused_in_words`.

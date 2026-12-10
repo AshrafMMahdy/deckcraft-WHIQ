@@ -18,7 +18,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Shapes",
             ["Insert", "Illustrations"],
             None,
-            "{preset: rect|roundRect|ellipse|triangle|rightArrow|star5|… (see shape.presets), rect: [x,y,w,h] pt, text?: string, adj?: [n] (the preset's adjustments, its yellow handles), flip?: h|v|hv (a line drawn right-to-left or upwards), percentOf?: shape id (rect in percent of that shape's box, e.g. a mark over a picture), relativeTo?: box|image (with percentOf on a picture: image measures the visible picture inside a letterboxed box)}",
+            "{preset: rect|roundRect|ellipse|triangle|rightArrow|star5|… (see shape.presets), rect: [x,y,w,h] pt, text?: string (not on a line or connector: they hold none), adj?: [n] (the preset's adjustments, its yellow handles), flip?: h|v|hv (a line drawn right-to-left or upwards), percentOf?: shape id (rect in percent of that shape's box, e.g. a mark over a picture), relativeTo?: box|image (with percentOf on a picture: image measures the visible picture inside a letterboxed box)}",
             has_slide,
             insert_shape
         ),
@@ -266,6 +266,14 @@ fn insert_shape(s: &mut Session, p: &Value) -> Result<Value> {
     let preset = str_param(p, "preset").unwrap_or("rect");
     let info = deckcraft_geom::preset::info(preset).ok_or_else(|| bad("shape.insert", format!("unknown preset `{preset}`")))?;
     let line_like = deckcraft_geom::preset::is_line_like(preset);
+    // WHIQ (item 64, found by its before / after test): a line or connector holds no text in PowerPoint; its text was dropped without a
+    // word (the call answered ok), so a label meant for an arrow went missing
+    if line_like && str_param(p, "text").is_some_and(|t| !t.is_empty()) {
+        return Err(bad(
+            "shape.insert",
+            format!("a {preset} holds no text (in PowerPoint a line or connector has none): leave `text` out and put the label in a text box beside it (insert.textBox {{rect, text}}, with percentOf to place it on a picture)"),
+        ));
+    }
     let rect = placed_rect(s, p, "shape.insert")?.unwrap_or_else(|| default_rect(s, 72.0, if line_like { 0.0 } else { 72.0 }));
     let adj: Vec<f64> = p.get("adj").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_f64).collect()).unwrap_or_default();
     let mut shape = Shape {
@@ -2089,6 +2097,20 @@ mod tests {
 
     fn undo(s: &Session) -> usize {
         s.doc().unwrap().history.undo.len()
+    }
+
+    /// Item 64 (found by its before / after test): a line or connector holds no text, so text given to one is refused in words
+    /// (it was dropped and the call answered ok); a shape takes it.
+    #[test]
+    fn text_on_a_line_is_refused_in_words() {
+        let mut s = session();
+        s.execute("slide.new", &json!({"layout": "blank"})).unwrap();
+        for preset in ["line", "straightConnector1"] {
+            let e = s.execute("shape.insert", &json!({"preset": preset, "rect": [10, 10, 100, 50], "text": "Delivery route"})).unwrap_err().to_string();
+            assert!(e.contains("holds no text") && e.contains("insert.textBox"), "{e}");
+        }
+        assert!(s.execute("shape.insert", &json!({"preset": "line", "rect": [10, 10, 100, 50]})).is_ok());
+        assert!(s.execute("shape.insert", &json!({"preset": "rect", "rect": [10, 10, 100, 50], "text": "Laydown"})).is_ok());
     }
 
     /// Item 64 (A2, picture.overlay's letterbox case kept): `relativeTo: image` measures the visible picture inside a letterboxed
