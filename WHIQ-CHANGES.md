@@ -886,3 +886,15 @@ of a macro-enabled deck named .pptx, which a .pptx cannot hold (below).
   a line holds no text), and shape.insert's parameters say so. The instructions give a picture's markup in one batch (a box and its
   outline, an arrow by a line and its arrowhead, a label in a text box; how a line runs; a shape's text colour with fill none). Test:
   `text_on_a_line_is_refused_in_words`.
+- **Item 64's blind review, fixed.**
+  - `shape.fill`'s `pictureProps` was described after the closing brace, so the strict check refused it: it is inside now.
+  - A `rect` that is not four numbers, or has a negative width or height, is refused naming it (`rect_param`): a negative extent
+    was flipped without a word (a flip is arrange.flipHorizontal / flipVertical), and a malformed rect put the shape at the default
+    place (insert.icon, picture, table, chart, audio / video, action button, a master placeholder).
+  - `text.set` on a line or connector is refused as shape.insert's text is (it was kept and never shown); `cell` on a shape that is
+    not a table is refused (it was dropped), and a `cell` that is not [row, column] too.
+  - `percentOf` a shape inside a group is refused (its box is in the group's own space: the mark landed elsewhere); a flipped
+    picture's visible part (`relativeTo: image`) is mirrored, its padding on the side it shows.
+  - The instructions' markup example sets the rect's text colour (format.color): with fill none its text was white.
+  - Tests: `lines_rects_groups_and_flips_are_taken_as_shown`; the soak's floor is one edit in 11 steps (its hostile rect is refused
+    now, not made a shape); the CLI's describe and roots tests updated to the current descriptions and tool names.

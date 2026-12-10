@@ -415,11 +415,19 @@ pub(crate) fn ids_param(p: &Value, key: &str, cmd: &str) -> Result<Option<Vec<Sh
         Some(v) => Err(bad(cmd, format!("`{key}` is a list of shape ids, not {v}"))),
     }
 }
-/// `[x, y, w, h]` in points.
-pub(crate) fn rect_param(p: &Value, key: &str) -> Option<Xfrm> {
-    let a = p.get(key)?.as_array()?;
-    let f = |i: usize| a.get(i).and_then(Value::as_f64).filter(|v| v.is_finite());
-    Some(Xfrm::new(f(0)?, f(1)?, f(2)?.abs(), f(3)?.abs()))
+/// `[x, y, w, h]` in points; none when it is not given. A rect that is not four numbers, or has a negative width or height, is refused
+/// naming it (review of item 64: a negative extent was flipped without a word — a flip is arrange.flipHorizontal / flipVertical — and a malformed rect
+/// put the shape at the default place).
+pub(crate) fn rect_param(p: &Value, key: &str, cmd: &str) -> Result<Option<Xfrm>> {
+    let Some(v) = p.get(key).filter(|v| !v.is_null()) else { return Ok(None) };
+    let n: Vec<f64> = v.as_array().map(|a| a.iter().filter_map(|x| x.as_f64().filter(|x| x.is_finite())).collect()).unwrap_or_default();
+    let ([x, y, w, h], true) = (<[f64; 4]>::try_from(n.as_slice()).unwrap_or([0.0; 4]), v.as_array().is_some_and(|a| a.len() == 4 && n.len() == 4)) else {
+        return Err(bad(cmd, format!("`{key}` takes four numbers [x, y, w, h] in points, not {v}")));
+    };
+    if w < 0.0 || h < 0.0 {
+        return Err(bad(cmd, format!("`{key}`'s width and height are from 0 (got {w} × {h}); a mirrored shape is arrange.flipHorizontal / arrange.flipVertical")));
+    }
+    Ok(Some(Xfrm::new(x, y, w, h)))
 }
 pub(crate) fn with_param(p: &Value, key: &str, v: Value) -> Value {
     let mut m = p.as_object().cloned().unwrap_or_default();

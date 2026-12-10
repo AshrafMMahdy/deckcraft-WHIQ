@@ -76,7 +76,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Set Text",
             [],
             None,
-            "{id?, text, cell?: [r, c]} — replaces the whole text, keeping the first run's formatting",
+            "{id?, text, cell?: [r, c] (a table's)} — replaces the whole text, keeping the first run's formatting (not on a line or connector: they hold none)",
             has_slide,
             set
         ),
@@ -1178,12 +1178,25 @@ fn set(s: &mut Session, p: &Value) -> Result<Value> {
         Some(i) => i,
         None => s.doc()?.selection.shapes.first().copied().ok_or_else(|| bad("text.set", "missing `id` (or select a shape)"))?,
     };
-    let cell = p.get("cell").and_then(Value::as_array).and_then(|a| Some((a.first()?.as_u64()? as usize, a.get(1)?.as_u64()? as usize)));
+    let cell = match p.get("cell").filter(|v| !v.is_null()) {
+        None => None,
+        Some(v) => Some(
+            v.as_array()
+                .and_then(|a| Some((a.first()?.as_u64()? as usize, a.get(1)?.as_u64()? as usize)).filter(|_| a.len() == 2))
+                .ok_or_else(|| bad("text.set", format!("`cell` takes [row, column] from 0, not {v}")))?,
+        ),
+    };
     let inherited = inherited_aligns(s, id);
     edit_shapes(s, &json!({"id": id}), "text.set", |sh| {
+        // (review of item 64, as shape.insert's text) a line or connector holds no text in PowerPoint: its text was kept and never shown;
+        // and `cell` is a table's (it was dropped on any other shape)
+        if sh.is_line() {
+            return Err(bad("text.set", "a line or connector holds no text (in PowerPoint it has none): put the label in a text box beside it (insert.textBox {rect, text})"));
+        }
         let target = match (&mut sh.kind, cell) {
             (ShapeKind::Table(t), Some((r, c))) => t.cell_mut(r, c).map(|x| &mut x.text),
             (ShapeKind::Table(_), None) => None,
+            (_, Some(_)) => return Err(bad("text.set", "`cell` is a table's: leave it out for a shape's text")),
             _ => Some(sh.text.get_or_insert_with(TextBody::default)),
         };
         let Some(body) = target else { return Err(bad("text.set", "no text here (tables need `cell`)")) };

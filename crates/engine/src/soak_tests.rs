@@ -140,8 +140,9 @@ fn soak(seed: u64, steps: usize) {
             }
         }
     }
-    // The soak must really edit, not just bounce off disabled commands.
-    assert!(edits * 10 >= steps, "only {edits} of {steps} steps changed the document; seed {seed}");
+    // The soak must really edit, not just bounce off disabled commands. (One step in 11: since item 64's review the hostile rect
+    // [MAX, 0, -1, 0] is refused rather than flipped into a shape off the slide, and seed 1 edits 38 of 400 where it edited 43.)
+    assert!(edits * 11 >= steps, "only {edits} of {steps} steps changed the document; seed {seed}");
     eprintln!("soak seed {seed}: {edits} of {steps} steps edited");
 }
 

@@ -86,9 +86,13 @@ fn describe_spells_out_a_command() {
         "shape.insert: Shapes, in Insert ▸ Illustrations.
 
 Parameters:
-  preset          rect|roundRect|ellipse|triangle|rightArrow|star5|… (see shape.presets)
-  rect            [x,y,w,h] pt
-  text, optional  string
+  preset                rect|roundRect|ellipse|triangle|rightArrow|star5|… (see shape.presets)
+  rect                  [x,y,w,h] pt
+  text, optional        string (not on a line or connector: they hold none)
+  adj, optional         [n] (the preset's adjustments, its yellow handles)
+  flip, optional        h|v|hv (a line drawn right-to-left or upwards)
+  percentOf, optional   shape id (rect in percent of that shape's box, e.g. a mark over a picture)
+  relativeTo, optional  box|image (with percentOf on a picture: image measures the visible picture inside a letterboxed box)
 
 Run it with: deckcraft-cli run --cmd 'shape.insert={…}'
 "
@@ -105,7 +109,7 @@ Run it with: deckcraft-cli run --cmd 'format.size={…}'
 "
     );
     assert!(stdout(&cli(&["describe", "edit.copy"])).contains("Answers with {text, html?}.\n\nRun it with: deckcraft-cli run --cmd edit.copy\n"));
-    assert!(stdout(&cli(&["describe", "text.set"])).contains("Note: replaces the whole text, keeping the first run's formatting\n"));
+    assert!(stdout(&cli(&["describe", "text.set"])).contains("Note: replaces the whole text, keeping the first run's formatting (not on a line or connector: they hold none)\n"));
     assert_eq!(
         stdout(&cli(&["describe", "shape.setDefault"])),
         "shape.setDefault: Set as Default Shape.\n\nTakes no parameters.\nActs on the selected shapes.\n\nRun it with: deckcraft-cli run --cmd shape.setDefault\n"

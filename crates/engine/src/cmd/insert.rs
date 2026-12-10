@@ -165,6 +165,17 @@ pub(crate) fn percent_box(s: &Session, p: &Value, cmd: &str) -> Result<Option<Xf
     };
     let st = s.doc()?;
     let shape = st.shape(id).ok_or_else(|| bad(cmd, format!("`percentOf`: no shape {id} on this slide (slide.inspect lists them)")))?;
+    // (review of item 64) a shape inside a group has its box in the group's own space, not the slide's: a percent of it landed elsewhere
+    if !st.shapes().iter().any(|x| x.id == id) {
+        let group = st.shapes().iter().find(|g| deckcraft_model::find_shape(g.children(), id).is_some()).map(|g| g.id);
+        return Err(bad(
+            cmd,
+            format!(
+                "`percentOf`: shape {id} is inside group {}, whose own space its box is measured in, not the slide's; give percentOf the group, or the rect in points",
+                group.map(|g| g.to_string()).unwrap_or_default()
+            ),
+        ));
+    }
     let bx = xfrm_of(&st.doc, &st.selection, shape);
     if bx.rot.rem_euclid(360.0) != 0.0 {
         return Err(bad(
@@ -197,7 +208,7 @@ fn placed_rect(s: &Session, p: &Value, cmd: &str) -> Result<Option<Xfrm>> {
     let given = p.get("rect").filter(|v| !v.is_null());
     let rect = match given {
         None => None,
-        Some(_) => Some(rect_param(p, "rect").ok_or_else(|| bad(cmd, "`rect` takes four numbers [x, y, w, h]"))?),
+        Some(_) => rect_param(p, "rect", cmd)?,
     };
     match (bx, rect) {
         (Some(_), None) => Err(bad(cmd, "`percentOf` needs `rect: [x, y, w, h]` in percent of that shape's box")),
@@ -210,6 +221,9 @@ fn placed_rect(s: &Session, p: &Value, cmd: &str) -> Result<Option<Xfrm>> {
 /// negative crop is padding, the letterbox). The box itself when nothing pads it.
 pub fn visible_picture(bx: Xfrm, crop: [f64; 4]) -> Xfrm {
     let [l, t, r, b] = crop.map(|c| if c.is_finite() { c } else { 0.0 });
+    // (review of item 64) a flipped picture shows its crop mirrored: the padding on its left is on the right as shown
+    let (l, r) = if bx.flip_h { (r, l) } else { (l, r) };
+    let (t, b) = if bx.flip_v { (b, t) } else { (t, b) };
     // The box shows the source rectangle [l, 1-r] × [t, 1-b] of the picture; the picture's own [0, 1] × [0, 1] lands at
     // (u - l) / (1 - l - r) of the box, clipped to the box.
     let span = |a: f64, z: f64, len: f64, origin: f64| -> (f64, f64) {
@@ -329,7 +343,7 @@ fn insert_icon(s: &mut Session, p: &Value) -> Result<Value> {
     let name = str_param(p, "name").ok_or_else(|| bad("insert.icon", "missing `name`"))?;
     let icon = crate::icons::find(name).ok_or_else(|| bad("insert.icon", format!("unknown icon `{name}`")))?;
     let d = crate::icons::path_data(icon.name).ok_or_else(|| bad("insert.icon", format!("could not build icon `{}`", icon.name)))?;
-    let rect = rect_param(p, "rect").unwrap_or_else(|| default_rect(s, 72.0, 72.0));
+    let rect = rect_param(p, "rect", "insert.icon")?.unwrap_or_else(|| default_rect(s, 72.0, 72.0));
     if rect.w < 1.0 || rect.h < 1.0 {
         return Err(bad("insert.icon", "rect needs a positive width and height"));
     }
@@ -494,14 +508,15 @@ fn picture(s: &mut Session, p: &Value) -> Result<Value> {
             })
             .map(|x| (x.id, xfrm_of(&d.doc, &d.selection, x)))
     });
-    let rect = rect_param(p, "rect").unwrap_or_else(|| match target_ph {
+    let given = rect_param(p, "rect", "insert.picture")?;
+    let rect = given.unwrap_or_else(|| match target_ph {
         Some((_, b)) => {
             // Fill the placeholder, cropping the picture to its aspect.
             b
         }
         None => default_rect(s, w, h),
     });
-    let crop = match (target_ph, rect_param(p, "rect")) {
+    let crop = match (target_ph, given) {
         (Some(_), None) => {
             let (ia, ba) = (w / h.max(1e-9), rect.w / rect.h.max(1e-9));
             if ia > ba {
@@ -1349,7 +1364,7 @@ fn table(s: &mut Session, p: &Value) -> Result<Value> {
     let size = s.doc()?.doc.slide_size;
     let w = size.width * 0.8;
     let rh = 40.0;
-    let rect = rect_param(p, "rect").unwrap_or(Xfrm::new(size.width * 0.1, (size.height - rh * rows as f64).max(0.0) / 2.0, w, rh * rows as f64));
+    let rect = rect_param(p, "rect", "insert.table")?.unwrap_or(Xfrm::new(size.width * 0.1, (size.height - rh * rows as f64).max(0.0) / 2.0, w, rh * rows as f64));
     let mut t = Table::new(rows, cols, rect.w, rect.h / rows as f64);
     for (r, row) in data.iter().flatten().enumerate() {
         for (c, text) in row.iter().enumerate() {
@@ -1472,7 +1487,7 @@ fn chart(s: &mut Session, p: &Value) -> Result<Value> {
         c.title = t.as_str().map(String::from);
     }
     let size = s.doc()?.doc.slide_size;
-    let rect = rect_param(p, "rect").unwrap_or(Xfrm::new(size.width * 0.15, size.height * 0.15, size.width * 0.7, size.height * 0.7));
+    let rect = rect_param(p, "rect", "insert.chart")?.unwrap_or(Xfrm::new(size.width * 0.15, size.height * 0.15, size.width * 0.7, size.height * 0.7));
     let id = add_shape(s, "insert.chart", Shape { xfrm: Some(rect), kind: ShapeKind::Chart(Box::new(c)), ..Default::default() }, true)?;
     Ok(json!({"id": id}))
 }
@@ -1511,7 +1526,7 @@ fn media(s: &mut Session, p: &Value, video: bool) -> Result<Value> {
     let decodable_video = info.as_ref().is_ok_and(|i| i.video.as_ref().is_some_and(|v| v.decodable));
     let poster_png = if video && decodable_video { super::media::poster_png(&bytes, 0) } else { None };
     let size = s.doc()?.doc.slide_size;
-    let rect = rect_param(p, "rect").unwrap_or_else(|| {
+    let rect = rect_param(p, "rect", cmd)?.unwrap_or_else(|| {
         if video {
             // Natural size (96 dpi), fitted inside 90 % of the slide and centred.
             let (w, h) =
@@ -1897,7 +1912,7 @@ fn action_button(s: &mut Session, p: &Value) -> Result<Value> {
         "help" => ("actionButtonHelp", None),
         _ => ("actionButtonBlank", None),
     };
-    let rect = rect_param(p, "rect").unwrap_or_else(|| default_rect(s, 48.0, 48.0));
+    let rect = rect_param(p, "rect", "insert.actionButton")?.unwrap_or_else(|| default_rect(s, 48.0, 48.0));
     let shape = Shape {
         xfrm: Some(rect),
         geom: Geom::preset(preset),
@@ -2111,6 +2126,37 @@ mod tests {
         }
         assert!(s.execute("shape.insert", &json!({"preset": "line", "rect": [10, 10, 100, 50]})).is_ok());
         assert!(s.execute("shape.insert", &json!({"preset": "rect", "rect": [10, 10, 100, 50], "text": "Laydown"})).is_ok());
+    }
+
+    /// Review of item 64: text.set on a line is refused as shape.insert's text is, and `cell` on a shape that is not a table; a rect
+    /// that is not four numbers, or has a negative width or height, is refused (it was flipped, or the shape put at the default
+    /// place); a percent of a shape inside a group is refused (its box is in the group's own space); a flipped picture's visible part
+    /// is mirrored.
+    #[test]
+    fn lines_rects_groups_and_flips_are_taken_as_shown() {
+        let mut s = session();
+        s.execute("slide.new", &json!({"layout": "blank"})).unwrap();
+        let line = s.execute("shape.insert", &json!({"preset": "line", "rect": [10, 10, 100, 50]})).unwrap()["id"].as_u64().unwrap();
+        let e = s.execute("text.set", &json!({"id": line, "text": "Route"})).unwrap_err().to_string();
+        assert!(e.contains("holds no text"), "{e}");
+        let r = s.execute("shape.insert", &json!({"preset": "rect", "rect": [10, 10, 100, 50]})).unwrap()["id"].as_u64().unwrap();
+        let e = s.execute("text.set", &json!({"id": r, "text": "A", "cell": [0, 0]})).unwrap_err().to_string();
+        assert!(e.contains("`cell` is a table's"), "{e}");
+        for (rect, want) in [(json!([10, 10, -100, 50]), "width and height are from 0"), (json!([10, 10, 100]), "four numbers")] {
+            let e = s.execute("shape.insert", &json!({"preset": "rect", "rect": rect})).unwrap_err().to_string();
+            assert!(e.contains(want), "{e}");
+            let e = s.execute("insert.table", &json!({"rows": 2, "cols": 2, "rect": rect})).unwrap_err().to_string();
+            assert!(e.contains(want), "{e}");
+        }
+        let a = s.execute("shape.insert", &json!({"preset": "rect", "rect": [200, 200, 100, 50]})).unwrap()["id"].as_u64().unwrap();
+        s.execute("arrange.group", &json!({"ids": [r, a]})).unwrap();
+        let e = s.execute("shape.insert", &json!({"preset": "rect", "percentOf": r, "rect": [10, 10, 20, 20]})).unwrap_err().to_string();
+        assert!(e.contains("is inside group") && e.contains("give percentOf the group"), "{e}");
+        let mut bx = deckcraft_geom::Xfrm::new(0.0, 0.0, 100.0, 100.0);
+        let plain = super::visible_picture(bx, [-0.5, 0.0, 0.0, 0.0]);
+        bx.flip_h = true;
+        let flipped = super::visible_picture(bx, [-0.5, 0.0, 0.0, 0.0]);
+        assert!(plain.x > 0.0 && flipped.x == 0.0 && (plain.w - flipped.w).abs() < 1e-9, "{plain:?} {flipped:?}");
     }
 
     /// Item 64 (A2, picture.overlay's letterbox case kept): `relativeTo: image` measures the visible picture inside a letterboxed

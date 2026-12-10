@@ -59,10 +59,10 @@ fn mcp_automation_roots_confine_the_server() {
     // Both spellings of the flags; inside works, outside is refused with a readable message.
     let read_flag = format!("--automation-read-root={work_s}");
     let calls = [
-        ("open_presentation", serde_json::json!({"path": work.join("in.txt").to_str().unwrap()})),
-        ("open_presentation", serde_json::json!({"path": secret})),
-        ("save_presentation", serde_json::json!({"path": work.join("saved.deckcraft").to_str().unwrap()})),
-        ("save_presentation", serde_json::json!({"path": elsewhere.join("saved.deckcraft").to_str().unwrap()})),
+        ("open", serde_json::json!({"path": work.join("in.txt").to_str().unwrap()})),
+        ("open", serde_json::json!({"path": secret})),
+        ("save", serde_json::json!({"path": work.join("saved.deckcraft").to_str().unwrap()})),
+        ("save", serde_json::json!({"path": elsewhere.join("saved.deckcraft").to_str().unwrap()})),
     ];
     let (success, stderr, replies) = mcp_session(&[&read_flag, "--automation-write-root", work_s], &calls);
     assert!(success, "{stderr}");
@@ -77,7 +77,7 @@ fn mcp_automation_roots_confine_the_server() {
     assert!(!elsewhere.join("saved.deckcraft").exists());
 
     // A root left out grants none of its access.
-    let save = [("new_presentation", serde_json::json!({})), calls[2].clone()];
+    let save = [("new", serde_json::json!({})), calls[2].clone()];
     let (_, _, replies) = mcp_session(&[&read_flag], &save);
     assert_eq!(replies[1]["result"]["isError"], true);
     assert!(text(&replies[1]).contains("write authority is absent"), "{}", text(&replies[1]));
