@@ -623,7 +623,9 @@ fn annotations_tell_reads_from_writes() {
     let cmds = json!({"read": [], "opens": false, "commands": {
         "insert.picture": ["path"], "insert.audio": ["path"], "insert.video": ["path"], "picture.change": ["path"], "slide.reuse": ["path"],
         "review.compare": ["path"], "design.adoptTemplate": ["path"], "design.browseTheme": ["path"], "insert.photoAlbum": ["pictures[].path"],
-        "insert.photoAlbumEdit": ["pictures[].path"], "smartArt.picture": ["path"], "transition.sound": ["path"], "file.renderPreview": ["path"], "file.exportMarkdown": ["path"]}});
+        "insert.photoAlbumEdit": ["pictures[].path"], "smartArt.picture": ["path"], "transition.sound": ["path"], "file.renderPreview": ["path"], "file.exportMarkdown": ["path"],
+        // (item 68) a web page or text file holding what to paste
+        "edit.paste": ["path"], "edit.pasteSpecial": ["path"]}});
     assert_eq!(files("execute"), cmds);
     assert_eq!(files("batch"), cmds);
     for id in cmds["commands"].as_object().unwrap().keys() {
@@ -832,7 +834,16 @@ fn a_hard_kill_loses_little_thanks_to_checkpoints() {
     for t in ["four", "five", "six"] {
         m.ok("execute", json!({"command": "slide.new", "params": {"title": t}}));
     }
-    std::thread::sleep(Duration::from_millis(800));
+    // the second checkpoint is written in the background: wait for it as for the first (a fixed 800 ms raced it on a busy runner)
+    let mut st = m.ok("server_status", json!({}));
+    for _ in 0..250 {
+        if st["checkpoints"]["writes"].as_u64().unwrap_or(0) >= 2 {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+        st = m.ok("server_status", json!({}));
+    }
+    assert_eq!(st["checkpoints"]["writes"], 2, "{st}");
     assert_eq!(files_with(&dir, ".recovered-").len(), 1);
     assert!(files_with(&dir, "OLD_").is_empty());
     let stderr = m.kill();
