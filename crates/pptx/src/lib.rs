@@ -15,6 +15,8 @@ mod opc;
 mod png;
 pub(crate) mod read;
 mod tables;
+/// WHIQ (item 71): a table style GUID as DeckCraft's style id (PowerPoint's built-ins DeckCraft offers), else the GUID itself.
+pub use tables::style_from_guid as table_style_from_guid;
 mod write;
 mod xml;
 

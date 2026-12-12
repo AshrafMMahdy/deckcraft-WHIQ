@@ -836,7 +836,7 @@ fn table(w: &mut W, x: &mut Exp, o: &mut Out, t: &Table) {
     let mut t = t.clone();
     t.normalize();
     w.open0("a:tbl");
-    let (guid, _) = crate::tables::guid_for_style(&t.style);
+    let guid = crate::tables::guid_for_style(&t.style);
     if !x.table_styles.contains(&t.style) {
         x.table_styles.push(t.style.clone());
     }
@@ -854,7 +854,9 @@ fn table(w: &mut W, x: &mut Exp, o: &mut Out, t: &Table) {
     if let Some(f) = &t.background {
         dml::fill(w, x, o, f);
     }
-    w.elt("a:tableStyleId", &guid);
+    if let Some(guid) = &guid {
+        w.elt("a:tableStyleId", guid);
+    }
     w.close("a:tblPr");
     w.open0("a:tblGrid");
     for c in &t.cols {

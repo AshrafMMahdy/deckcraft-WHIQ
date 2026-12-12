@@ -42,7 +42,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Table Styles",
             ["Table Design", "Table Styles"],
             None,
-            "{style: medium2-accent1|light1-accent2|dark1-tx1|grid|none…, id?}",
+            "{style: a table style (PowerPoint's name, \"Medium Style 2 - Accent 1\", \"Light Style 1\", \"No Style, Table Grid\" …; its GUID; our id, medium2-accent1|light1-accent2|dark1-tx1|grid|none…; a style the deck defines), id?}",
             has_selection,
             style
         ),
@@ -362,11 +362,33 @@ fn split(s: &mut Session, p: &Value) -> Result<Value> {
 }
 
 fn style(s: &mut Session, p: &Value) -> Result<Value> {
-    let st = str_param(p, "style").ok_or_else(|| bad("table.style", "missing `style`"))?.to_string();
+    let asked = str_param(p, "style").ok_or_else(|| bad("table.style", "missing `style`"))?.trim().to_string();
+    let st = named_style(&s.doc()?.doc, &asked)?;
     with_table(s, p, "table.style", move |t| {
         t.style = st.clone();
         Ok(())
     })
+}
+
+/// WHIQ (item 71): the table style `asked` names — one of PowerPoint's built-in styles DeckCraft offers, by our id
+/// (`medium2-accent1`), PowerPoint's name ("Medium Style 2 - Accent 1") or PowerPoint's GUID, or a style the deck itself
+/// defines, by its name or GUID. Anything else is refused naming the styles there are (it was stored as given, and saved as
+/// Medium Style 2 - Accent 1 without a word).
+fn named_style(doc: &deckcraft_model::Presentation, asked: &str) -> Result<String> {
+    let ours = deckcraft_model::table::table_styles();
+    if let Some((id, _)) = ours.iter().find(|(id, name)| id.eq_ignore_ascii_case(asked) || name.eq_ignore_ascii_case(asked)) {
+        return Ok(id.clone());
+    }
+    if let Some(d) = doc.table_styles.iter().find(|d| d.id.eq_ignore_ascii_case(asked) || (!d.name.is_empty() && d.name.eq_ignore_ascii_case(asked))) {
+        return Ok(d.id.to_ascii_uppercase());
+    }
+    let id = deckcraft_pptx::table_style_from_guid(asked);
+    if ours.iter().any(|(o, _)| *o == id) {
+        return Ok(id);
+    }
+    let mut names: Vec<String> = ours.into_iter().map(|(_, n)| n).collect();
+    names.extend(doc.table_styles.iter().filter(|d| !d.name.is_empty()).map(|d| d.name.clone()));
+    Err(bad("table.style", format!("no table style `{asked}`, so nothing was done; the table styles are: {}", names.join(", "))))
 }
 
 fn options(s: &mut Session, p: &Value) -> Result<Value> {

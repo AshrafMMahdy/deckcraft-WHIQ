@@ -3724,3 +3724,19 @@ fn an_index_past_the_end_or_malformed_is_refused_and_changes_nothing() {
         s.execute(cmd, &p).unwrap_or_else(|e| panic!("{cmd} {p}: {e}"));
     }
 }
+
+/// WHIQ item 71: a table style by PowerPoint's name, our id or PowerPoint's GUID; anything else refused, naming the styles.
+#[test]
+fn a_table_style_is_named_as_powerpoint_names_it() {
+    let mut s = session();
+    let id = s.execute("insert.table", &json!({"rows": 2, "cols": 2, "rect": [100.0, 100.0, 400.0, 120.0]})).unwrap()["id"].clone();
+    s.execute("table.style", &json!({"id": id, "style": "Light Style 1 - Accent 1"})).unwrap();
+    assert_eq!(table_of(&s, deckcraft_model::ShapeId(id.as_u64().unwrap() as u32)).style, "light1-accent1");
+    s.execute("table.style", &json!({"id": id, "style": "{21E4AEA4-8DFA-4A89-87EB-49C32662AFE0}"})).unwrap();
+    assert_eq!(table_of(&s, deckcraft_model::ShapeId(id.as_u64().unwrap() as u32)).style, "medium2-accent2");
+    s.execute("table.style", &json!({"id": id, "style": "dark1-tx1"})).unwrap();
+    let before = table_of(&s, deckcraft_model::ShapeId(id.as_u64().unwrap() as u32)).style;
+    let e = s.execute("table.style", &json!({"id": id, "style": "Grid Table 4 Accent 1"})).unwrap_err().to_string();
+    assert!(e.contains("no table style `Grid Table 4 Accent 1`") && e.contains("Medium Style 2 - Accent 1"), "{e}");
+    assert_eq!(table_of(&s, deckcraft_model::ShapeId(id.as_u64().unwrap() as u32)).style, before, "nothing changed");
+}

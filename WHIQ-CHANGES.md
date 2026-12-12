@@ -905,3 +905,11 @@ of a macro-enabled deck named .pptx, which a .pptx cannot hold (below).
   total, offset}. A batch whose step fails is undone whole, as GridCraft's is, unless keepGoing (it kept the steps before it).
   Tests: `a_batch_error_undoes_the_batch_and_nothing_of_the_failed_step_stays`, `a_failed_batch_says_what_it_changed`, the
   contract's list_commands paging.
+- **Item 71 (2026-12-12): the table styles are PowerPoint's own.** The 37 styles DeckCraft offers (No Style, Table Grid, Light
+  Style 1 and 2, Medium Style 2 and 4, Dark Style 1, each plain and in Accents 1–6) are written as PowerPoint's built-ins: the
+  table carries PowerPoint's GUID and the file holds no definition of ours, so PowerPoint shows its own style under its own
+  name. Before, 34 of them went in as custom styles ("DeckCraft Medium Style 2 - Accent 2") with GUIDs and a look of our own;
+  Medium Style 2 - Accent 2's GUID was mistyped, so a PowerPoint file in that style was not recognised. `table.style` takes
+  PowerPoint's name, our id, PowerPoint's GUID or a style the deck defines, and refuses anything else naming the styles there are
+  (it stored any text and saved it as Medium Style 2 - Accent 1). DeckCraft's own drawing of the styles is unchanged
+  (approximate). Tests: `every_style_is_powerpoints_own`, `a_table_style_is_named_as_powerpoint_names_it`.

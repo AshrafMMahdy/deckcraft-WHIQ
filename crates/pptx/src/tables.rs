@@ -1,24 +1,55 @@
-//! Table styles: our style ids ↔ table style GUIDs, and `tableStyles.xml` definitions for the
-//! styles we write (generated from theme accents, matching how DeckCraft draws them).
+//! Table styles: our style ids ↔ PowerPoint's table style GUIDs, and `tableStyles.xml`.
+//!
+//! WHIQ (item 71): every style DeckCraft offers is one of PowerPoint's built-in table styles and is written as PowerPoint's own:
+//! its GUID, with no definition of our own, as a style PowerPoint knows and draws itself (all but three were written as custom
+//! styles, "DeckCraft Medium Style 2 - Accent 2", with GUIDs and a look of our own). The GUIDs are PowerPoint's, from Microsoft's
+//! list ("Programmatically Working with Table Styles in PowerPoint 2010") and LibreOffice's, which agree.
 
 use crate::opc::NS_A;
 use crate::xml::{A, W};
 
-/// Well-known built-in table style GUIDs (format identifiers) and our equivalent ids.
+/// PowerPoint's built-in table styles DeckCraft offers: GUID and our id (the label, PowerPoint's name, is
+/// `deckcraft_model::table::table_styles`).
 const KNOWN: &[(&str, &str)] = &[
     ("{2D5ABB26-0587-4C30-8999-92F81FD0307C}", "none"),
     ("{5940675A-B579-460E-94D1-54222C63F5DA}", "grid"),
-    ("{5C22544A-7EE6-4342-B048-85BDC9FD1C3A}", "medium2-accent1"),
+    ("{9D7B26C5-4107-4FEC-AEDC-1716B250A1EF}", "light1-tx1"),
+    ("{3B4B98B0-60AC-42C2-AFA5-B58CD77FA1E5}", "light1-accent1"),
+    ("{0E3FDE45-AF77-4B5C-9715-49D594BDF05E}", "light1-accent2"),
+    ("{C083E6E3-FA7D-4D7B-A595-EF9225AFEA82}", "light1-accent3"),
+    ("{D27102A9-8310-4765-A935-A1911B00CA55}", "light1-accent4"),
+    ("{5FD0F851-EC5A-4D38-B0AD-8093EC10F338}", "light1-accent5"),
+    ("{68D230F3-CF80-4859-8CE7-A43EE81993B5}", "light1-accent6"),
+    ("{7E9639D4-E3E2-4D34-9284-5A2195B3D0D7}", "light2-tx1"),
+    ("{69012ECD-51FC-41F1-AA8D-1B2483CD663E}", "light2-accent1"),
+    ("{72833802-FEF1-4C79-8D5D-14CF1EAF98D9}", "light2-accent2"),
+    ("{F2DE63D5-997A-4646-A377-4702673A728D}", "light2-accent3"),
+    ("{17292A2E-F333-43FB-9621-5CBBE7FDCDCB}", "light2-accent4"),
+    ("{5A111915-BE36-4E01-A7E5-04B1672EAD32}", "light2-accent5"),
+    ("{912C8C85-51F0-491E-9774-3900AFEF0FD7}", "light2-accent6"),
     ("{073A0DAA-6AF3-43AB-8588-CEC1D06C72B9}", "medium2-tx1"),
-    ("{21E4AEA4-8DFA-4A89-87EB-49C32662AFE8}", "medium2-accent2"),
+    ("{5C22544A-7EE6-4342-B048-85BDC9FD1C3A}", "medium2-accent1"),
+    // (…AFE0: it was …AFE8 here, so a PowerPoint file in Medium Style 2 - Accent 2 was not recognised)
+    ("{21E4AEA4-8DFA-4A89-87EB-49C32662AFE0}", "medium2-accent2"),
     ("{F5AB1C69-6EDB-4FF4-983F-18BD219EF322}", "medium2-accent3"),
     ("{00A15C55-8517-42AA-B614-E9B94910E393}", "medium2-accent4"),
     ("{7DF18680-E054-41AD-8BC1-D1AEF772440D}", "medium2-accent5"),
     ("{93296810-A885-4BE3-A3E7-6D5BEEA58F35}", "medium2-accent6"),
+    ("{D7AC3CCA-C797-4891-BE02-D94E43425B78}", "medium4-tx1"),
+    ("{69CF1AB2-1976-4502-BF36-3FF5EA218861}", "medium4-accent1"),
+    ("{8A107856-5554-42FB-B03E-39F5DBC370BA}", "medium4-accent2"),
+    ("{0505E3EF-67EA-436B-97B2-0124C06EBD24}", "medium4-accent3"),
+    ("{C4B1156A-380E-4F78-BDF5-A606A8083BF9}", "medium4-accent4"),
+    ("{22838BEF-8BB2-4498-84A7-C5851F593DF1}", "medium4-accent5"),
+    ("{16D9F66E-5EB9-4882-86FB-DCBF35E3C3E4}", "medium4-accent6"),
+    ("{E8034E78-7F5D-4C2E-B375-FC64B27BC917}", "dark1-tx1"),
+    ("{125E5076-3810-47DD-B79F-674D7AD40C01}", "dark1-accent1"),
+    ("{37CE84F3-28C3-443E-9E96-99CF82512B78}", "dark1-accent2"),
+    ("{D03447BB-5D67-496B-8E87-E561075AD55C}", "dark1-accent3"),
+    ("{E929F9F4-4A8F-4326-A1B4-22849713DDAB}", "dark1-accent4"),
+    ("{8FD4443E-F989-4FC4-A0C8-D5A2AF1F390B}", "dark1-accent5"),
+    ("{AF606853-7671-496A-8E4F-DF71F8EC918B}", "dark1-accent6"),
 ];
-
-/// GUIDs we write as built-in references (no definition needed).
-const BUILTIN_WRITE: [&str; 3] = ["none", "grid", "medium2-accent1"];
 
 fn fnv(s: &str, seed: u64) -> u64 {
     let mut h = 0xcbf2_9ce4_8422_2325u64 ^ seed;
@@ -43,201 +74,35 @@ pub fn guid(text: &str) -> String {
     )
 }
 
-fn own_guid(style: &str) -> String {
-    guid(&format!("deckcraft-table-style:{style}"))
-}
-
-/// Is `g` the GUID DeckCraft writes for one of its own styles?
-pub fn is_own_guid(g: &str) -> bool {
-    let up = g.to_ascii_uppercase();
-    deckcraft_model::table::table_styles().iter().any(|(id, _)| own_guid(id) == up)
-}
-
-/// Table style GUID → our style id (or the GUID itself when unknown).
+/// Table style GUID → our style id (or the GUID itself when it is not one of ours: a style the file defines, or another of
+/// PowerPoint's built-ins).
 pub fn style_from_guid(g: &str) -> String {
     let up = g.to_ascii_uppercase();
     if let Some((_, s)) = KNOWN.iter().find(|(k, _)| *k == up) {
         return s.to_string();
     }
-    for (id, _) in deckcraft_model::table::table_styles() {
-        if own_guid(&id) == up {
-            return id;
-        }
-    }
     if g.is_empty() { "none".into() } else { g.to_string() }
 }
 
-/// GUID to write for our style id, and whether a definition must be written.
-pub fn guid_for_style(style: &str) -> (String, bool) {
+/// The GUID written for a table's style: PowerPoint's for our ids, a GUID as it is; `None` for anything else (`table.style`
+/// refuses any other name, so only a damaged native file holds one: the table is then written with no style id).
+pub fn guid_for_style(style: &str) -> Option<String> {
     if style.starts_with('{') {
-        return (style.to_string(), false);
+        return Some(style.to_ascii_uppercase());
     }
-    if BUILTIN_WRITE.contains(&style)
-        && let Some((g, _)) = KNOWN.iter().find(|(_, s)| *s == style)
-    {
-        return (g.to_string(), false);
-    }
-    let known = deckcraft_model::table::table_styles().iter().any(|(id, _)| id == style);
-    if known { (own_guid(style), true) } else { ("{5C22544A-7EE6-4342-B048-85BDC9FD1C3A}".into(), false) }
+    KNOWN.iter().find(|(_, s)| *s == style).map(|(g, _)| g.to_string())
 }
 
-fn clr(w: &mut W, slot: &str, mods: &[(&str, i32)]) {
-    if mods.is_empty() {
-        w.val("a:schemeClr", slot);
-        return;
-    }
-    w.open("a:schemeClr", A::new().a("val", slot));
-    for (n, v) in mods {
-        w.val(n, v);
-    }
-    w.close("a:schemeClr");
-}
-
-fn solid(w: &mut W, slot: &str, mods: &[(&str, i32)]) {
-    w.open0("a:fill");
-    w.open0("a:solidFill");
-    clr(w, slot, mods);
-    w.close("a:solidFill");
-    w.close("a:fill");
-}
-
-fn borders(w: &mut W, b: Option<(&str, &[(&str, i32)], i32)>) {
-    w.open0("a:tcBdr");
-    if let Some((slot, mods, width)) = b {
-        for side in ["a:left", "a:right", "a:top", "a:bottom", "a:insideH", "a:insideV"] {
-            w.open0(side);
-            w.open("a:ln", A::new().a("w", width).a("cmpd", "sng"));
-            w.open0("a:solidFill");
-            clr(w, slot, mods);
-            w.close("a:solidFill");
-            w.close("a:ln");
-            w.close(side);
-        }
-    }
-    w.close("a:tcBdr");
-}
-
-fn txt(w: &mut W, bold: bool, color: Option<&str>) {
-    w.open("a:tcTxStyle", A::new().o("b", bold.then_some("on")));
-    w.open("a:fontRef", A::new().a("idx", "minor"));
-    w.val("a:prstClr", "black");
-    w.close("a:fontRef");
-    match color {
-        Some(c) => w.val("a:schemeClr", c),
-        None => w.val("a:schemeClr", "dk1"),
-    }
-    w.close("a:tcTxStyle");
-}
-
-/// Write one `a:tblStyle` for our style id.
-fn style_def(w: &mut W, id: &str, name: &str) {
-    let kind = id.split('-').next().unwrap_or("medium2");
-    let acc = match id.rsplit('-').next().unwrap_or("accent1") {
-        "tx1" => "dk1",
-        a if a.starts_with("accent") => a,
-        _ => "accent1",
-    };
-    let acc: &str = acc;
-    w.open("a:tblStyle", A::new().a("styleId", own_guid(id)).a("styleName", name));
-    let part =
-        |w: &mut W, tag: &str, bold: bool, text: Option<&str>, fill: Option<(&str, &[(&str, i32)])>, bdr: Option<(&str, &[(&str, i32)], i32)>| {
-            w.open0(tag);
-            if bold || text.is_some() {
-                txt(w, bold, text);
-            }
-            w.open0("a:tcStyle");
-            borders(w, bdr);
-            if let Some((s, m)) = fill {
-                solid(w, s, m);
-            }
-            w.close("a:tcStyle");
-            w.close(tag);
-        };
-    match kind {
-        "grid" => {
-            part(w, "a:wholeTbl", false, Some("dk1"), None, Some(("dk1", &[], 9525)));
-        }
-        "light1" => {
-            part(w, "a:wholeTbl", false, Some("dk1"), None, None);
-            part(w, "a:band1H", false, None, Some((acc, &[("a:tint", 20000)])), None);
-            part(w, "a:band1V", false, None, Some((acc, &[("a:tint", 20000)])), None);
-            part(w, "a:lastCol", true, None, None, None);
-            part(w, "a:firstCol", true, None, None, None);
-            part(w, "a:lastRow", true, None, None, None);
-            part(w, "a:firstRow", true, None, None, Some((acc, &[], 12700)));
-        }
-        "light2" => {
-            part(w, "a:wholeTbl", false, Some("dk1"), None, Some((acc, &[], 12700)));
-            // Schema order: … lastCol, firstCol, lastRow, …, firstRow.
-            part(w, "a:firstCol", true, None, None, None);
-            part(w, "a:lastRow", true, None, None, None);
-            part(w, "a:firstRow", true, Some("lt1"), Some((acc, &[])), Some((acc, &[], 12700)));
-        }
-        "dark1" => {
-            part(w, "a:wholeTbl", false, Some("lt1"), Some((acc, &[("a:shade", 75000)])), Some(("lt1", &[], 12700)));
-            part(w, "a:band1H", false, None, Some((acc, &[("a:shade", 60000)])), None);
-            part(w, "a:band1V", false, None, Some((acc, &[("a:shade", 60000)])), None);
-            part(w, "a:firstCol", true, None, None, None);
-            part(w, "a:lastRow", true, None, None, None);
-            part(w, "a:firstRow", true, Some("lt1"), Some(("dk1", &[])), None);
-        }
-        "medium4" => {
-            part(w, "a:wholeTbl", false, Some("dk1"), Some((acc, &[("a:tint", 20000)])), Some((acc, &[], 9525)));
-            part(w, "a:band1H", false, None, Some((acc, &[("a:tint", 40000)])), None);
-            part(w, "a:band1V", false, None, Some((acc, &[("a:tint", 40000)])), None);
-            part(w, "a:lastCol", true, None, None, None);
-            part(w, "a:firstCol", true, None, None, None);
-            part(w, "a:lastRow", true, None, None, None);
-            part(w, "a:firstRow", true, None, Some((acc, &[("a:tint", 40000)])), None);
-        }
-        _ => {
-            // medium2
-            part(w, "a:wholeTbl", false, Some("dk1"), Some((acc, &[("a:tint", 20000)])), Some(("lt1", &[], 12700)));
-            part(w, "a:band1H", false, None, Some((acc, &[("a:tint", 40000)])), None);
-            part(w, "a:band1V", false, None, Some((acc, &[("a:tint", 40000)])), None);
-            part(w, "a:lastCol", true, Some("lt1"), Some((acc, &[])), None);
-            part(w, "a:firstCol", true, Some("lt1"), Some((acc, &[])), None);
-            part(w, "a:lastRow", true, Some("lt1"), Some((acc, &[])), None);
-            part(w, "a:firstRow", true, Some("lt1"), Some((acc, &[])), None);
-        }
-    }
-    w.close("a:tblStyle");
-}
-
-/// `ppt/tableStyles.xml` with definitions for the styles in `used`: ours, generated, and those the
-/// opened file defined (`defs`), written back as they were read.
+/// `ppt/tableStyles.xml`: the definitions the opened file held, written back as they were read — the styles its tables use
+/// first, then the rest (a deck's styles belong to it). Our styles are PowerPoint's built-ins and need none.
 pub fn table_styles_xml(used: &[String], defs: &[deckcraft_model::table::TableStyleDef]) -> Vec<u8> {
     let mut w = W::new();
     w.open("a:tblStyleLst", A::new().a("xmlns:a", NS_A).a("def", "{5C22544A-7EE6-4342-B048-85BDC9FD1C3A}"));
-    let names = deckcraft_model::table::table_styles();
-    let mut done: Vec<&str> = vec![];
-    for s in used {
-        if done.contains(&s.as_str()) {
-            continue;
-        }
-        done.push(s);
-        if let Some(d) = defs.iter().find(|d| d.id.eq_ignore_ascii_case(s))
-            && crate::xml::parse(d.raw.as_bytes()).is_ok_and(|x| x.root.is("tblStyle"))
-        {
-            w.raw(&d.raw);
-            continue;
-        }
-        let (_, define) = guid_for_style(s);
-        if !define {
-            continue;
-        }
-        let name = names.iter().find(|(id, _)| id == s).map(|(_, n)| format!("DeckCraft {n}")).unwrap_or_else(|| s.clone());
-        style_def(&mut w, s, &name);
-    }
-    // Styles the file defined but no table uses still belong to the deck.
-    for d in defs {
-        if done.iter().any(|s| s.eq_ignore_ascii_case(&d.id)) {
-            continue;
-        }
-        if crate::xml::parse(d.raw.as_bytes()).is_ok_and(|x| x.root.is("tblStyle")) {
-            done.push(&d.id);
-            w.raw(&d.raw);
-        }
+    let ok = |d: &deckcraft_model::table::TableStyleDef| crate::xml::parse(d.raw.as_bytes()).is_ok_and(|x| x.root.is("tblStyle"));
+    let first = defs.iter().filter(|d| used.iter().any(|s| s.eq_ignore_ascii_case(&d.id)));
+    let rest = defs.iter().filter(|d| !used.iter().any(|s| s.eq_ignore_ascii_case(&d.id)));
+    for d in first.chain(rest).filter(|d| ok(d)) {
+        w.raw(&d.raw);
     }
     w.close("a:tblStyleLst");
     w.finish()
@@ -248,30 +113,22 @@ mod tests {
     use super::*;
 
     #[test]
-    fn style_parts_follow_schema_order() {
-        const ORDER: [&str; 14] = [
-            "tblBg", "wholeTbl", "band1H", "band2H", "band1V", "band2V", "lastCol", "firstCol", "lastRow", "seCell", "swCell", "firstRow", "neCell",
-            "nwCell",
-        ];
-        let used: Vec<String> = deckcraft_model::table::table_styles().into_iter().map(|(id, _)| id).collect();
-        let d = crate::xml::parse(&table_styles_xml(&used, &[])).unwrap();
-        let mut n = 0;
-        for st in d.root.children_named("tblStyle") {
-            n += 1;
-            let pos: Vec<usize> = st.elements().map(|e| ORDER.iter().position(|o| *o == e.local()).unwrap()).collect();
-            assert!(pos.windows(2).all(|w| w[0] < w[1]), "{:?}: {pos:?}", st.attr("styleName"));
+    fn every_style_is_powerpoints_own() {
+        let ours = deckcraft_model::table::table_styles();
+        assert_eq!(ours.len(), KNOWN.len(), "each of ours is one of PowerPoint's built-ins");
+        for (id, name) in &ours {
+            let g = guid_for_style(id).unwrap_or_else(|| panic!("{id} has PowerPoint's GUID"));
+            assert_eq!(style_from_guid(&g), *id, "{id} via {g}");
+            assert_eq!(g.len(), 38, "{name}");
         }
-        assert!(n > 30);
-    }
-
-    #[test]
-    fn guids_round_trip() {
-        for (id, _) in deckcraft_model::table::table_styles() {
-            let (g, _) = guid_for_style(&id);
-            assert_eq!(style_from_guid(&g), id, "{id} via {g}");
-            assert_eq!(g.len(), 38);
-        }
+        // PowerPoint's own GUIDs (Microsoft's list), Medium Style 2 - Accent 2 included (it was mistyped)
         assert_eq!(style_from_guid("{5C22544A-7EE6-4342-B048-85BDC9FD1C3A}"), "medium2-accent1");
+        assert_eq!(style_from_guid("{21e4aea4-8dfa-4a89-87eb-49c32662afe0}"), "medium2-accent2");
+        assert_eq!(style_from_guid("{3B4B98B0-60AC-42C2-AFA5-B58CD77FA1E5}"), "light1-accent1");
         assert_eq!(style_from_guid("{ABCDEF00-0000-0000-0000-000000000000}"), "{ABCDEF00-0000-0000-0000-000000000000}");
+        assert_eq!(guid_for_style("not a style"), None);
+        // No definition of our own is written: the list holds only what a file defined
+        let xml = String::from_utf8(table_styles_xml(&ours.iter().map(|(id, _)| id.clone()).collect::<Vec<_>>(), &[])).unwrap();
+        assert!(!xml.contains("<a:tblStyle "), "{xml}");
     }
 }
