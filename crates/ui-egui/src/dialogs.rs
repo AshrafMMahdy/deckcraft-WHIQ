@@ -1724,16 +1724,24 @@ fn body(app: &mut SlideApp, ui: &mut Ui, d: &mut Dialog) -> bool {
                 ("text", "Keep Text Only"),
             ];
             let has_shapes = !app.session.clipboard.shapes.is_empty();
+            // WHIQ (item 68): another app's copy on the system clipboard (a table from Excel or Word), read once when the dialog
+            // opens: Keep Source Formatting keeps its cells' formatting, as in PowerPoint
+            if !d.fields.contains_key("html") {
+                let html = if has_shapes { None } else { app.services.clipboard_html.as_mut().and_then(|f| f()) };
+                d.fields.insert("html".into(), html.unwrap_or_default());
+            }
+            let html = d.get("html", "");
             let mut cur = d.get("as", "destinationTheme");
             ui.label("As:");
             for (id, label) in OPTS {
-                let ok = has_shapes || matches!(id, "destinationTheme" | "text");
+                let ok = has_shapes || matches!(id, "destinationTheme" | "text") || (id == "keepSource" && !html.is_empty());
                 ui.add_enabled_ui(ok, |ui| ui.radio_value(&mut cur, id.to_string(), label));
             }
             d.fields.insert("as".into(), cur.clone());
             let (ok, cancel) = buttons(ui, "OK");
             if ok {
-                run(app, "edit.pasteSpecial", json!({"as": cur}));
+                let p = if !has_shapes && !html.is_empty() { json!({"as": cur, "html": html}) } else { json!({"as": cur}) };
+                run(app, "edit.pasteSpecial", p);
             }
             ok || cancel
         }

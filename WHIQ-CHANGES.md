@@ -929,3 +929,27 @@ compressed to 1–2 pixels); a selected group's pictures are compressed, and a s
 cropped in are deleted and sides cropped outward kept, as WordCraft does (a picture cropped both ways kept its cut); each picture
 left as it was is listed with its true reason, repeats included; the answer's fields are WordCraft's (bytesBefore, bytesAfter,
 deleteCropped) and it says when the pictures grew; High fidelity as PowerPoint writes it (32767) is High fidelity.
+
+## Item 68 (2026-12-12): a table from another app pastes as a PowerPoint table
+
+- **Paste of another app's HTML** (`crates/engine/src/cmd/html_table.rs`, `cmd/edit.rs`): a table in it (Excel's or GridCraft's copy
+  or web page, Word's, a report) becomes a PowerPoint table in the deck's table style — PowerPoint's Use Destination Styles — its
+  cells' text with bold, italic and underline, merged cells as merged. Paste Special Keep Source Formatting keeps the cells' fills,
+  text colours, fonts, sizes, alignment and borders. The page's stylesheet applies (type, class, id, descendant and child selectors).
+  A table past PowerPoint's 75 rows or columns is refused in words. HTML holding only text is pasted as its formatted text: `html`
+  alone pasted nothing and answered null.
+- **`path`**: Paste and Paste Special take a file holding what would be on the clipboard — a web page (.html) or a text file (.txt,
+  .csv) — since the engines share no clipboard; another kind of file is refused naming the command for it. It is declared as a file
+  the call reads (`whiq/files`), so the platform stages it.
+- Paste with nothing on the clipboard is refused in words (it answered as if it had pasted).
+- The rich clipboard dropped a fragment over 1 MB and left out paragraphs past 2,000 and runs past 10,000, without a word: gone.
+- Only DeckCraft's own recovered files are listed.
+- A pasted file is read whole, so one over this process's memory budget is refused in words before it is read.
+
+Review fixes (blind review, item 68):
+- Nested tables become their cell's text; spans are clamped and a `rowspan` to the rows left; a table past 75 rows or columns is
+  refused before any grid is built. Row and table backgrounds are inherited by their cells (Keep Source); a page's background is not.
+- CSS: the implied `<tbody>`, `!important`, quoted values, specificity, the `font` shorthand (size bounded as PowerPoint's 1–4,000 pt).
+- A pasted file's text is decoded by its byte-order mark, else its `charset`, else UTF-8, else Windows-1252 (a non-UTF-8 page came in
+  garbled); CRLF is normalised; a field sent as something other than a string is refused naming it; `.mht` is refused with the way.
+- Paste Special in the app reads the system clipboard's HTML, so Keep Source Formatting is offered for another app's table.

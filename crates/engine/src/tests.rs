@@ -220,6 +220,32 @@ fn another_apps_table_pastes_as_a_powerpoint_table() {
     assert!(e.contains("the clipboard is empty"), "{e}");
     let e = s.execute("edit.pasteSpecial", &json!({"as": "picture", "html": html})).unwrap_err().to_string();
     assert!(e.contains("nothing was pasted"), "{e}");
+    // (review) a field of another type is refused naming it; a web archive is told what to do
+    let e = s.execute("edit.paste", &json!({"path": 5})).unwrap_err().to_string();
+    assert!(e.contains("`path` is text"), "{e}");
+    let e = s.execute("edit.paste", &json!({"path": dir.join("a.mht").to_str().unwrap()})).unwrap_err().to_string();
+    assert!(e.contains("web archive"), "{e}");
+    // a page in Windows-1252, a UTF-16 text file (Excel's Unicode Text): read in their own encodings
+    let latin = dir.join("latin.html");
+    std::fs::write(&latin, b"<html><head><meta charset=\"windows-1252\"></head><body><table><tr><td>Caf\xe9 \x80 50</td></tr></table></body></html>")
+        .unwrap();
+    s.execute("edit.paste", &json!({"path": latin.to_str().unwrap()})).unwrap();
+    let all = shapes(&s);
+    let deckcraft_model::ShapeKind::Table(t) = &all.last().unwrap().kind else { panic!("a table") };
+    assert_eq!(t.rows[0].cells[0].text.text(), "Café € 50");
+    let utf16 = dir.join("unicode.txt");
+    let mut b = vec![0xFF, 0xFE];
+    b.extend("Name\tCafé\r\nx".encode_utf16().flat_map(u16::to_le_bytes));
+    std::fs::write(&utf16, b).unwrap();
+    let r = s.execute("edit.paste", &json!({"path": utf16.to_str().unwrap()})).unwrap();
+    let id = r["id"].as_u64().expect("a text box");
+    let tb = shapes(&s).into_iter().find(|x| x.id.0 as u64 == id).unwrap();
+    assert_eq!(tb.text.unwrap().text(), "Name\tCafé\nx");
+    // Keep Text Only of a table: cells by tabs, rows by paragraphs
+    let r = s.execute("edit.pasteSpecial", &json!({"as": "text", "html": html})).unwrap();
+    let id = r["id"].as_u64().expect("a text box");
+    let tb = shapes(&s).into_iter().find(|x| x.id.0 as u64 == id).unwrap();
+    assert_eq!(tb.text.unwrap().text(), "Activity\tFloat\nRaft\t-35");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -1507,7 +1533,10 @@ fn slide_ranges_parse_like_powerpoints_print_box() {
     let e = cmd::file::pdf_options(&json!({"slides": [0, 7, 1]}), 2).unwrap_err().to_string();
     assert!(e.contains("`slides` names 7") && e.contains("0–1"), "{e}");
     assert_eq!(cmd::file::pdf_options(&json!({"slides": [0, 1]}), 2).unwrap().slides, Some(vec![0, 1]));
-    assert!(cmd::file::pdf_options(&json!({"dpi": 1200}), 2).is_err() && cmd::file::pdf_options(&json!({"layout": "handouts", "perPage": 12}), 2).is_err());
+    assert!(
+        cmd::file::pdf_options(&json!({"dpi": 1200}), 2).is_err()
+            && cmd::file::pdf_options(&json!({"layout": "handouts", "perPage": 12}), 2).is_err()
+    );
 }
 
 /// #725: a layout with a small body placeholder ahead of its content placeholder (as Keynote
@@ -3649,7 +3678,9 @@ fn table_insert_below_or_right_of_a_huge_index_is_refused() {
     // (upstream 1bb40846) and the row appended at the end, which is not where it was asked.
     let mut s = session();
     let id = table_at(&mut s, &[100.0, 100.0], json!([["a", "b"], ["c", "d"]]));
-    for (cmd, p) in [("table.insertRowBelow", json!({"id": id.0, "row": u64::MAX})), ("table.insertColumnRight", json!({"id": id.0, "col": u64::MAX}))] {
+    for (cmd, p) in
+        [("table.insertRowBelow", json!({"id": id.0, "row": u64::MAX})), ("table.insertColumnRight", json!({"id": id.0, "col": u64::MAX}))]
+    {
         let r = s.execute(cmd, &p);
         assert!(r.is_err(), "{cmd} must refuse a huge index, got {r:?}");
     }

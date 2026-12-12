@@ -299,6 +299,11 @@ fn bring_media(cmd: &str, doc: &mut deckcraft_model::Presentation, media: &[deck
 /// WHIQ (item 68): another app's copy a paste was sent: `html` / `text`, or `path`, a file holding what would be on the
 /// clipboard (the engines share no clipboard, so a file carries it): a web page as its HTML, a text file as its text.
 fn external(p: &Value, cmd: &str) -> Result<(Option<String>, Option<String>)> {
+    for k in ["text", "html", "path"] {
+        if let Some(v) = p.get(k).filter(|v| !v.is_null() && !v.is_string()) {
+            return Err(bad(cmd, format!("`{k}` is text; it was sent as {v}, so nothing was pasted")));
+        }
+    }
     let (html, text) = (str_param(p, "html").map(String::from), str_param(p, "text").map(String::from));
     let Some(path) = str_param(p, "path") else { return Ok((html, text)) };
     if html.is_some() || text.is_some() {
@@ -308,12 +313,15 @@ fn external(p: &Value, cmd: &str) -> Result<(Option<String>, Option<String>)> {
     let web = matches!(ext.as_str(), "html" | "htm" | "xhtml");
     if !web && !matches!(ext.as_str(), "txt" | "csv" | "tsv" | "text") {
         let instead = match ext.as_str() {
-            "xlsx" | "xlsm" | "xlsb" | "xls" | "ods" => {
+            "xlsx" | "xlsm" | "xlsb" | "xls" | "xltx" | "xltm" | "ods" => {
                 "a workbook: save the range you want as a web page (.html) from the spreadsheet and paste that file"
             }
-            "docx" | "docm" | "doc" | "odt" | "rtf" => "a document: save it (or the part with the table) as a web page (.html) and paste that file",
+            "docx" | "docm" | "doc" | "dotx" | "odt" | "rtf" => {
+                "a document: save it (or the part with the table) as a web page (.html) and paste that file"
+            }
+            "mht" | "mhtml" => "a web archive: save it as a web page (.html) and paste that file",
             "png" | "jpg" | "jpeg" | "gif" | "bmp" | "tif" | "tiff" | "svg" | "emf" | "wmf" => "a picture: insert it with insert.picture",
-            "pptx" | "pptm" | "ppt" | "potx" | "odp" | "deckcraft" => "a presentation: bring its slides in with slide.reuse",
+            "pptx" | "pptm" | "ppt" | "potx" | "ppsx" | "odp" | "deckcraft" => "a presentation: bring its slides in with slide.reuse",
             _ => "not a web page or a text file",
         };
         return Err(bad(
@@ -321,27 +329,75 @@ fn external(p: &Value, cmd: &str) -> Result<(Option<String>, Option<String>)> {
             format!("`path` is a web page (.html) or a text file (.txt, .csv) holding what to paste; {path} is {instead}, so nothing was pasted"),
         ));
     }
+    // WHIQ (item 68): the file is read whole, so it may be at most this process's memory budget, said in words past it
+    let budget = deckcraft_model::spill::memory_budget();
+    if let Some(len) = crate::io::file_len(path)
+        && len > budget
+    {
+        return Err(bad(
+            cmd,
+            format!(
+                "{path} is {} MB and is read whole into memory, past this process's {} MB memory budget (--max-memory-mb), so nothing was pasted: paste a smaller part of it",
+                len >> 20,
+                budget >> 20
+            ),
+        ));
+    }
     let bytes = crate::io::read_file(path).map_err(EngineError::Other)?;
-    let content = String::from_utf8_lossy(&bytes).trim_start_matches('\u{feff}').to_string();
-    Ok(if web { (Some(content), None) } else { (None, Some(content)) })
+    let content = file_text(&bytes, web);
+    Ok(if web { (Some(content), None) } else { (None, Some(content.replace("\r\n", "\n").replace('\r', "\n"))) })
+}
+
+/// A file's text in the encoding it was written in: its byte-order mark (UTF-8, UTF-16), else a web page's declared `charset`,
+/// else UTF-8 when it is UTF-8, else Windows-1252 (a browser's reading of an undeclared page; Excel's text files on Windows).
+fn file_text(bytes: &[u8], web: bool) -> String {
+    if let Some((enc, bom)) = encoding_rs::Encoding::for_bom(bytes) {
+        return enc.decode_without_bom_handling(&bytes[bom..]).0.into_owned();
+    }
+    if web {
+        let head = String::from_utf8_lossy(bytes);
+        let lower = head.to_ascii_lowercase();
+        if let Some(at) = lower.find("charset=") {
+            let label: String = lower[at + 8..]
+                .trim_start_matches(['"', '\''])
+                .chars()
+                .take_while(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | ':' | '.'))
+                .collect();
+            if let Some(enc) = encoding_rs::Encoding::for_label(label.as_bytes()) {
+                return enc.decode_without_bom_handling(bytes).0.into_owned();
+            }
+        }
+    }
+    match std::str::from_utf8(bytes) {
+        Ok(t) => t.to_string(),
+        Err(_) => encoding_rs::WINDOWS_1252.decode_without_bom_handling(bytes).0.into_owned(),
+    }
 }
 
 /// WHIQ (item 68): a table read from another app's HTML, placed on the slide as PowerPoint pastes one: its source widths, else
 /// across 80% of the slide, centred.
 fn paste_table(s: &mut Session, found: super::html_table::Found, cmd: &str) -> Result<Value> {
-    let mut t = found.table;
-    let (rows, cols) = (t.n_rows(), t.n_cols());
-    if rows > 75 || cols > 75 {
+    let (rows, cols) = (found.rows, found.cols);
+    let Some(mut t) = found.table else {
         return Err(bad(
             cmd,
             format!(
-                "the copied table is {rows} rows by {cols} columns, and a PowerPoint table holds 1 to 75 of each, so nothing was pasted: copy a smaller range"
+                "the copied table is {rows} rows by {cols} columns, and a PowerPoint table holds 1 to {} of each, so nothing was pasted: copy a smaller range",
+                super::html_table::MAX
             ),
         ));
-    }
-    let size = s.doc()?.doc.slide_size;
+    };
+    let st = s.doc()?;
+    let size = st.doc.slide_size;
     if !found.sized {
         t.cols = vec![size.width * 0.8 / cols as f64; cols];
+    }
+    // the rows as tall as their text, as PowerPoint stores them once laid out
+    let drawn = super::table_drawn_heights(&st.doc, &st.selection, &t);
+    for (r, h) in t.rows.iter_mut().zip(drawn) {
+        if h.is_finite() && h > r.height {
+            r.height = h;
+        }
     }
     let (w, h) = (t.cols.iter().sum::<f64>(), t.rows.iter().map(|r| r.height).sum::<f64>());
     let rect = deckcraft_model::Xfrm::new(((size.width - w) / 2.0).max(0.0), ((size.height - h) / 2.0).max(0.0), w, h);

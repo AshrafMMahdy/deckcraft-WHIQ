@@ -25,6 +25,8 @@ i_overlay = { workspace = true }
 thiserror = { workspace = true }
 log = { workspace = true }
 image = { workspace = true }
+# WHIQ (item 68): a pasted file's text in the encoding it was written in
+encoding_rs = "0.8"
 
 [dev-dependencies]
 deckcraft-anim = { workspace = true }

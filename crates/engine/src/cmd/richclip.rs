@@ -106,6 +106,16 @@ pub fn html_to_body(html: &str) -> Option<TextBody> {
                     underline -= du;
                     stack.truncate(pos);
                 }
+                // (item 68) a table's cells end with a tab and its rows with a paragraph, as PowerPoint keeps a table's text
+                if matches!(name.as_str(), "td" | "th") {
+                    push_run(&mut paragraphs, &mut runs, "\t".into(), false, false, false);
+                }
+                if name == "tr"
+                    && let Some(p) = paragraphs.last_mut()
+                    && p.runs.last().is_some_and(|r| r.text == "\t")
+                {
+                    p.runs.pop();
+                }
                 if is_block(&name) {
                     new_para(&mut paragraphs);
                 }
