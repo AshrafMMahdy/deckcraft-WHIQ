@@ -174,6 +174,56 @@ fn clipboard_copy_paste_shapes_and_slides() {
 }
 
 #[test]
+fn another_apps_table_pastes_as_a_powerpoint_table() {
+    // WHIQ (item 68): a range saved as a web page (GridCraft, Excel) or a report (the P6 clone) pasted from its file
+    let dir = std::env::temp_dir().join(format!("deckcraft-paste-table-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let html = "<html><head><style>th { background: #dde4ee } td.n { text-align: right }</style></head><body>\
+                <table><tr><th>Activity</th><th>Float</th></tr><tr><td>Raft</td><td class=n>-35</td></tr></table></body></html>";
+    let page = dir.join("lookahead.html");
+    std::fs::write(&page, html).unwrap();
+    let mut s = session();
+    let shapes = |s: &Session| s.doc().unwrap().current_slide().unwrap().shapes.clone();
+    let before = shapes(&s).len();
+    let r = s.execute("edit.paste", &json!({"path": page.to_str().unwrap()})).unwrap();
+    assert_eq!((r["pastedAs"].as_str(), r["rows"].as_u64(), r["cols"].as_u64()), (Some("table"), Some(2), Some(2)), "{r}");
+    let all = shapes(&s);
+    assert_eq!(all.len(), before + 1);
+    let deckcraft_model::ShapeKind::Table(t) = &all.last().unwrap().kind else { panic!("a table") };
+    assert_eq!(t.style, deckcraft_model::table::Table::default().style, "Use Destination Styles: the deck's table style");
+    assert!(t.rows[0].cells[0].fill.is_none());
+    let w: f64 = t.cols.iter().sum();
+    let slide_w = s.doc().unwrap().doc.slide_size.width;
+    assert!((w - slide_w * 0.8).abs() < 0.01, "{w}");
+    // Keep Source Formatting: the stylesheet's fill and alignment
+    let r = s.execute("edit.pasteSpecial", &json!({"as": "keepSource", "html": html})).unwrap();
+    assert_eq!(r["pastedAs"], "table");
+    let all = shapes(&s);
+    let deckcraft_model::ShapeKind::Table(t) = &all.last().unwrap().kind else { panic!("a table") };
+    assert_eq!(t.style, "none");
+    assert!(t.rows[0].cells[0].fill.is_some());
+    assert_eq!(t.rows[1].cells[1].text.paragraphs[0].props.align, Some(deckcraft_model::text::Align::Right));
+    // HTML holding text only: its formatted text in a text box (it pasted nothing, without a word)
+    let r = s.execute("edit.paste", &json!({"html": "<p><b>Key dates</b></p>"})).unwrap();
+    let id = r["id"].as_u64().expect("a text box");
+    assert!(shapes(&s).iter().any(|x| x.id.0 as u64 == id && x.text.as_ref().is_some_and(|t| t.text() == "Key dates")));
+    // refused in words: a picture as `path`, a table past PowerPoint's 75 rows, an empty clipboard
+    let e = s.execute("edit.paste", &json!({"path": dir.join("a.png").to_str().unwrap()})).unwrap_err().to_string();
+    assert!(e.contains("insert.picture") && e.contains("nothing was pasted"), "{e}");
+    let e = s.execute("edit.paste", &json!({"path": dir.join("rates.xlsx").to_str().unwrap()})).unwrap_err().to_string();
+    assert!(e.contains("a workbook") && e.contains("web page (.html)"), "{e}");
+    let tall: String = format!("<table>{}</table>", "<tr><td>x</td></tr>".repeat(76));
+    let e = s.execute("edit.paste", &json!({"html": tall})).unwrap_err().to_string();
+    assert!(e.contains("76 rows") && e.contains("1 to 75"), "{e}");
+    let mut empty = session();
+    let e = empty.execute("edit.paste", &json!({})).unwrap_err().to_string();
+    assert!(e.contains("the clipboard is empty"), "{e}");
+    let e = s.execute("edit.pasteSpecial", &json!({"as": "picture", "html": html})).unwrap_err().to_string();
+    assert!(e.contains("nothing was pasted"), "{e}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn bold_copy_is_html_and_pages_html_pastes_bold() {
     let mut s = session();
     let title = s.doc().unwrap().current_slide().unwrap().shapes[0].id.0;

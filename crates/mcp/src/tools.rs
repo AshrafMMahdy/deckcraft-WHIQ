@@ -142,7 +142,9 @@ fn files_meta(name: &str) -> Option<Value> {
             "insert.picture": ["path"], "insert.audio": ["path"], "insert.video": ["path"], "picture.change": ["path"],
             "slide.reuse": ["path"], "review.compare": ["path"], "design.adoptTemplate": ["path"], "design.browseTheme": ["path"],
             "insert.photoAlbum": ["pictures[].path"], "insert.photoAlbumEdit": ["pictures[].path"], "smartArt.picture": ["path"],
-            "transition.sound": ["path"], "file.renderPreview": ["path"], "file.exportMarkdown": ["path"]
+            "transition.sound": ["path"], "file.renderPreview": ["path"], "file.exportMarkdown": ["path"],
+            // WHIQ (item 68): another app's copy, carried by a file
+            "edit.paste": ["path"], "edit.pasteSpecial": ["path"]
         }}));
     }
     let (read, opens): (&[&str], bool) = match name {

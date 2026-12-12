@@ -21,7 +21,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Paste",
             ["Home", "Clipboard"],
             Some("Cmd+V"),
-            "{text?: plain text to paste, html?: rich text from another app, scope?: slides}",
+            "{text?: plain text to paste, html?: another app's copy (a table in it becomes a PowerPoint table in the deck's table style; else its text), path?: a file holding what would be on the clipboard — a web page (.html, e.g. a spreadsheet range saved as a web page, a report) or text (.txt, .csv: pasted as text) —, scope?: slides}",
             has_doc,
             paste
         ),
@@ -30,7 +30,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Paste Special",
             ["Home", "Clipboard"],
             None,
-            "{as: destinationTheme|keepSource|picture|text} — Use Destination Theme, Keep Source Formatting, Picture (PNG), Keep Text Only",
+            "{as: destinationTheme|keepSource|picture|text, text?, html?, path? (another app's copy, as edit.paste takes it)} — Use Destination Theme, Keep Source Formatting (a table keeps its cells' fills, fonts, colours, alignment and borders), Picture (PNG, of DeckCraft's own copy), Keep Text Only",
             has_doc,
             paste_special
         ),
@@ -296,19 +296,95 @@ fn bring_media(cmd: &str, doc: &mut deckcraft_model::Presentation, media: &[deck
     Ok(map)
 }
 
+/// WHIQ (item 68): another app's copy a paste was sent: `html` / `text`, or `path`, a file holding what would be on the
+/// clipboard (the engines share no clipboard, so a file carries it): a web page as its HTML, a text file as its text.
+fn external(p: &Value, cmd: &str) -> Result<(Option<String>, Option<String>)> {
+    let (html, text) = (str_param(p, "html").map(String::from), str_param(p, "text").map(String::from));
+    let Some(path) = str_param(p, "path") else { return Ok((html, text)) };
+    if html.is_some() || text.is_some() {
+        return Err(bad(cmd, "send `path`, or `html` / `text`, not both: nothing was pasted"));
+    }
+    let ext = std::path::Path::new(path).extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
+    let web = matches!(ext.as_str(), "html" | "htm" | "xhtml");
+    if !web && !matches!(ext.as_str(), "txt" | "csv" | "tsv" | "text") {
+        let instead = match ext.as_str() {
+            "xlsx" | "xlsm" | "xlsb" | "xls" | "ods" => {
+                "a workbook: save the range you want as a web page (.html) from the spreadsheet and paste that file"
+            }
+            "docx" | "docm" | "doc" | "odt" | "rtf" => "a document: save it (or the part with the table) as a web page (.html) and paste that file",
+            "png" | "jpg" | "jpeg" | "gif" | "bmp" | "tif" | "tiff" | "svg" | "emf" | "wmf" => "a picture: insert it with insert.picture",
+            "pptx" | "pptm" | "ppt" | "potx" | "odp" | "deckcraft" => "a presentation: bring its slides in with slide.reuse",
+            _ => "not a web page or a text file",
+        };
+        return Err(bad(
+            cmd,
+            format!("`path` is a web page (.html) or a text file (.txt, .csv) holding what to paste; {path} is {instead}, so nothing was pasted"),
+        ));
+    }
+    let bytes = crate::io::read_file(path).map_err(EngineError::Other)?;
+    let content = String::from_utf8_lossy(&bytes).trim_start_matches('\u{feff}').to_string();
+    Ok(if web { (Some(content), None) } else { (None, Some(content)) })
+}
+
+/// WHIQ (item 68): a table read from another app's HTML, placed on the slide as PowerPoint pastes one: its source widths, else
+/// across 80% of the slide, centred.
+fn paste_table(s: &mut Session, found: super::html_table::Found, cmd: &str) -> Result<Value> {
+    let mut t = found.table;
+    let (rows, cols) = (t.n_rows(), t.n_cols());
+    if rows > 75 || cols > 75 {
+        return Err(bad(
+            cmd,
+            format!(
+                "the copied table is {rows} rows by {cols} columns, and a PowerPoint table holds 1 to 75 of each, so nothing was pasted: copy a smaller range"
+            ),
+        ));
+    }
+    let size = s.doc()?.doc.slide_size;
+    if !found.sized {
+        t.cols = vec![size.width * 0.8 / cols as f64; cols];
+    }
+    let (w, h) = (t.cols.iter().sum::<f64>(), t.rows.iter().map(|r| r.height).sum::<f64>());
+    let rect = deckcraft_model::Xfrm::new(((size.width - w) / 2.0).max(0.0), ((size.height - h) / 2.0).max(0.0), w, h);
+    let id = super::insert::add_shape(s, cmd, Shape { xfrm: Some(rect), kind: deckcraft_model::ShapeKind::Table(t), ..Default::default() }, true)?;
+    let mut out = json!({"id": id, "rows": rows, "cols": cols, "pastedAs": "table"});
+    if found.tables > 1 {
+        out["note"] = json!(format!("the copy holds {} tables; the first was pasted (save the one you want on its own to paste it)", found.tables));
+    }
+    Ok(out)
+}
+
 fn paste(s: &mut Session, p: &Value) -> Result<Value> {
+    let (html, text) = external(p, "edit.paste")?;
+    let editing = s.doc()?.selection.text.is_some();
+    // WHIQ (item 68): a table in another app's copy becomes a PowerPoint table, the deck's table style dressing it (PowerPoint's
+    // Use Destination Styles); while a text box is being edited its text goes in instead
+    if !editing
+        && let Some(h) = html.as_deref()
+        && let Some(found) = super::html_table::read(h, false)
+    {
+        return paste_table(s, found, "edit.paste");
+    }
     // External plain text (from the system clipboard) wins when given and differs from ours.
     // HTML from Pages or Keynote keeps bold, italic and underline when it says the same words.
-    if let Some(t) = str_param(p, "text")
+    if let Some(t) = text.as_deref()
         && t != s.clipboard.plain
     {
-        if let Some(html) = str_param(p, "html")
+        if let Some(html) = html.as_deref()
             && let Some(body) = richclip::html_to_body(html)
             && richclip::same_words(&body.text(), t)
         {
             return paste_external_body(s, &body);
         }
         return paste_plain(s, t);
+    }
+    // WHIQ (item 68): another app's HTML alone: its formatted text (it was not pasted, and nothing said so)
+    if text.is_none()
+        && let Some(h) = html.as_deref()
+    {
+        return match richclip::html_to_body(h) {
+            Some(body) => paste_external_body(s, &body),
+            None => Err(bad("edit.paste", "the copy holds no text and no table, so nothing was pasted")),
+        };
     }
     let editing = s.doc()?.selection.text.is_some();
     if editing {
@@ -382,7 +458,8 @@ fn paste(s: &mut Session, p: &Value) -> Result<Value> {
         let t = clip.plain.clone();
         return paste_plain(s, &t);
     }
-    ok()
+    // WHIQ (item 68): nothing on the clipboard is said (the call answered as if it had pasted)
+    Err(bad("edit.paste", "the clipboard is empty, so nothing was pasted: copy something first, or send `text`, `html` or `path`"))
 }
 
 fn paste_external_body(s: &mut Session, body: &TextBody) -> Result<Value> {
@@ -424,6 +501,38 @@ fn paste_plain(s: &mut Session, text: &str) -> Result<Value> {
 }
 
 fn paste_special(s: &mut Session, p: &Value) -> Result<Value> {
+    // WHIQ (item 68): another app's copy (`text`, `html`, `path`), as edit.paste takes it
+    let sent = ["text", "html", "path"].iter().any(|k| p.get(*k).is_some_and(|v| !v.is_null()));
+    if sent {
+        let pick = |k: &str| p.get(k).filter(|v| !v.is_null()).map(|v| (k.to_string(), v.clone()));
+        let forward: serde_json::Map<String, Value> = ["text", "html", "path"].iter().filter_map(|k| pick(k)).collect();
+        let forward = Value::Object(forward);
+        return match str_param(p, "as").unwrap_or("destinationTheme") {
+            "destinationTheme" | "useDestinationTheme" => paste(s, &forward),
+            "text" | "keepTextOnly" => {
+                let (html, text) = external(&forward, "edit.pasteSpecial")?;
+                let t = text.or_else(|| html.as_deref().and_then(richclip::html_to_body).map(|b| b.text())).unwrap_or_default();
+                if t.is_empty() {
+                    return Err(bad("edit.pasteSpecial", "the copy holds no text, so nothing was pasted"));
+                }
+                paste_plain(s, &t)
+            }
+            "keepSource" | "keepSourceFormatting" => {
+                let (html, text) = external(&forward, "edit.pasteSpecial")?;
+                if s.doc()?.selection.text.is_none()
+                    && let Some(found) = html.as_deref().and_then(|h| super::html_table::read(h, true))
+                {
+                    return paste_table(s, found, "edit.pasteSpecial");
+                }
+                paste(s, &json!({"html": html, "text": text}))
+            }
+            "picture" => Err(bad(
+                "edit.pasteSpecial",
+                "Picture pastes DeckCraft's own copy as a picture; another app's copy is not drawn here, so nothing was pasted: paste it as a table or text, or insert a picture of it with insert.picture",
+            )),
+            other => Err(bad("edit.pasteSpecial", format!("unknown `as`: {other} (destinationTheme, keepSource, picture, text)"))),
+        };
+    }
     match str_param(p, "as").unwrap_or("destinationTheme") {
         "destinationTheme" | "useDestinationTheme" => paste(s, &json!({})),
         "text" | "keepTextOnly" => paste_text(s, &json!({})),

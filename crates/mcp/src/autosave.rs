@@ -149,6 +149,12 @@ pub fn scan(dir: &Path) -> Vec<Recovered> {
             if !name.contains(".recovered-") || name.starts_with("OLD_") || name.ends_with(".saving") {
                 return None;
             }
+            // WHIQ (item 68): only the formats DeckCraft writes a recovered copy in; another engine's in the same folder (a
+            // document, a workbook, a schedule) is not this server's unsaved work, and it cannot open them
+            let ext = Path::new(&name).extension().map(|x| x.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
+            if !matches!(ext.as_str(), "pptx" | "deckcraft" | "potx" | "ppsx" | "pptm" | "potm" | "ppsm") {
+                return None;
+            }
             let meta = e.metadata().ok().filter(|m| m.is_file())?;
             let title = name.split(".recovered-").next().unwrap_or_default().to_string();
             Some((
@@ -160,4 +166,27 @@ pub fn scan(dir: &Path) -> Vec<Recovered> {
     found.sort_by_key(|x| std::cmp::Reverse(x.0));
     // (item 26: every one, newest first — past 50 they were left out)
     found.into_iter().map(|(_, r)| r).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn only_deckcrafts_own_recovered_files_are_found() {
+        // WHIQ (item 68): another engine's recovered file in the same folder (the P6 clone's schedule, WordCraft's document) is
+        // not this server's unsaved work
+        let dir = std::env::temp_dir().join(format!("deckcraft-recover-scan-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for f in [
+            "deck.recovered-20261212-101010.pptx",
+            "own.recovered-20261212-101011.deckcraft",
+            "zone2.recovered-20261212-101012.xer",
+            "report.recovered-20261212-101013.docx",
+        ] {
+            std::fs::write(dir.join(f), b"x").unwrap();
+        }
+        let mut found: Vec<String> = super::scan(&dir).into_iter().map(|r| r.title).collect();
+        found.sort();
+        assert_eq!(found, ["deck", "own"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

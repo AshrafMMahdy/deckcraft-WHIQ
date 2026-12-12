@@ -23,6 +23,7 @@ pub mod recolor;
 pub mod reuse;
 pub mod review;
 mod richclip;
+mod html_table;
 pub mod selection;
 pub mod shape;
 pub mod slide;

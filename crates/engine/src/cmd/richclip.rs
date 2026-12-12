@@ -2,13 +2,9 @@
 //!
 //! Pages and Keynote put copied text on the pasteboard as HTML (and plain text). DeckCraft writes
 //! the same pair when it copies, and reads it back on paste: bold, italic and underline survive.
-//! Anything else in the markup is skipped. A hostile fragment is capped, never executed.
+//! Anything else in the markup is skipped. Markup is read, never executed.
 
 use deckcraft_model::text::{Paragraph, Run, RunProps, TextBody};
-
-const MAX_HTML: usize = 1 << 20;
-const MAX_PARAS: usize = 2_000;
-const MAX_RUNS: usize = 10_000;
 
 /// HTML for `body`: one `<p>` per paragraph, `<b>`, `<i>` and `<u>` for the formatting.
 pub fn body_to_html(body: &TextBody) -> String {
@@ -26,9 +22,6 @@ pub fn body_to_html(body: &TextBody) -> String {
                 _ => push_escaped(&mut out, &r.text),
             }
             out.push_str(&close);
-            if out.len() > MAX_HTML {
-                break;
-            }
         }
         out.push_str("</p>");
     }
@@ -67,11 +60,8 @@ fn push_escaped(out: &mut String, text: &str) {
 /// The formatted text of an HTML fragment, or `None` when it has no text.
 ///
 /// Understands `<b>`, `<strong>`, `<i>`, `<em>`, `<u>`, `<br>`, paragraphs, and a `style` that
-/// says bold, italic or underline. Other tags are ignored. The result is capped.
+/// says bold, italic or underline. Other tags are ignored.
 pub fn html_to_body(html: &str) -> Option<TextBody> {
-    if html.len() > MAX_HTML {
-        return None;
-    }
     let bytes = html.as_bytes();
     let mut i = 0;
     let mut bold = 0i32;
@@ -81,7 +71,7 @@ pub fn html_to_body(html: &str) -> Option<TextBody> {
     let mut paragraphs: Vec<Paragraph> = vec![Paragraph::default()];
     let mut runs = 0usize;
     let mut skip = 0i32;
-    while i < bytes.len() && paragraphs.len() <= MAX_PARAS && runs <= MAX_RUNS {
+    while i < bytes.len() {
         if bytes[i] == b'<' {
             let end = bytes[i + 1..].iter().position(|c| *c == b'>').map(|n| i + 1 + n).unwrap_or(bytes.len());
             let raw = &html[i + 1..end];
@@ -236,18 +226,12 @@ fn attr<'a>(tag: &'a str, key: &str) -> Option<&'a str> {
 }
 
 fn new_para(paragraphs: &mut Vec<Paragraph>) {
-    if paragraphs.len() >= MAX_PARAS {
-        return;
-    }
     if paragraphs.last().is_some_and(|p| !p.is_empty()) {
         paragraphs.push(Paragraph::default());
     }
 }
 
 fn push_run(paragraphs: &mut [Paragraph], runs: &mut usize, text: String, bold: bool, italic: bool, underline: bool) {
-    if *runs >= MAX_RUNS {
-        return;
-    }
     let Some(p) = paragraphs.last_mut() else { return };
     let mut props = RunProps::default();
     if bold {
@@ -263,7 +247,7 @@ fn push_run(paragraphs: &mut [Paragraph], runs: &mut usize, text: String, bold: 
     *runs += 1;
 }
 
-fn decode_text(raw: &str) -> String {
+pub(super) fn decode_text(raw: &str) -> String {
     let mut out = String::new();
     let mut rest = raw;
     while let Some(at) = rest.find('&') {
@@ -362,8 +346,11 @@ mod tests {
     }
 
     #[test]
-    fn a_huge_fragment_is_refused() {
-        let html = "x".repeat(MAX_HTML + 1);
-        assert!(html_to_body(&html).is_none());
+    fn a_long_fragment_is_read_whole() {
+        // WHIQ (item 68): a fragment over 1 MB was dropped, and paragraphs past 2,000 and runs past 10,000 left out, without a word
+        let html: String = (0..3000).map(|i| format!("<p><b>p{i}</b> text</p>")).collect::<String>() + &"x".repeat(1 << 20);
+        let body = html_to_body(&html).expect("read");
+        assert_eq!(body.paragraphs.len(), 3001);
+        assert!(body.text().ends_with('x'));
     }
 }
