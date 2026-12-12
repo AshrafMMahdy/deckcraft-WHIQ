@@ -3616,7 +3616,7 @@ fn compress_menu(app: &mut SlideApp, ui: &mut Ui) {
                 let kb = |v: &Value| v.as_u64().unwrap_or(0) / 1024;
                 let msg = match r["pictures"].as_u64().unwrap_or(0) {
                     0 => format!("No picture was compressed: {}", r["leftAsTheyWere"][0]["why"].as_str().unwrap_or("nothing to do")),
-                    n => format!("Compressed {n} picture(s): {} KB → {} KB", kb(&r["before"]), kb(&r["after"])),
+                    n => format!("Compressed {n} picture(s): {} KB → {} KB", kb(&r["bytesBefore"]), kb(&r["bytesAfter"])),
                 };
                 app.set_status(msg);
             }

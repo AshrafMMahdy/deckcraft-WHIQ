@@ -924,3 +924,8 @@ default resolution (`p14:defaultImageDpi`, read and kept), else PowerPoint's own
 compressed for the size the group shows it at (its own size was used). Each picture left as it was is listed with the reason
 (they were left without a word). The desktop dialog has PowerPoint's High fidelity and Use default resolution. The decode limits
 (64 million pixels, 512 MiB) are marked as agreed.
+Blind review (item 72): a picture in a placeholder (no box of its own) is compressed for the box its layout gives it (it was
+compressed to 1–2 pixels); a selected group's pictures are compressed, and a selection with no picture is refused; sides
+cropped in are deleted and sides cropped outward kept, as WordCraft does (a picture cropped both ways kept its cut); each picture
+left as it was is listed with its true reason, repeats included; the answer's fields are WordCraft's (bytesBefore, bytesAfter,
+deleteCropped) and it says when the pictures grew; High fidelity as PowerPoint writes it (32767) is High fidelity.

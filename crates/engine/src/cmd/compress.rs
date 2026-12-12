@@ -17,7 +17,7 @@ pub fn specs() -> Vec<CommandSpec> {
         "Compress Pictures",
         ["Picture Format", "Adjust"],
         None,
-        "{ppi?: 330|220|150|96|\"highFidelity\" (PowerPoint's HD, Print, Web, E-mail; highFidelity keeps the pixels; left out: the presentation's default resolution, PowerPoint's High fidelity when it names none), deleteCropped?: bool (default true), all?: bool (every picture in the presentation; default the selected pictures), ids?} → {pictures, resolution, before, after, leftAsTheyWere?}",
+        "{ppi?: 330|220|150|96|\"highFidelity\" (PowerPoint's HD, Print, Web, E-mail; highFidelity keeps the pixels; left out: the presentation's default resolution, PowerPoint's High fidelity when it names none), deleteCropped?: bool (default true), all?: bool (every picture in the presentation; default the selected pictures, and those in a selected group), ids?} → {pictures, resolution, deleteCropped, bytesBefore, bytesAfter, leftAsTheyWere?, note?}",
         has_doc,
         compress
     )]
@@ -28,11 +28,6 @@ struct Packed {
     bytes: Vec<u8>,
     content_type: &'static str,
     crop: [f64; 4],
-}
-
-/// Whether `crop` cuts something away (and only cuts: negative values pad, and are kept).
-fn real_crop(c: &[f64; 4]) -> bool {
-    c.iter().all(|v| (0.0..1.0).contains(v)) && c.iter().any(|v| *v > 0.0) && c[0] + c[2] < 1.0 && c[1] + c[3] < 1.0
 }
 
 // AGREED LIMIT (owner, 2026-11-28): 64 million pixels and 512 MiB — the largest picture Compress Pictures decodes, and the memory
@@ -83,20 +78,28 @@ fn pack(data: &[u8], crop: [f64; 4], w_pt: f64, h_pt: f64, ppi: Option<f64>, del
     if iw < 1.0 || ih < 1.0 {
         return Err(unread);
     }
-    let cut = delete_cropped && real_crop(&crop);
-    let mut new_crop = crop;
-    // The share of the image that is visible across and down.
-    let (mut fx, mut fy) = ((1.0 - crop[0] - crop[2]).max(0.01), (1.0 - crop[1] - crop[3]).max(0.01));
-    if cut {
-        let x = (crop[0] * iw).floor() as u32;
-        let y = (crop[1] * ih).floor() as u32;
-        let w = ((fx * iw).round() as u32).clamp(1, img.width() - x.min(img.width() - 1));
-        let h = ((fy * ih).round() as u32).clamp(1, img.height() - y.min(img.height() - 1));
-        img = img.crop_imm(x, y, w, h);
-        new_crop = [0.0; 4];
-        (fx, fy) = (1.0, 1.0);
-    } else if !crop.iter().all(|v| v.is_finite()) {
+    // WHIQ (item 72): the parts cut away (sides cropped in) are deleted, a side cropped outward stays as space around the
+    // picture, re-based on the kept part — as WordCraft does (a picture cropped in on one side and out on another kept its cut).
+    if !crop.iter().all(|v| v.is_finite()) {
         return Err(unread);
+    }
+    let inward = crop.map(|v| v.clamp(0.0, 1.0));
+    let cropped = inward.iter().any(|v| *v > 0.0);
+    let cut = delete_cropped && cropped && inward[0] + inward[2] < 1.0 && inward[1] + inward[3] < 1.0;
+    let mut new_crop = crop;
+    if cut {
+        let (kw, kh) = (1.0 - inward[0] - inward[2], 1.0 - inward[1] - inward[3]);
+        let x = ((inward[0] * iw).floor() as u32).min(img.width() - 1);
+        let y = ((inward[1] * ih).floor() as u32).min(img.height() - 1);
+        let w = ((kw * iw).round() as u32).clamp(1, img.width() - x);
+        let h = ((kh * ih).round() as u32).clamp(1, img.height() - y);
+        img = img.crop_imm(x, y, w, h);
+        new_crop = [crop[0].min(0.0) / kw, crop[1].min(0.0) / kh, crop[2].min(0.0) / kw, crop[3].min(0.0) / kh];
+    }
+    // The share of the (kept) picture that is shown across and down; the whole picture needs its pixels for that.
+    let (fx, fy) = (1.0 - new_crop[0] - new_crop[2], 1.0 - new_crop[1] - new_crop[3]);
+    if fx <= 0.0 || fy <= 0.0 {
+        return Err("its crop leaves nothing of it shown");
     }
     // Pixels needed for the whole (possibly still cropped) image at `ppi`.
     let mut resized = false;
@@ -112,10 +115,10 @@ fn pack(data: &[u8], crop: [f64; 4], w_pt: f64, h_pt: f64, ppi: Option<f64>, del
         }
     }
     if !resized && !cut {
-        return Err(if ppi.is_some() {
-            "already at or under that resolution for the size it is shown at"
-        } else {
-            "nothing to do at High fidelity: nothing is cropped away"
+        return Err(match (ppi.is_some(), cropped && !delete_cropped) {
+            (true, _) => "already at or under that resolution for the size it is shown at",
+            (false, true) => "nothing to do at High fidelity with deleteCropped false",
+            (false, false) => "nothing to do at High fidelity: nothing is cropped away",
         });
     }
     let alpha = img.color().has_alpha() && img.to_rgba8().pixels().any(|p| p.0[3] < 255);
@@ -136,21 +139,54 @@ fn pack(data: &[u8], crop: [f64; 4], w_pt: f64, h_pt: f64, ppi: Option<f64>, del
     Ok(Packed { bytes, content_type, crop: new_crop })
 }
 
-/// Picture shapes in `shapes` (groups included) that `want` accepts, each with the scale its groups show it at (across, down):
-/// a group stretches its child space over its own box.
-fn pictures_mut<'a>(shapes: &'a mut [Shape], want: &dyn Fn(ShapeId) -> bool, k: (f64, f64), out: &mut Vec<(&'a mut Shape, (f64, f64))>) {
+/// Picture shapes in `shapes` (groups included) that `want` accepts — every picture inside a group it accepts too — each with
+/// the scale its groups show it at (across, down): a group stretches its child space over its own box.
+fn pictures_mut<'a>(
+    shapes: &'a mut [Shape],
+    want: &dyn Fn(ShapeId) -> bool,
+    in_wanted: bool,
+    k: (f64, f64),
+    out: &mut Vec<(&'a mut Shape, (f64, f64))>,
+) {
     for sh in shapes {
-        if matches!(sh.kind, ShapeKind::Picture { .. }) && want(sh.id) {
+        if matches!(sh.kind, ShapeKind::Picture { .. }) && (in_wanted || want(sh.id)) {
             out.push((sh, k));
         } else if let ShapeKind::Group { child, .. } = &sh.kind {
             let (gw, gh) = sh.xfrm.map(|x| (x.w, x.h)).unwrap_or((child.w, child.h));
             let sx = if child.w.abs() > 1e-9 { gw / child.w } else { 1.0 };
             let sy = if child.h.abs() > 1e-9 { gh / child.h } else { 1.0 };
+            let wanted = in_wanted || want(sh.id);
             if let Some(ch) = sh.children_mut() {
-                pictures_mut(ch, want, (k.0 * sx, k.1 * sy), out);
+                pictures_mut(ch, want, wanted, (k.0 * sx, k.1 * sy), out);
             }
         }
     }
+}
+
+/// The sizes of the pictures on `slide` that have no box of their own: a picture in a placeholder takes its layout's or master's.
+fn inherited_sizes(doc: &deckcraft_model::Presentation, slide: &deckcraft_model::Slide) -> HashMap<ShapeId, (f64, f64)> {
+    fn walk(ctx: &deckcraft_model::resolve::Ctx, shapes: &[Shape], out: &mut HashMap<ShapeId, (f64, f64)>) {
+        for sh in shapes {
+            if matches!(sh.kind, ShapeKind::Picture { .. }) && sh.xfrm.is_none() {
+                let (lp, mp) = deckcraft_model::resolve::parents(ctx, sh);
+                if let Some(x) = lp.and_then(|s| s.xfrm).or_else(|| mp.and_then(|s| s.xfrm)) {
+                    out.insert(sh.id, (x.w, x.h));
+                }
+            } else {
+                walk(ctx, sh.children(), out);
+            }
+        }
+    }
+    let mut out = HashMap::new();
+    if let Some(ctx) = deckcraft_model::resolve::Ctx::for_slide(doc, slide) {
+        walk(&ctx, &slide.shapes, &mut out);
+    }
+    out
+}
+
+/// Whether `shapes` hold a picture, in a group too.
+fn has_picture(shapes: &[Shape]) -> bool {
+    shapes.iter().any(|sh| matches!(sh.kind, ShapeKind::Picture { .. }) || has_picture(sh.children()))
 }
 
 fn compress(s: &mut Session, p: &Value) -> Result<Value> {
@@ -158,6 +194,8 @@ fn compress(s: &mut Session, p: &Value) -> Result<Value> {
     // presentation's default resolution when none is sent (it was 220 ppi).
     let (ppi, named) = match p.get("ppi") {
         None => match s.doc()?.doc.default_image_dpi {
+            // The value Office writes for High fidelity.
+            Some(32_767) => (None, "the presentation's default resolution, High fidelity".to_string()),
             Some(d) => (Some(f64::from(d)), format!("the presentation's default resolution, {d} ppi")),
             None => (None, "PowerPoint's default resolution, High fidelity (the presentation names none)".to_string()),
         },
@@ -180,6 +218,16 @@ fn compress(s: &mut Session, p: &Value) -> Result<Value> {
     if !all && ids.is_empty() {
         return Err(bad("picture.compress", "select a picture, or pass all: true"));
     }
+    if !all {
+        let d = s.doc()?;
+        let picked: Vec<Shape> = ids.iter().filter_map(|id| d.shape(*id).cloned()).collect();
+        if !has_picture(&picked) {
+            return Err(bad(
+                "picture.compress",
+                "the selection holds no picture, so nothing was done; select a picture (or a group holding pictures), or send all: true",
+            ));
+        }
+    }
     let current = s.doc()?.selection.slide;
     s.edit(|doc, _| {
         let want = |id: ShapeId| all || ids.contains(&id);
@@ -188,19 +236,23 @@ fn compress(s: &mut Session, p: &Value) -> Result<Value> {
         let mut count = 0usize;
         let mut changed: Vec<MediaId> = vec![];
         let mut left: Vec<Value> = vec![];
-        // The same picture at the same size and crop compresses once.
-        let mut cache: HashMap<(u32, [u64; 4], u64, u64), Option<(MediaId, [f64; 4], usize)>> = HashMap::new();
+        // The same picture at the same size and crop compresses once (or is left once, for the same reason).
+        let mut cache: HashMap<(u32, [u64; 4], u64, u64), std::result::Result<(MediaId, [f64; 4], usize), &'static str>> = HashMap::new();
         let range: Vec<usize> = if all { (0..doc.slides.len()).collect() } else { vec![current] };
         for i in range {
             let Some(slide) = doc.slides.get(i).cloned() else { continue };
+            let inherited = inherited_sizes(doc, &slide);
             let mut slide = slide.as_ref().clone();
             let mut pics = vec![];
-            pictures_mut(&mut slide.shapes, &want, (1.0, 1.0), &mut pics);
+            pictures_mut(&mut slide.shapes, &want, false, (1.0, 1.0), &mut pics);
             let mut touched = false;
             for (sh, (kx, ky)) in pics {
-                // The size it is shown at: its own, stretched by its groups.
-                let (w, h) = sh.xfrm.map(|x| (x.w * kx, x.h * ky)).unwrap_or((0.0, 0.0));
                 let shape = sh.id;
+                // The size it is shown at: its own (a placeholder's from its layout), stretched by its groups.
+                let Some((w, h)) = sh.xfrm.map(|x| (x.w, x.h)).or_else(|| inherited.get(&shape).copied()).map(|(w, h)| (w * kx, h * ky)) else {
+                    left.push(json!({"slide": i + 1, "shape": shape.0, "why": "its size on the slide could not be found"}));
+                    continue;
+                };
                 let ShapeKind::Picture { fill } = &mut sh.kind else { continue };
                 let PictureFill { media, crop, .. } = fill.clone();
                 let key = (media.0, crop.map(f64::to_bits), w.to_bits(), h.to_bits());
@@ -223,18 +275,18 @@ fn compress(s: &mut Session, p: &Value) -> Result<Value> {
                                 let id = doc
                                     .add_media(&format!("{stem}.{ext}"), pk.content_type, pk.bytes)
                                     .ok_or_else(|| bad("picture.compress", NO_ID_SPACE))?;
-                                Some((id, pk.crop, old))
+                                Ok((id, pk.crop, old))
                             }
-                            Err(why) => {
-                                left.push(json!({"slide": i + 1, "shape": shape.0, "why": why}));
-                                None
-                            }
+                            Err(why) => Err(why),
                         };
                         cache.insert(key, v);
                         v
                     }
                 };
-                if let Some((id, new_crop, _)) = hit {
+                if let Err(why) = hit {
+                    left.push(json!({"slide": i + 1, "shape": shape.0, "why": why}));
+                }
+                if let Ok((id, new_crop, _)) = hit {
                     changed.push(media);
                     fill.media = id;
                     fill.crop = new_crop;
@@ -252,9 +304,13 @@ fn compress(s: &mut Session, p: &Value) -> Result<Value> {
             let used: HashSet<MediaId> = crate::media_refs::presentation_media(doc).into_iter().collect();
             doc.media.retain(|m| !changed.contains(&m.id) || used.contains(&m.id));
         }
-        let mut out = json!({"pictures": count, "resolution": named, "before": before, "after": after});
+        let mut out = json!({"pictures": count, "resolution": named, "deleteCropped": delete_cropped, "bytesBefore": before, "bytesAfter": after});
         if !left.is_empty() {
             out["leftAsTheyWere"] = Value::Array(left);
+        }
+        if after > before {
+            out["note"] =
+                json!("the compressed pictures take more room than before: deleting a cropped area saved a picture again, at more bytes than it had");
         }
         Ok(out)
     })
@@ -420,5 +476,86 @@ mod tests {
         let mut widths: Vec<u32> = doc.media.iter().filter_map(|m| image::load_from_memory(&m.data).ok()).map(|i| i.width()).collect();
         widths.sort();
         assert_eq!(widths, [96, 192]);
+    }
+
+    /// Item 72 review: a picture in a placeholder (no box of its own) is compressed for the box its layout gives it; a selected
+    /// group's pictures are compressed; a selection with no picture is refused; the answer's fields are WordCraft's.
+    #[test]
+    fn placeholders_groups_and_the_answer() {
+        let mut s = Session::with_new();
+        // The title slide's layout gives its title placeholder a box; a picture placed in it takes that box.
+        let (lw, lh) = {
+            let d = &s.doc().unwrap().doc;
+            let slide = d.slides[0].clone();
+            let ctx = deckcraft_model::resolve::Ctx::for_slide(d, &slide).expect("ctx");
+            let title = slide.shapes.iter().find(|sh| sh.ph.is_some()).expect("a placeholder").clone();
+            let x = deckcraft_model::resolve::xfrm(&ctx, &Shape { xfrm: None, ..title });
+            (x.w, x.h)
+        };
+        let ph = s.doc().unwrap().doc.slides[0].shapes.iter().find(|sh| sh.ph.is_some()).unwrap().ph.clone();
+        s.edit(|doc, _| {
+            let media = doc.add_media("big.png", "image/png", png(3000, 3000)).expect("media");
+            let slide = Arc::make_mut(doc.slides.first_mut().ok_or_else(|| bad("test", "no slide"))?);
+            slide.shapes.push(Shape {
+                id: ShapeId(90_001),
+                xfrm: None,
+                ph: ph.clone(),
+                kind: ShapeKind::Picture { fill: PictureFill { media, ..Default::default() } },
+                ..Default::default()
+            });
+            slide.shapes.push(Shape {
+                id: ShapeId(90_002),
+                xfrm: Some(deckcraft_geom::Xfrm::new(0.0, 0.0, 72.0, 72.0)),
+                kind: ShapeKind::Group {
+                    children: vec![Shape {
+                        id: ShapeId(90_003),
+                        xfrm: Some(deckcraft_geom::Xfrm::new(0.0, 0.0, 72.0, 72.0)),
+                        kind: ShapeKind::Picture { fill: PictureFill { media, ..Default::default() } },
+                        ..Default::default()
+                    }],
+                    child: deckcraft_geom::Xfrm::new(0.0, 0.0, 72.0, 72.0),
+                },
+                ..Default::default()
+            });
+            Ok(())
+        })
+        .unwrap();
+        let r = s.execute("picture.compress", &json!({"ids": [90_001], "ppi": 96})).unwrap();
+        assert_eq!((r["pictures"].as_u64(), r["deleteCropped"].as_bool()), (Some(1), Some(true)), "{r}");
+        assert!(r["bytesBefore"].as_u64().unwrap() > r["bytesAfter"].as_u64().unwrap(), "{r}");
+        let need = ((lw / 72.0 * 96.0).ceil()).max((lh / 72.0 * 96.0).ceil()) as u32;
+        let doc = &s.doc().unwrap().doc;
+        let pic = doc.slides[0].shapes.iter().find(|sh| sh.id == ShapeId(90_001)).unwrap();
+        let ShapeKind::Picture { fill } = &pic.kind else { panic!() };
+        let img = image::load_from_memory(&doc.media(fill.media).unwrap().data).unwrap();
+        assert_eq!(img.width().max(img.height()), need, "the placeholder's {lw} × {lh} pt at 96 ppi, not 1 px");
+        // A selected group: its pictures.
+        let r = s.execute("picture.compress", &json!({"ids": [90_002], "ppi": 96})).unwrap();
+        assert_eq!(r["pictures"], 1, "{r}");
+        // A selection with no picture: refused, nothing done.
+        let title = s.doc().unwrap().doc.slides[0].shapes.iter().find(|sh| sh.ph.is_some() && sh.id != ShapeId(90_001)).unwrap().id;
+        let e = s.execute("picture.compress", &json!({"ids": [title.0], "ppi": 96})).unwrap_err().to_string();
+        assert!(e.contains("holds no picture"), "{e}");
+        // High fidelity as Office writes it (32767) is High fidelity, not 32,767 ppi.
+        s.edit(|doc, _| {
+            doc.default_image_dpi = Some(32_767);
+            Ok(())
+        })
+        .unwrap();
+        let r = s.execute("picture.compress", &json!({"all": true})).unwrap();
+        assert_eq!(r["resolution"], "the presentation's default resolution, High fidelity", "{r}");
+    }
+
+    #[test]
+    fn inward_crops_go_outward_stay_and_the_reasons_are_true() {
+        let src = png(400, 400);
+        // Cropped in on the left, out on the top: the left half goes, the space above stays (re-based on the kept part).
+        let pk = pack(&src, [0.5, -0.1, 0.0, 0.0], 72.0, 72.0, None, true).unwrap();
+        let img = image::load_from_memory(&pk.bytes).unwrap();
+        assert_eq!((img.width(), img.height()), (200, 400));
+        assert!((pk.crop[1] + 0.1).abs() < 1e-9 && pk.crop[0] == 0.0, "{:?}", pk.crop);
+        // Cropped, but deleteCropped false at High fidelity: the reason says so.
+        let Err(why) = pack(&src, [0.5, 0.0, 0.0, 0.0], 72.0, 72.0, None, false) else { panic!() };
+        assert!(why.contains("deleteCropped false"), "{why}");
     }
 }
