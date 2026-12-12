@@ -39,8 +39,9 @@ const MAX_DECODE_BYTES: u64 = 512 << 20;
 /// PowerPoint's Compress Pictures resolutions, ppi, with the names its dialog gives them.
 const RESOLUTIONS: [(f64, &str); 4] = [(330.0, "HD"), (220.0, "Print"), (150.0, "Web"), (96.0, "E-mail")];
 
-// AGREED LIMIT (owner, PENDING): JPEG quality 92 — a compressed photo is saved as JPEG at this quality — why: PowerPoint does not
-// say its own — arbitrary by agreement.
+// AGREED LIMIT (owner, 2026-12-12): JPEG quality 92 — a photo Compress Pictures re-saves is a JPEG at this quality — why: PowerPoint
+// does not publish its own; the same 92 as DeckCraft's agreed JPEG exports (item 26, B4), one JPEG quality across the engines
+// (item 72.4) — arbitrary by agreement.
 const JPEG_QUALITY: u8 = 92;
 
 /// Decode `data` within [`MAX_PIXELS`] and [`MAX_DECODE_BYTES`]: the size is read from the header
