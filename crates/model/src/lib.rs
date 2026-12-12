@@ -1139,6 +1139,11 @@ pub struct Presentation {
     /// Unmodelled presentation-level XML kept for round-trip.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub raw_ext: Option<String>,
+    /// WHIQ (item 72): the presentation's default resolution for pictures, ppi (File › Options › Advanced › Image Size and
+    /// Quality, `p14:defaultImageDpi`, kept in `raw_ext` for the save): what Compress Pictures' "Use default resolution"
+    /// compresses to. `None`: the file names none, and PowerPoint's own default applies.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub default_image_dpi: Option<u32>,
     /// WHIQ: the package this presentation was read from, so a save keeps what an edit did not
     /// touch (`source.rs`). Not saved in `.deckcraft` files.
     #[serde(skip)]

@@ -739,6 +739,8 @@ fn import_package(pkg: &Package, on_slide: &mut dyn FnMut(usize, usize) -> bool)
 
     // Sections.
     if let Some(ext) = pres_el.child("extLst") {
+        // WHIQ (item 72): the default resolution for pictures (`p14:defaultImageDpi`); the extension itself is kept below.
+        p.default_image_dpi = ext.find("defaultImageDpi").and_then(|e| e.u32("val")).filter(|v| *v > 0);
         if let Some(sl) = ext.find("sectionLst") {
             for s in sl.children_named("section").take(10_000) {
                 let slides = s

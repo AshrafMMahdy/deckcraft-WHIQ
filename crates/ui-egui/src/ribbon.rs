@@ -3585,29 +3585,37 @@ fn zoom_menu(app: &mut SlideApp, ui: &mut Ui) {
 /// all, delete cropped areas. The choices last for the session.
 fn compress_menu(app: &mut SlideApp, ui: &mut Ui) {
     let id = egui::Id::new("compress_pictures_opts");
-    let (mut ppi, mut only_selected, mut delete_cropped): (u32, bool, bool) = ui.data_mut(|d| d.get_temp(id).unwrap_or((220, true, true)));
+    // 1: High fidelity; 0: Use default resolution (PowerPoint's dialog opens on it).
+    let (mut ppi, mut only_selected, mut delete_cropped): (u32, bool, bool) = ui.data_mut(|d| d.get_temp(id).unwrap_or((0, true, true)));
     ui.label(egui::RichText::new("Compression options").strong());
     ui.checkbox(&mut only_selected, "Apply only to this picture");
     ui.checkbox(&mut delete_cropped, "Delete cropped areas of pictures");
     ui.separator();
     ui.label(egui::RichText::new("Resolution").strong());
     for (v, label) in [
+        (1, "High fidelity: preserves quality of the original picture"),
         (330, "HD (330 ppi): good quality for high-definition displays"),
         (220, "Print (220 ppi): excellent quality on most printers and screens"),
         (150, "Web (150 ppi): good for web pages and projectors"),
         (96, "E-mail (96 ppi): minimise document size for sharing"),
+        (0, "Use default resolution"),
     ] {
         ui.radio_value(&mut ppi, v, label);
     }
     ui.data_mut(|d| d.insert_temp(id, (ppi, only_selected, delete_cropped)));
     ui.separator();
     if ui.button("Compress").clicked() {
-        let p = json!({"ppi": ppi, "deleteCropped": delete_cropped, "all": !only_selected});
+        let mut p = json!({"deleteCropped": delete_cropped, "all": !only_selected});
+        match ppi {
+            0 => {}
+            1 => p["ppi"] = json!("highFidelity"),
+            v => p["ppi"] = json!(v),
+        }
         match app.session.execute("picture.compress", &p) {
             Ok(r) => {
                 let kb = |v: &Value| v.as_u64().unwrap_or(0) / 1024;
                 let msg = match r["pictures"].as_u64().unwrap_or(0) {
-                    0 => "Pictures are already at or below that resolution".to_string(),
+                    0 => format!("No picture was compressed: {}", r["leftAsTheyWere"][0]["why"].as_str().unwrap_or("nothing to do")),
                     n => format!("Compressed {n} picture(s): {} KB → {} KB", kb(&r["before"]), kb(&r["after"])),
                 };
                 app.set_status(msg);

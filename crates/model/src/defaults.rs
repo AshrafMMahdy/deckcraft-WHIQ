@@ -519,6 +519,7 @@ pub fn blank_presentation(size: Size, theme: Theme, title_slide: bool) -> Presen
         kept_parts: vec![],
         guides: vec![],
         raw_ext: None,
+        default_image_dpi: None,
         source: Default::default(),
     };
     if title_slide {

@@ -1804,6 +1804,35 @@ fn compress_pictures_shrinks_the_file_and_keeps_shared_originals() {
     let doc = s.doc().unwrap().doc.clone();
     assert!(doc.media.iter().all(|m| m.data.len() < big.len() / 4));
     assert!(s.execute("picture.compress", &json!({"ppi": 5, "all": true})).is_err());
+    // Item 72: the presentation's default resolution (PowerPoint's p14:defaultImageDpi) is read, and kept on save.
+    let bytes = deckcraft_pptx::export(&s.doc().unwrap().doc).unwrap();
+    let mut zip = zip::ZipArchive::new(std::io::Cursor::new(&bytes)).unwrap();
+    let mut entries: Vec<(String, Vec<u8>)> = vec![];
+    for i in 0..zip.len() {
+        let mut f = zip.by_index(i).unwrap();
+        let mut b = vec![];
+        std::io::Read::read_to_end(&mut f, &mut b).unwrap();
+        if f.name() == "ppt/presentation.xml" {
+            let x = String::from_utf8(b).unwrap();
+            let ext = r#"<p:extLst><p:ext uri="{29A3DB3C-6A3B-4C6C-8B57-6B3B0E7B4F2D}"><p14:defaultImageDpi xmlns:p14="http://schemas.microsoft.com/office/powerpoint/2010/main" val="150"/></p:ext></p:extLst>"#;
+            let x = match x.find("<p:extLst>") {
+                Some(at) => format!("{}{}{}", &x[..at], &ext[..ext.len() - "</p:extLst>".len()], &x[at + "<p:extLst>".len()..]),
+                None => x.replace("</p:presentation>", &format!("{ext}</p:presentation>")),
+            };
+            b = x.into_bytes();
+        }
+        entries.push((f.name().to_string(), b));
+    }
+    let mut out = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    for (n, b) in &entries {
+        out.start_file(n.as_str(), zip::write::SimpleFileOptions::default()).unwrap();
+        std::io::Write::write_all(&mut out, b).unwrap();
+    }
+    let with_dpi = out.finish().unwrap().into_inner();
+    let p = deckcraft_pptx::import(&with_dpi).unwrap();
+    assert_eq!(p.default_image_dpi, Some(150));
+    let again = deckcraft_pptx::export(&p).unwrap();
+    assert_eq!(deckcraft_pptx::import(&again).unwrap().default_image_dpi, Some(150), "kept on save");
 }
 
 /// #203: SmartArt we can't draw kept its XML but lost its diagram parts on save.

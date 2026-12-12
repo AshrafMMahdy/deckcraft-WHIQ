@@ -915,3 +915,12 @@ of a macro-enabled deck named .pptx, which a .pptx cannot hold (below).
   drawn from the deck's own definition of it, found by PowerPoint's GUID too (a style chosen by name was drawn with our
   approximation while the deck defined it). Reused slides bring the source deck's table style definitions. DeckCraft's own
   drawing of a style the deck does not define is unchanged (approximate). Tests: `every_style_is_powerpoints_own`, `a_table_style_is_named_as_powerpoint_names_it`.
+
+## Item 72 (2026-12-12): Compress Pictures takes PowerPoint's resolutions
+
+`picture.compress` took any ppi from 36 to 1200 and defaulted to 220. It now takes PowerPoint's: 330 (HD), 220 (Print), 150
+(Web), 96 (E-mail) or "highFidelity" (the pixels kept, cropped areas still deleted when asked); left out, the presentation's
+default resolution (`p14:defaultImageDpi`, read and kept), else PowerPoint's own default, High fidelity. A picture in a group is
+compressed for the size the group shows it at (its own size was used). Each picture left as it was is listed with the reason
+(they were left without a word). The desktop dialog has PowerPoint's High fidelity and Use default resolution. The decode limits
+(64 million pixels, 512 MiB) are marked as agreed.

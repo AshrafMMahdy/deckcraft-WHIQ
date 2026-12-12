@@ -17,7 +17,7 @@ pub fn specs() -> Vec<CommandSpec> {
         "Compress Pictures",
         ["Picture Format", "Adjust"],
         None,
-        "{ppi?: 330|220|150|96 (default 220), deleteCropped?: bool (default true), all?: bool (every picture in the presentation; default the selected pictures), ids?} → {pictures, before, after}",
+        "{ppi?: 330|220|150|96|\"highFidelity\" (PowerPoint's HD, Print, Web, E-mail; highFidelity keeps the pixels; left out: the presentation's default resolution, PowerPoint's High fidelity when it names none), deleteCropped?: bool (default true), all?: bool (every picture in the presentation; default the selected pictures), ids?} → {pictures, resolution, before, after, leftAsTheyWere?}",
         has_doc,
         compress
     )]
@@ -35,11 +35,18 @@ fn real_crop(c: &[f64; 4]) -> bool {
     c.iter().all(|v| (0.0..1.0).contains(v)) && c.iter().any(|v| *v > 0.0) && c[0] + c[2] < 1.0 && c[1] + c[3] < 1.0
 }
 
-/// Largest picture decoded for compression, in pixels (a 61 MP camera frame fits); bigger ones
-/// are left as they are.
+// AGREED LIMIT (owner, 2026-11-28): 64 million pixels and 512 MiB — the largest picture Compress Pictures decodes, and the memory
+// the decoder may take for it (a 61 MP camera frame fits) — a larger one is left as it is, and the answer says so — why: item 26
+// rule 5, "Timers, memory, and safety - agreed" — necessary because a picture is decoded into memory.
 const MAX_PIXELS: u64 = 64_000_000;
-/// Most memory the decoder may allocate for one picture.
 const MAX_DECODE_BYTES: u64 = 512 << 20;
+
+/// PowerPoint's Compress Pictures resolutions, ppi, with the names its dialog gives them.
+const RESOLUTIONS: [(f64, &str); 4] = [(330.0, "HD"), (220.0, "Print"), (150.0, "Web"), (96.0, "E-mail")];
+
+// AGREED LIMIT (owner, PENDING): JPEG quality 92 — a compressed photo is saved as JPEG at this quality — why: PowerPoint does not
+// say its own — arbitrary by agreement.
+const JPEG_QUALITY: u8 = 92;
 
 /// Decode `data` within [`MAX_PIXELS`] and [`MAX_DECODE_BYTES`]: the size is read from the header
 /// first, so a picture claiming to be huge is never decoded.
@@ -57,18 +64,24 @@ fn decode(data: &[u8], format: image::ImageFormat) -> Option<image::DynamicImage
     reader.decode().ok()
 }
 
-/// Compress `data` for a picture shown `w_pt` × `h_pt` with `crop`, at `ppi`. `None` when the
-/// format isn't a raster we re-encode (SVG, EMF, GIF…) or nothing would get smaller.
-fn pack(data: &[u8], crop: [f64; 4], w_pt: f64, h_pt: f64, ppi: f64, delete_cropped: bool) -> Option<Packed> {
+/// Compress `data` for a picture shown `w_pt` × `h_pt` with `crop`, at `ppi` (`None`: High fidelity, the pixels kept). `Err`
+/// says why it is left as it is: a format not re-encoded (SVG, EMF, GIF…), too large to decode, or nothing would get smaller.
+fn pack(data: &[u8], crop: [f64; 4], w_pt: f64, h_pt: f64, ppi: Option<f64>, delete_cropped: bool) -> std::result::Result<Packed, &'static str> {
     use image::ImageFormat as F;
-    let format = image::guess_format(data).ok()?;
+    let unread = "its picture data could not be read";
+    let format = image::guess_format(data).map_err(|_| "not a picture format that is compressed (a metafile or vector picture)")?;
     if !matches!(format, F::Png | F::Jpeg | F::Bmp | F::Tiff | F::WebP) {
-        return None;
+        return Err("not a picture format that is compressed (a metafile, vector or GIF picture)");
     }
-    let mut img = decode(data, format)?;
+    if let Ok((w, h)) = image::ImageReader::with_format(std::io::Cursor::new(data), format).into_dimensions()
+        && u64::from(w) * u64::from(h) > MAX_PIXELS
+    {
+        return Err("larger than 64 million pixels, which is more than a picture is decoded at");
+    }
+    let mut img = decode(data, format).ok_or(unread)?;
     let (iw, ih) = (img.width() as f64, img.height() as f64);
     if iw < 1.0 || ih < 1.0 {
-        return None;
+        return Err(unread);
     }
     let cut = delete_cropped && real_crop(&crop);
     let mut new_crop = crop;
@@ -83,58 +96,82 @@ fn pack(data: &[u8], crop: [f64; 4], w_pt: f64, h_pt: f64, ppi: f64, delete_crop
         new_crop = [0.0; 4];
         (fx, fy) = (1.0, 1.0);
     } else if !crop.iter().all(|v| v.is_finite()) {
-        return None;
+        return Err(unread);
     }
     // Pixels needed for the whole (possibly still cropped) image at `ppi`.
-    let need_w = (w_pt.abs() / 72.0 * ppi / fx).ceil().max(1.0);
-    let need_h = (h_pt.abs() / 72.0 * ppi / fy).ceil().max(1.0);
-    let k = (need_w / img.width() as f64).max(need_h / img.height() as f64);
-    let resized = k < 1.0;
-    if resized {
-        let w = ((img.width() as f64 * k).round() as u32).max(1);
-        let h = ((img.height() as f64 * k).round() as u32).max(1);
-        img = img.resize_exact(w, h, image::imageops::FilterType::Lanczos3);
+    let mut resized = false;
+    if let Some(ppi) = ppi {
+        let need_w = (w_pt.abs() / 72.0 * ppi / fx).ceil().max(1.0);
+        let need_h = (h_pt.abs() / 72.0 * ppi / fy).ceil().max(1.0);
+        let k = (need_w / img.width() as f64).max(need_h / img.height() as f64);
+        resized = k < 1.0;
+        if resized {
+            let w = ((img.width() as f64 * k).round() as u32).max(1);
+            let h = ((img.height() as f64 * k).round() as u32).max(1);
+            img = img.resize_exact(w, h, image::imageops::FilterType::Lanczos3);
+        }
     }
     if !resized && !cut {
-        return None;
+        return Err(if ppi.is_some() {
+            "already at or under that resolution for the size it is shown at"
+        } else {
+            "nothing to do at High fidelity: nothing is cropped away"
+        });
     }
     let alpha = img.color().has_alpha() && img.to_rgba8().pixels().any(|p| p.0[3] < 255);
     let mut out = std::io::Cursor::new(Vec::new());
     let content_type = if format == F::Jpeg && !alpha {
         let rgb = img.to_rgb8();
-        image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 85).encode_image(&rgb).ok()?;
+        image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, JPEG_QUALITY).encode_image(&rgb).map_err(|_| "it could not be saved again")?;
         "image/jpeg"
     } else {
-        img.write_to(&mut out, F::Png).ok()?;
+        img.write_to(&mut out, F::Png).map_err(|_| "it could not be saved again")?;
         "image/png"
     };
     let bytes = out.into_inner();
     // Never make a picture bigger just to resample it; deleting a crop is worth it regardless.
     if bytes.len() >= data.len() && !cut {
-        return None;
+        return Err("it would not get smaller");
     }
-    Some(Packed { bytes, content_type, crop: new_crop })
+    Ok(Packed { bytes, content_type, crop: new_crop })
 }
 
-/// Picture shapes in `shapes` (groups included) that `want` accepts.
-fn pictures_mut<'a>(shapes: &'a mut [Shape], want: &dyn Fn(ShapeId) -> bool, out: &mut Vec<&'a mut Shape>, depth: usize) {
-    if depth > 64 {
-        return;
-    }
+/// Picture shapes in `shapes` (groups included) that `want` accepts, each with the scale its groups show it at (across, down):
+/// a group stretches its child space over its own box.
+fn pictures_mut<'a>(shapes: &'a mut [Shape], want: &dyn Fn(ShapeId) -> bool, k: (f64, f64), out: &mut Vec<(&'a mut Shape, (f64, f64))>) {
     for sh in shapes {
         if matches!(sh.kind, ShapeKind::Picture { .. }) && want(sh.id) {
-            out.push(sh);
-        } else if let Some(ch) = sh.children_mut() {
-            pictures_mut(ch, want, out, depth + 1);
+            out.push((sh, k));
+        } else if let ShapeKind::Group { child, .. } = &sh.kind {
+            let (gw, gh) = sh.xfrm.map(|x| (x.w, x.h)).unwrap_or((child.w, child.h));
+            let sx = if child.w.abs() > 1e-9 { gw / child.w } else { 1.0 };
+            let sy = if child.h.abs() > 1e-9 { gh / child.h } else { 1.0 };
+            if let Some(ch) = sh.children_mut() {
+                pictures_mut(ch, want, (k.0 * sx, k.1 * sy), out);
+            }
         }
     }
 }
 
 fn compress(s: &mut Session, p: &Value) -> Result<Value> {
-    let ppi = f64_param(p, "ppi").unwrap_or(220.0);
-    if !ppi.is_finite() || !(36.0..=1200.0).contains(&ppi) {
-        return Err(bad("picture.compress", "`ppi` must be between 36 and 1200 (PowerPoint offers 330, 220, 150 and 96)"));
-    }
+    // WHIQ (item 72): PowerPoint's resolutions only (any number from 36 to 1200 was taken), High fidelity, and the
+    // presentation's default resolution when none is sent (it was 220 ppi).
+    let (ppi, named) = match p.get("ppi") {
+        None => match s.doc()?.doc.default_image_dpi {
+            Some(d) => (Some(f64::from(d)), format!("the presentation's default resolution, {d} ppi")),
+            None => (None, "PowerPoint's default resolution, High fidelity (the presentation names none)".to_string()),
+        },
+        Some(Value::String(t)) if t == "highFidelity" => (None, "High fidelity".to_string()),
+        Some(x) => match x.as_f64().and_then(|n| RESOLUTIONS.iter().find(|(r, _)| *r == n)) {
+            Some((r, name)) => (Some(*r), format!("{name}, {r} ppi")),
+            None => {
+                return Err(bad(
+                    "picture.compress",
+                    &format!("`ppi` is one of PowerPoint's resolutions, 330 (HD), 220 (Print), 150 (Web), 96 (E-mail), or \"highFidelity\" (or left out for the presentation's default); it was sent as {x}, so nothing was done"),
+                ));
+            }
+        },
+    };
     let delete_cropped = bool_or(p, "deleteCropped", true);
     let all = bool_or(p, "all", false);
     let ids: HashSet<ShapeId> = if all { HashSet::new() } else { targets(s, p)?.into_iter().collect() };
@@ -148,6 +185,7 @@ fn compress(s: &mut Session, p: &Value) -> Result<Value> {
         let mut after = 0usize;
         let mut count = 0usize;
         let mut changed: Vec<MediaId> = vec![];
+        let mut left: Vec<Value> = vec![];
         // The same picture at the same size and crop compresses once.
         let mut cache: HashMap<(u32, [u64; 4], u64, u64), Option<(MediaId, [f64; 4], usize)>> = HashMap::new();
         let range: Vec<usize> = if all { (0..doc.slides.len()).collect() } else { vec![current] };
@@ -155,22 +193,27 @@ fn compress(s: &mut Session, p: &Value) -> Result<Value> {
             let Some(slide) = doc.slides.get(i).cloned() else { continue };
             let mut slide = slide.as_ref().clone();
             let mut pics = vec![];
-            pictures_mut(&mut slide.shapes, &want, &mut pics, 0);
+            pictures_mut(&mut slide.shapes, &want, (1.0, 1.0), &mut pics);
             let mut touched = false;
-            for sh in pics {
-                let (w, h) = sh.xfrm.map(|x| (x.w, x.h)).unwrap_or((0.0, 0.0));
+            for (sh, (kx, ky)) in pics {
+                // The size it is shown at: its own, stretched by its groups.
+                let (w, h) = sh.xfrm.map(|x| (x.w * kx, x.h * ky)).unwrap_or((0.0, 0.0));
+                let shape = sh.id;
                 let ShapeKind::Picture { fill } = &mut sh.kind else { continue };
                 let PictureFill { media, crop, .. } = fill.clone();
                 let key = (media.0, crop.map(f64::to_bits), w.to_bits(), h.to_bits());
                 let hit = match cache.get(&key) {
                     Some(v) => *v,
                     None => {
-                        let packed = doc.media(media).filter(|m| !m.data.is_empty()).and_then(|m| {
-                            let old = m.data.len();
-                            pack(&m.data, crop, w, h, ppi, delete_cropped).map(|pk| (pk, old, m.name.clone()))
-                        });
+                        let packed = match doc.media(media).filter(|m| !m.data.is_empty()) {
+                            Some(m) => {
+                                let old = m.data.len();
+                                pack(&m.data, crop, w, h, ppi, delete_cropped).map(|pk| (pk, old, m.name.clone()))
+                            }
+                            None => Err("its picture data is missing"),
+                        };
                         let v = match packed {
-                            Some((pk, old, name)) => {
+                            Ok((pk, old, name)) => {
                                 before += old;
                                 after += pk.bytes.len();
                                 let stem = std::path::Path::new(&name).file_stem().map(|x| x.to_string_lossy().to_string()).unwrap_or(name);
@@ -180,7 +223,10 @@ fn compress(s: &mut Session, p: &Value) -> Result<Value> {
                                     .ok_or_else(|| bad("picture.compress", NO_ID_SPACE))?;
                                 Some((id, pk.crop, old))
                             }
-                            None => None,
+                            Err(why) => {
+                                left.push(json!({"slide": i + 1, "shape": shape.0, "why": why}));
+                                None
+                            }
                         };
                         cache.insert(key, v);
                         v
@@ -204,7 +250,11 @@ fn compress(s: &mut Session, p: &Value) -> Result<Value> {
             let used: HashSet<MediaId> = crate::media_refs::presentation_media(doc).into_iter().collect();
             doc.media.retain(|m| !changed.contains(&m.id) || used.contains(&m.id));
         }
-        Ok(json!({"pictures": count, "before": before, "after": after, "ppi": ppi}))
+        let mut out = json!({"pictures": count, "resolution": named, "before": before, "after": after});
+        if !left.is_empty() {
+            out["leftAsTheyWere"] = Value::Array(left);
+        }
+        Ok(out)
     })
 }
 
@@ -222,26 +272,26 @@ mod tests {
     #[test]
     fn pack_downsamples_to_the_shown_size() {
         // 2000 px shown at 1 inch: 150 ppi needs 150 px.
-        let pk = pack(&png(2000, 1000), [0.0; 4], 72.0, 36.0, 150.0, true).unwrap();
+        let pk = pack(&png(2000, 1000), [0.0; 4], 72.0, 36.0, Some(150.0), true).unwrap();
         let img = image::load_from_memory(&pk.bytes).unwrap();
         assert_eq!((img.width(), img.height()), (150, 75));
         assert_eq!(pk.content_type, "image/png");
         // Already small enough: nothing to do.
-        assert!(pack(&png(100, 50), [0.0; 4], 72.0, 36.0, 150.0, true).is_none());
+        assert!(pack(&png(100, 50), [0.0; 4], 72.0, 36.0, Some(150.0), true).is_err());
         // Not a raster we re-encode.
-        assert!(pack(b"<svg xmlns='http://www.w3.org/2000/svg'/>", [0.0; 4], 72.0, 72.0, 150.0, true).is_none());
+        assert!(pack(b"<svg xmlns='http://www.w3.org/2000/svg'/>", [0.0; 4], 72.0, 72.0, Some(150.0), true).is_err());
     }
 
     #[test]
     fn pack_deletes_cropped_areas_or_keeps_them() {
         let src = png(400, 400);
         // Left half cropped away, shown 2 in wide at 100 ppi → 200 px of the visible half.
-        let pk = pack(&src, [0.5, 0.0, 0.0, 0.0], 144.0, 288.0, 100.0, true).unwrap();
+        let pk = pack(&src, [0.5, 0.0, 0.0, 0.0], 144.0, 288.0, Some(100.0), true).unwrap();
         assert_eq!(pk.crop, [0.0; 4]);
         let img = image::load_from_memory(&pk.bytes).unwrap();
         assert_eq!((img.width(), img.height()), (200, 400));
         // Keeping the crop: the whole image stays, scaled so the visible half has its pixels.
-        let pk = pack(&src, [0.5, 0.0, 0.0, 0.0], 72.0, 72.0, 100.0, false).unwrap();
+        let pk = pack(&src, [0.5, 0.0, 0.0, 0.0], 72.0, 72.0, Some(100.0), false).unwrap();
         assert_eq!(pk.crop, [0.5, 0.0, 0.0, 0.0]);
         let img = image::load_from_memory(&pk.bytes).unwrap();
         assert_eq!(img.width(), 200);
@@ -284,7 +334,7 @@ mod tests {
             Some((9_000, 8_000))
         );
         assert!(decode(&data, image::ImageFormat::Png).is_none());
-        assert!(pack(&data, [0.0; 4], 72.0, 72.0, 96.0, true).is_none());
+        assert!(pack(&data, [0.0; 4], 72.0, 72.0, Some(96.0), true).is_err());
     }
 
     /// Compressing a picture whose media is also another picture's artistic-effect original must
@@ -321,5 +371,52 @@ mod tests {
         }
         assert!(doc.media.iter().any(|m| m.data.as_slice() == big.as_slice()), "the artistic original was deleted");
         assert!(!doc.media.iter().any(|m| m.data.as_slice() == processed.as_slice()), "the replaced processed picture is dropped");
+    }
+
+    /// Item 72: PowerPoint's resolutions only; left out, the presentation's default resolution, else PowerPoint's High fidelity;
+    /// a picture in a scaled group is compressed for the size it is shown at; each picture left as it was is named with why.
+    #[test]
+    fn powerpoints_resolutions_and_the_size_shown() {
+        let mut s = Session::with_new();
+        s.edit(|doc, _| {
+            let media = doc.add_media("big.png", "image/png", png(1440, 720)).expect("media");
+            let slide = Arc::make_mut(doc.slides.first_mut().ok_or_else(|| bad("test", "no slide"))?);
+            let pic = |id, x| Shape {
+                id: ShapeId(id),
+                xfrm: Some(deckcraft_geom::Xfrm::new(x, 0.0, 144.0, 72.0)),
+                kind: ShapeKind::Picture { fill: PictureFill { media, ..Default::default() } },
+                ..Default::default()
+            };
+            slide.shapes.push(pic(80_001, 0.0));
+            // A group showing its child space at half size: the picture inside is shown 72 pt wide.
+            slide.shapes.push(Shape {
+                id: ShapeId(80_002),
+                xfrm: Some(deckcraft_geom::Xfrm::new(200.0, 0.0, 144.0, 72.0)),
+                kind: ShapeKind::Group { children: vec![pic(80_003, 0.0)], child: deckcraft_geom::Xfrm::new(0.0, 0.0, 288.0, 144.0) },
+                ..Default::default()
+            });
+            Ok(())
+        })
+        .unwrap();
+        // Nothing sent and no default in the file: High fidelity, nothing cropped, so each is left, with the reason.
+        let r = s.execute("picture.compress", &json!({"all": true})).unwrap();
+        assert_eq!(r["pictures"], 0, "{r}");
+        assert!(r["resolution"].as_str().unwrap().contains("High fidelity"), "{r}");
+        assert!(r["leftAsTheyWere"][0]["why"].as_str().unwrap().contains("High fidelity"), "{r}");
+        // A resolution PowerPoint does not offer is refused.
+        let e = s.execute("picture.compress", &json!({"all": true, "ppi": 200})).unwrap_err().to_string();
+        assert!(e.contains("330 (HD), 220 (Print), 150 (Web), 96 (E-mail)"), "{e}");
+        // The presentation's default: 96 ppi. 144 pt (2 in) needs 192 px; the grouped one, shown 1 in, 96 px.
+        s.edit(|doc, _| {
+            doc.default_image_dpi = Some(96);
+            Ok(())
+        })
+        .unwrap();
+        let r = s.execute("picture.compress", &json!({"all": true})).unwrap();
+        assert_eq!((r["pictures"].as_u64(), r["resolution"].as_str()), (Some(2), Some("the presentation's default resolution, 96 ppi")), "{r}");
+        let doc = &s.doc().unwrap().doc;
+        let mut widths: Vec<u32> = doc.media.iter().filter_map(|m| image::load_from_memory(&m.data).ok()).map(|i| i.width()).collect();
+        widths.sort();
+        assert_eq!(widths, [96, 192]);
     }
 }
