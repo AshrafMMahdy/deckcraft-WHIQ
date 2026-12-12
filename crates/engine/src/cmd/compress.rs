@@ -167,7 +167,9 @@ fn compress(s: &mut Session, p: &Value) -> Result<Value> {
             None => {
                 return Err(bad(
                     "picture.compress",
-                    &format!("`ppi` is one of PowerPoint's resolutions, 330 (HD), 220 (Print), 150 (Web), 96 (E-mail), or \"highFidelity\" (or left out for the presentation's default); it was sent as {x}, so nothing was done"),
+                    &format!(
+                        "`ppi` is one of PowerPoint's resolutions, 330 (HD), 220 (Print), 150 (Web), 96 (E-mail), or \"highFidelity\" (or left out for the presentation's default); it was sent as {x}, so nothing was done"
+                    ),
                 ));
             }
         },
