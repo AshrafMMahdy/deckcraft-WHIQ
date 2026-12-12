@@ -386,8 +386,16 @@ fn named_style(doc: &deckcraft_model::Presentation, asked: &str) -> Result<Strin
     if ours.iter().any(|(o, _)| *o == id) {
         return Ok(id);
     }
-    let mut names: Vec<String> = ours.into_iter().map(|(_, n)| n).collect();
-    names.extend(doc.table_styles.iter().filter(|d| !d.name.is_empty()).map(|d| d.name.clone()));
+    // A GUID a table in the deck already has (one of PowerPoint's other built-ins, which PowerPoint draws itself)
+    fn used(shapes: &[deckcraft_model::Shape], g: &str) -> bool {
+        shapes.iter().any(|sh| matches!(&sh.kind, deckcraft_model::ShapeKind::Table(t) if t.style.eq_ignore_ascii_case(g)) || used(sh.children(), g))
+    }
+    if asked.starts_with('{') && doc.slides.iter().any(|sl| used(&sl.shapes, asked)) {
+        return Ok(asked.to_ascii_uppercase());
+    }
+    // (quoted: two of PowerPoint's names hold a comma)
+    let mut names: Vec<String> = ours.into_iter().map(|(_, n)| format!("\"{n}\"")).collect();
+    names.extend(doc.table_styles.iter().filter(|d| !d.name.is_empty()).map(|d| format!("\"{}\"", d.name)));
     Err(bad("table.style", format!("no table style `{asked}`, so nothing was done; the table styles are: {}", names.join(", "))))
 }
 

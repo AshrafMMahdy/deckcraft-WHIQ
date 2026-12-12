@@ -3737,6 +3737,30 @@ fn a_table_style_is_named_as_powerpoint_names_it() {
     s.execute("table.style", &json!({"id": id, "style": "dark1-tx1"})).unwrap();
     let before = table_of(&s, deckcraft_model::ShapeId(id.as_u64().unwrap() as u32)).style;
     let e = s.execute("table.style", &json!({"id": id, "style": "Grid Table 4 Accent 1"})).unwrap_err().to_string();
-    assert!(e.contains("no table style `Grid Table 4 Accent 1`") && e.contains("Medium Style 2 - Accent 1"), "{e}");
+    assert!(e.contains("no table style `Grid Table 4 Accent 1`") && e.contains("\"No Style, Table Grid\""), "{e}");
     assert_eq!(table_of(&s, deckcraft_model::ShapeId(id.as_u64().unwrap() as u32)).style, before, "nothing changed");
+}
+
+/// WHIQ item 71 (review): a style chosen by name is drawn from the deck's own definition of that PowerPoint style, as the same
+/// style already in the deck is.
+#[test]
+fn a_style_by_name_finds_the_decks_definition() {
+    let mut s = session();
+    let id = s.execute("insert.table", &json!({"rows": 2, "cols": 2, "rect": [100.0, 100.0, 400.0, 120.0]})).unwrap()["id"].clone();
+    {
+        let d = s.doc_mut().unwrap();
+        let doc = std::sync::Arc::make_mut(&mut d.doc);
+        doc.table_styles.push(deckcraft_model::table::TableStyleDef {
+            id: "{5C22544A-7EE6-4342-B048-85BDC9FD1C3A}".into(),
+            name: "Medium Style 2 - Accent 1".into(),
+            parts: vec![],
+            background: None,
+            raw: String::new(),
+        });
+    }
+    s.execute("table.style", &json!({"id": id, "style": "Medium Style 2 - Accent 1"})).unwrap();
+    let doc = &s.doc().unwrap().doc;
+    let t = table_of(&s, deckcraft_model::ShapeId(id.as_u64().unwrap() as u32));
+    let def = deckcraft_model::table::table_style_def(&doc.table_styles, &t.style).expect("found by PowerPoint's GUID");
+    assert_eq!(def.name, "Medium Style 2 - Accent 1");
 }

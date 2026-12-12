@@ -156,6 +156,17 @@ fn reuse(s: &mut Session, p: &Value) -> Result<Value> {
                     matching_layout(doc, &lname, kind)
                 }
             };
+            // WHIQ (item 71): the table styles its tables use that the source deck defines come with them (the tables kept a style
+            // id the deck could not draw, and looked different after a save and reopen)
+            let mut styles = vec![];
+            table_styles_used(&sl.shapes, &mut styles);
+            for st in styles {
+                if deckcraft_model::table::table_style_def(&doc.table_styles, &st).is_none()
+                    && let Some(d) = deckcraft_model::table::table_style_def(&src.table_styles, &st)
+                {
+                    doc.table_styles.push(d.clone());
+                }
+            }
             new_ids.push(sl.id);
             doc.slides.insert((at + k).min(doc.slides.len()), Arc::new(sl));
         }
@@ -165,6 +176,18 @@ fn reuse(s: &mut Session, p: &Value) -> Result<Value> {
         sel.text = None;
         Ok(json!({"slides": new_ids.len(), "ids": new_ids, "from": name, "keepFormatting": keep}))
     })
+}
+
+/// The table styles of the tables in `shapes` (groups included: as deep as the readers build them).
+fn table_styles_used(shapes: &[deckcraft_model::Shape], out: &mut Vec<String>) {
+    for sh in shapes {
+        if let ShapeKind::Table(t) = &sh.kind
+            && !out.contains(&t.style)
+        {
+            out.push(t.style.clone());
+        }
+        table_styles_used(sh.children(), out);
+    }
 }
 
 /// Copy the source media `used` into `doc` under fresh ids, once each (identical bytes already in

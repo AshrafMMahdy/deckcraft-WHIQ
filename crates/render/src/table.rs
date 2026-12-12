@@ -140,7 +140,7 @@ fn border_look(ctx: &Ctx, b: &TableBorder) -> (Rgba, f64) {
 }
 
 pub fn look(ctx: &Ctx, t: &Table, r: usize, c: usize) -> CellLook {
-    if let Some(def) = ctx.pres.table_styles.iter().find(|d| d.id.eq_ignore_ascii_case(&t.style)) {
+    if let Some(def) = deckcraft_model::table::table_style_def(&ctx.pres.table_styles, &t.style) {
         return look_def(ctx, def, t, r, c);
     }
     let a = accent(ctx, &t.style);
@@ -334,11 +334,7 @@ pub fn draw(
     let rects = cell_rects(t, &row_heights(rctx, t, fields));
     let covered = rects.iter().map(|(_, _, r)| *r).reduce(|a, b| a.union(b));
     // Table backgrounds behind every cell: a file-defined style's, then the table's own fill.
-    let style_bg = rctx
-        .pres
-        .table_styles
-        .iter()
-        .find(|d| d.id.eq_ignore_ascii_case(&t.style))
+    let style_bg = deckcraft_model::table::table_style_def(&rctx.pres.table_styles, &t.style)
         .and_then(|d| d.background.as_ref())
         .and_then(|b| style_fill(rctx, b));
     let own_bg = t.background.clone().map(|f| (f, None));

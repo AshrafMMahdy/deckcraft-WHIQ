@@ -911,5 +911,7 @@ of a macro-enabled deck named .pptx, which a .pptx cannot hold (below).
   name. Before, 34 of them went in as custom styles ("DeckCraft Medium Style 2 - Accent 2") with GUIDs and a look of our own;
   Medium Style 2 - Accent 2's GUID was mistyped, so a PowerPoint file in that style was not recognised. `table.style` takes
   PowerPoint's name, our id, PowerPoint's GUID or a style the deck defines, and refuses anything else naming the styles there are
-  (it stored any text and saved it as Medium Style 2 - Accent 1). DeckCraft's own drawing of the styles is unchanged
-  (approximate). Tests: `every_style_is_powerpoints_own`, `a_table_style_is_named_as_powerpoint_names_it`.
+  (it stored any text and saved it as Medium Style 2 - Accent 1), and takes a GUID a table in the deck already has. A style is
+  drawn from the deck's own definition of it, found by PowerPoint's GUID too (a style chosen by name was drawn with our
+  approximation while the deck defined it). Reused slides bring the source deck's table style definitions. DeckCraft's own
+  drawing of a style the deck does not define is unchanged (approximate). Tests: `every_style_is_powerpoints_own`, `a_table_style_is_named_as_powerpoint_names_it`.
