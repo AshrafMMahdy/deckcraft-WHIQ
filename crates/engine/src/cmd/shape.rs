@@ -453,7 +453,7 @@ fn size_position(s: &mut Session, p: &Value) -> Result<Value> {
         let taller: Vec<String> = drawn
             .keys()
             .filter_map(|id| st.shape(*id).map(|sh| (id, xfrm_of(&st.doc, &st.selection, sh).h)))
-            .filter(|(_, h)| *h > asked + 0.5)
+            .filter(|(_, h)| *h > asked + 0.01)
             .map(|(id, h)| {
                 format!("table {id} is {:.1} pt tall, not {asked}: its rows' text needs that (a smaller font or fewer rows make it shorter)", h)
             })

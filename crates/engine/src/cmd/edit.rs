@@ -412,7 +412,7 @@ fn paste_table(s: &mut Session, found: super::html_table::Found, cmd: &str) -> R
     if found.tables > 1 {
         notes.push(format!("the copy holds {} tables; the first was pasted (save the one you want on its own to paste it)", found.tables));
     }
-    if h > size.height + 0.5 || w > size.width + 0.5 {
+    if h > size.height + 0.01 || w > size.width + 0.01 {
         notes.push(format!(
             "the table is {} × {} pt and the slide {} × {} pt, so it runs off the slide: a smaller font (format.size) and then the table's height (shape.sizePosition {{h}}, its rows scale down to their text), fewer rows, or the rows split over more slides make it fit",
             r1(w),
