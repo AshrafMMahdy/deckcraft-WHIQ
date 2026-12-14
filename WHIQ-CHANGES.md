@@ -965,4 +965,6 @@ Review fixes (blind review, item 68):
   The MCP answer carries the engine's note (it was rebuilt without it).
 - Distribute Rows shares the height the rows are drawn at (it shared their stored heights).
 - A smaller font leaves a table's rows as they are, as in PowerPoint; the table is made shorter by its height.
+- (review) A table given a width, a height or a scale whose text needs more height says so, and that it runs off the slide when it
+  does; Distribute Rows names the rows whose text keeps them taller than the shared height.
 - A save over an existing file says the rename once: `previous_files_renamed` and one `notice` (a warning said it a third time).
