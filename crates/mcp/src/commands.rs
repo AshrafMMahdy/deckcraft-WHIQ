@@ -376,23 +376,28 @@ fn size_position(b: &mut dyn Backend, p: &Value) -> Result<Value, String> {
     let is_picture = |sh: &Value| sh.get("kind").and_then(Value::as_str) == Some("picture");
     let pictures: Vec<u64> = before.iter().filter(|(_, sh)| is_picture(sh)).map(|(i, _)| *i).collect();
     let others: Vec<u64> = before.iter().filter(|(_, sh)| !is_picture(sh)).map(|(i, _)| *i).collect();
+    // WHIQ (item 78): the engine's note is carried (a table as tall as its text needs, not as asked) — the answer was rebuilt
+    // without it
+    let note_of = |v: &Value| v.get("note").and_then(Value::as_str).map(str::to_string);
+    let mut engine_notes: Vec<String> = Vec::new();
     if lock.is_some() || pictures.is_empty() {
-        exec(b, "shape.sizePosition", p.clone())?;
+        engine_notes.extend(note_of(&exec(b, "shape.sizePosition", p.clone())?));
     } else {
         // pictures with the ratio locked, any other shape as asked
         let base = without(p, &["id", "ids", "lockAspect"]);
-        whole(b, |b| {
+        let got = whole(b, |b| {
             let mut q = base.clone();
             q["ids"] = json!(pictures);
             q["lockAspect"] = json!(true);
-            exec(b, "shape.sizePosition", q)?;
+            let mut got: Vec<String> = note_of(&exec(b, "shape.sizePosition", q)?).into_iter().collect();
             if !others.is_empty() {
                 let mut q = base.clone();
                 q["ids"] = json!(others);
-                exec(b, "shape.sizePosition", q)?;
+                got.extend(note_of(&exec(b, "shape.sizePosition", q)?));
             }
-            Ok(Value::Null)
+            Ok(json!(got))
         })?;
+        engine_notes.extend(got.as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_string));
     }
     let unlock = lock == Some(false);
     let mut notes = Vec::new();
@@ -402,11 +407,17 @@ fn size_position(b: &mut dyn Backend, p: &Value) -> Result<Value, String> {
         aspect_note(&mut one, p, Some(sh), after.as_ref(), unlock);
         notes.push(one);
     }
-    Ok(match (ids.as_slice(), notes.as_slice()) {
+    let mut out = match (ids.as_slice(), notes.as_slice()) {
         ([_], [one]) => one.clone(),
         (_, []) => json!({"ids": ids}),
         _ => json!({"ids": ids, "pictures": notes}),
-    })
+    };
+    if !engine_notes.is_empty() {
+        let mut all: Vec<String> = out.get("note").and_then(Value::as_str).map(str::to_string).into_iter().collect();
+        all.extend(engine_notes);
+        out["note"] = json!(all.join("; "));
+    }
+    Ok(out)
 }
 
 /// `draw.ink`'s parameters: points of two numbers each, at least two; a tool the pens have; another key refused.

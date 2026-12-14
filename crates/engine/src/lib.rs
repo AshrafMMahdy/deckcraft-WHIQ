@@ -657,6 +657,7 @@ impl Session {
         let mut sel = st.selection.clone();
         let r = f(&mut doc, &mut sel)?;
         connect::reroute(&mut doc, &sel);
+        fit_table_boxes(&st.doc, &mut doc, &sel);
         st.doc = Arc::new(doc);
         st.selection = sel;
         st.revision += 1;
@@ -794,3 +795,31 @@ mod tests;
 mod tests_keys;
 #[cfg(test)]
 mod tests_task;
+
+/// WHIQ (item 78): a table's box is as tall as its rows are drawn, as PowerPoint keeps it: after an edit, each table of the slide in
+/// hand that changed has its box set to its rows (a stored row height is a minimum; rows grow to fit their text). A pasted table kept
+/// the box of its 18 pt rows after its font was made smaller, and inspect named a height the slide did not show.
+fn fit_table_boxes(before: &Presentation, doc: &mut Presentation, sel: &Selection) {
+    let old = cmd::current_shapes(before, sel).cloned().unwrap_or_default();
+    let Some(list) = cmd::current_shapes(doc, sel) else { return };
+    let fits: Vec<(ShapeId, f64)> = list
+        .iter()
+        .filter(|sh| matches!(sh.kind, deckcraft_model::ShapeKind::Table(_)))
+        .filter(|sh| old.iter().find(|o| o.id == sh.id) != Some(*sh))
+        .filter_map(|sh| {
+            let deckcraft_model::ShapeKind::Table(t) = &sh.kind else { return None };
+            let h: f64 = cmd::table_drawn_heights(doc, sel, t).iter().sum();
+            (h.is_finite() && h > 0.0 && sh.xfrm.is_some_and(|x| (x.h - h).abs() > 0.01)).then_some((sh.id, h))
+        })
+        .collect();
+    if fits.is_empty() {
+        return;
+    }
+    if let Some(list) = shapes_mut(doc, sel) {
+        for (id, h) in fits {
+            if let Some(x) = deckcraft_model::find_shape_mut(list, id).and_then(|sh| sh.xfrm.as_mut()) {
+                x.h = h;
+            }
+        }
+    }
+}

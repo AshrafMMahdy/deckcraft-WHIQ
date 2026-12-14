@@ -413,14 +413,59 @@ fn size_position(s: &mut Session, p: &Value) -> Result<Value> {
     if !changed {
         return Ok(Value::Null);
     }
-    edit_geometry(s, p, SIZE_POS, |sh| {
+    // WHIQ (item 78): a table's rows and columns are scaled from their drawn sizes, as dragging its frame scales them (the box was
+    // changed and its rows kept their height, so the slide showed another size than the one asked)
+    let drawn: std::collections::HashMap<ShapeId, Vec<f64>> = {
+        let st = s.doc()?;
+        targets(s, p)?
+            .into_iter()
+            .filter_map(|id| match &st.shape(id)?.kind {
+                deckcraft_model::ShapeKind::Table(t) => Some((id, super::table_drawn_heights(&st.doc, &st.selection, t))),
+                _ => None,
+            })
+            .collect()
+    };
+    let mut out = edit_geometry(s, p, SIZE_POS, |sh| {
         let aspect = letterboxed_aspect(sh);
-        if let Some(x) = sh.xfrm.as_mut() {
-            apply_size(x, spec);
+        let id = sh.id;
+        match (&mut sh.kind, sh.xfrm.as_mut(), drawn.get(&id)) {
+            (deckcraft_model::ShapeKind::Table(t), Some(x), Some(rows)) if rows.len() == t.rows.len() => {
+                let (tw, th) = (t.width().max(1e-6), rows.iter().map(|h| h.max(0.0)).sum::<f64>());
+                let mut nx = *x;
+                nx.w = tw;
+                nx.h = th;
+                apply_size(&mut nx, spec);
+                t.cols.iter_mut().for_each(|c| *c *= nx.w / tw);
+                if th > 1e-6 {
+                    t.rows.iter_mut().zip(rows).for_each(|(r, h)| r.height = h.max(0.0) * nx.h / th);
+                }
+                *x = nx;
+            }
+            (_, Some(x), _) => apply_size(x, spec),
+            _ => {}
         }
         refit_letterbox(sh, aspect);
         Ok(())
-    })
+    })?;
+    // a table whose text needs more height than asked is as tall as its text, said
+    if let Some(asked) = spec.h.filter(|_| !drawn.is_empty()) {
+        let st = s.doc()?;
+        let taller: Vec<String> = drawn
+            .keys()
+            .filter_map(|id| st.shape(*id).map(|sh| (id, xfrm_of(&st.doc, &st.selection, sh).h)))
+            .filter(|(_, h)| *h > asked + 0.5)
+            .map(|(id, h)| {
+                format!("table {id} is {:.1} pt tall, not {asked}: its rows' text needs that (a smaller font or fewer rows make it shorter)", h)
+            })
+            .collect();
+        if !taller.is_empty() {
+            if !out.is_object() {
+                out = json!({"result": out});
+            }
+            out["note"] = json!(taller.join("; "));
+        }
+    }
+    Ok(out)
 }
 
 fn rotate(s: &mut Session, p: &Value) -> Result<Value> {

@@ -1486,16 +1486,8 @@ impl Server {
                     all.extend(warnings.iter().map(|w| json!(w)));
                     sc["warnings"] = Value::Array(all);
                 }
+                // WHIQ (item 78): the rename is said once, in `notice`, with the list beside it (a warning said it a third time)
                 if !renamed.is_empty() {
-                    let mut all: Vec<Value> = sc.get("warnings").and_then(Value::as_array).cloned().unwrap_or_default();
-                    for r in &renamed {
-                        all.push(json!(format!(
-                            "{} existed: it was kept as {} (pass overwrite: true to replace a file)",
-                            r["path"].as_str().unwrap_or(""),
-                            r["previous"].as_str().unwrap_or("")
-                        )));
-                    }
-                    sc["warnings"] = Value::Array(all);
                     sc["previous_files_renamed"] = Value::Array(renamed.clone());
                     sc["notice"] = json!(format!(
                         "an existing file was kept: {} (pass overwrite: true to replace instead)",

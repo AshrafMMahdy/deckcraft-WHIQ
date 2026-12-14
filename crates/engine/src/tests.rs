@@ -3845,3 +3845,43 @@ fn a_style_by_name_finds_the_decks_definition() {
     let def = deckcraft_model::table::table_style_def(&doc.table_styles, &t.style).expect("found by PowerPoint's GUID");
     assert_eq!(def.name, "Medium Style 2 - Accent 1");
 }
+
+// WHIQ (item 78): a pasted table's answer says where it went and that it runs off the slide; its box is as tall as its rows; its
+// height (shape.sizePosition {h}) scales its rows down to their text, as dragging it does in PowerPoint; Distribute Rows shares the
+// height the rows are drawn at
+#[test]
+fn a_pasted_table_says_where_it_went_and_takes_a_height() {
+    let mut s = session();
+    let rows: String = (1..=20).map(|i| format!("<tr><td>A{i}</td><td>Activity {i}</td></tr>")).collect();
+    let r = s.execute("edit.paste", &json!({"html": format!("<table><tr><th>ID</th><th>Name</th></tr>{rows}</table>")})).unwrap();
+    let id = deckcraft_model::ShapeId(r["id"].as_u64().unwrap() as u32);
+    let slide_h = s.doc().unwrap().doc.slide_size.height;
+    let h0 = r["box"]["h"].as_f64().unwrap();
+    assert!(h0 > slide_h, "{r}");
+    assert!(r["note"].as_str().is_some_and(|n| n.contains("runs off the slide")), "{r}");
+    let boxed = |s: &Session| {
+        let st = s.doc().unwrap();
+        let sh = st.shape(id).unwrap().clone();
+        (sh.xfrm.unwrap().h, crate::cmd::xfrm_of(&st.doc, &st.selection, &sh).h)
+    };
+    // a smaller font leaves the rows as they are (as PowerPoint does); the box still matches them
+    s.execute("edit.select", &json!({"ids": [id.0]})).unwrap();
+    s.execute("format.size", &json!({"size": 10})).unwrap();
+    let (raw, shown) = boxed(&s);
+    assert!((raw - shown).abs() < 0.01 && (shown - h0).abs() < 0.5, "{raw} {shown} {h0}");
+    // the table's height scales its rows, not below their text
+    s.execute("shape.sizePosition", &json!({"ids": [id.0], "h": 420})).unwrap();
+    let (raw, shown) = boxed(&s);
+    assert!((raw - 420.0).abs() < 0.5 && (shown - 420.0).abs() < 0.5, "{raw} {shown}");
+    let r = s.execute("shape.sizePosition", &json!({"ids": [id.0], "h": 100})).unwrap();
+    let (raw, shown) = boxed(&s);
+    assert!(shown > 100.0 && (raw - shown).abs() < 0.01, "{raw} {shown}");
+    assert!(r["note"].as_str().is_some_and(|n| n.contains("its rows' text needs that")), "{r}");
+    // Distribute Rows: equal rows of the drawn height
+    s.execute("shape.sizePosition", &json!({"ids": [id.0], "h": 500})).unwrap();
+    s.execute("table.distributeRows", &json!({"id": id.0})).unwrap();
+    let st = s.doc().unwrap();
+    let deckcraft_model::ShapeKind::Table(t) = &st.shape(id).unwrap().kind else { panic!("a table") };
+    let first = t.rows[0].height;
+    assert!(t.rows.iter().all(|r| (r.height - first).abs() < 0.01) && (first * 21.0 - 500.0).abs() < 0.5, "{first}");
+}

@@ -392,7 +392,8 @@ fn paste_table(s: &mut Session, found: super::html_table::Found, cmd: &str) -> R
     if !found.sized {
         t.cols = vec![size.width * 0.8 / cols as f64; cols];
     }
-    // the rows as tall as their text, as PowerPoint stores them once laid out
+    // the rows as tall as their text, as PowerPoint stores them once laid out (a smaller font later leaves them so, as in
+    // PowerPoint: the table is made shorter by its height, shape.sizePosition {h}, which scales the rows down to their text)
     let drawn = super::table_drawn_heights(&st.doc, &st.selection, &t);
     for (r, h) in t.rows.iter_mut().zip(drawn) {
         if h.is_finite() && h > r.height {
@@ -402,9 +403,26 @@ fn paste_table(s: &mut Session, found: super::html_table::Found, cmd: &str) -> R
     let (w, h) = (t.cols.iter().sum::<f64>(), t.rows.iter().map(|r| r.height).sum::<f64>());
     let rect = deckcraft_model::Xfrm::new(((size.width - w) / 2.0).max(0.0), ((size.height - h) / 2.0).max(0.0), w, h);
     let id = super::insert::add_shape(s, cmd, Shape { xfrm: Some(rect), kind: deckcraft_model::ShapeKind::Table(t), ..Default::default() }, true)?;
-    let mut out = json!({"id": id, "rows": rows, "cols": cols, "pastedAs": "table"});
+    // WHIQ (item 78): the answer says where the table went, and that it runs off the slide when it does (it said rows and columns
+    // only, and a table twice the slide's height lay over the title without a word)
+    let r1 = |v: f64| (v * 10.0).round() / 10.0;
+    let mut out =
+        json!({"id": id, "rows": rows, "cols": cols, "pastedAs": "table", "box": {"x": r1(rect.x), "y": r1(rect.y), "w": r1(w), "h": r1(h)}});
+    let mut notes = vec![];
     if found.tables > 1 {
-        out["note"] = json!(format!("the copy holds {} tables; the first was pasted (save the one you want on its own to paste it)", found.tables));
+        notes.push(format!("the copy holds {} tables; the first was pasted (save the one you want on its own to paste it)", found.tables));
+    }
+    if h > size.height + 0.5 || w > size.width + 0.5 {
+        notes.push(format!(
+            "the table is {} × {} pt and the slide {} × {} pt, so it runs off the slide: a smaller font (format.size) and then the table's height (shape.sizePosition {{h}}, its rows scale down to their text), fewer rows, or the rows split over more slides make it fit",
+            r1(w),
+            r1(h),
+            r1(size.width),
+            r1(size.height)
+        ));
+    }
+    if !notes.is_empty() {
+        out["note"] = json!(notes.join("; "));
     }
     Ok(out)
 }

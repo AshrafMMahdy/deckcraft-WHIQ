@@ -264,9 +264,10 @@ fn at(s: &Session, p: &Value, cmd: &str) -> Result<(usize, usize)> {
     ))
 }
 
-fn with_table(s: &mut Session, p: &Value, cmd: &str, f: impl Fn(&mut Table) -> Result<()>) -> Result<Value> {
-    let id = match id_param(p, "id", cmd)? {
-        Some(i) => i,
+/// The table a command works on: `id`, else the one whose cell holds the caret, the cells selected, or the first shape selected.
+fn table_id(s: &Session, p: &Value, cmd: &str) -> Result<ShapeId> {
+    match id_param(p, "id", cmd)? {
+        Some(i) => Ok(i),
         None => {
             let st = s.doc()?;
             st.selection
@@ -276,9 +277,13 @@ fn with_table(s: &mut Session, p: &Value, cmd: &str, f: impl Fn(&mut Table) -> R
                 .map(|t| t.shape)
                 .or(st.selection.cells.map(|c| c.0))
                 .or_else(|| st.selection.shapes.first().copied())
-                .ok_or_else(|| bad(cmd, "select a table"))?
+                .ok_or_else(|| bad(cmd, "select a table"))
         }
-    };
+    }
+}
+
+fn with_table(s: &mut Session, p: &Value, cmd: &str, f: impl Fn(&mut Table) -> Result<()>) -> Result<Value> {
+    let id = table_id(s, p, cmd)?;
     let r = edit_shapes(s, &json!({"id": id}), cmd, |sh| match &mut sh.kind {
         ShapeKind::Table(t) => {
             f(t)?;
@@ -599,9 +604,19 @@ fn cell_align(s: &mut Session, p: &Value) -> Result<Value> {
 }
 
 fn distribute(s: &mut Session, p: &Value, rows: bool) -> Result<Value> {
+    // WHIQ (item 78): the rows share the height they are drawn at (a stored height is a minimum; rows grow to fit their text): they
+    // shared their stored heights, so rows written 18 pt tall stayed so after the font was made smaller
+    let drawn: Option<f64> = {
+        let id = table_id(s, p, "table.distribute")?;
+        let st = s.doc()?;
+        match st.shape(id).map(|sh| &sh.kind) {
+            Some(ShapeKind::Table(t)) => Some(super::table_drawn_heights(&st.doc, &st.selection, t).iter().sum::<f64>()).filter(|h| h.is_finite()),
+            _ => None,
+        }
+    };
     with_table(s, p, "table.distribute", move |t| {
         if rows {
-            let h = t.height() / t.n_rows().max(1) as f64;
+            let h = drawn.unwrap_or_else(|| t.height()) / t.n_rows().max(1) as f64;
             t.rows.iter_mut().for_each(|r| r.height = h);
         } else {
             let w = t.width() / t.n_cols().max(1) as f64;

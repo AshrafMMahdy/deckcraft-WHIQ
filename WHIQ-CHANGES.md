@@ -953,3 +953,16 @@ Review fixes (blind review, item 68):
 - A pasted file's text is decoded by its byte-order mark, else its `charset`, else UTF-8, else Windows-1252 (a non-UTF-8 page came in
   garbled); CRLF is normalised; a field sent as something other than a string is refused naming it; `.mht` is refused with the way.
 - Paste Special in the app reads the system clipboard's HTML, so Keep Source Formatting is offered for another app's table.
+
+## Item 78 (2026-12-14): a pasted table's size, as PowerPoint keeps it
+
+- A pasted table's answer gives its box and says when it runs off the slide, and how to fit it (it gave rows and columns only, and a table
+  twice the slide's height lay over the title without a word).
+- A table's box is as tall as its rows are drawn, in inspect and in the shape (after an edit each changed table of the slide in hand has
+  its box set to its rows): a box taller than the rows (a font made smaller) was named and not drawn.
+- `shape.sizePosition` on a table scales its rows and columns from their drawn sizes, as dragging its frame does in PowerPoint, rows not
+  below their text; the answer says when the text needs more than the height asked (the box changed and the rows kept their height).
+  The MCP answer carries the engine's note (it was rebuilt without it).
+- Distribute Rows shares the height the rows are drawn at (it shared their stored heights).
+- A smaller font leaves a table's rows as they are, as in PowerPoint; the table is made shorter by its height.
+- A save over an existing file says the rename once: `previous_files_renamed` and one `notice` (a warning said it a third time).

@@ -500,13 +500,14 @@ pub(crate) fn shape_of(s: &Session, id: ShapeId) -> Result<deckcraft_model::Shap
     s.doc()?.shape(id).cloned().ok_or_else(|| EngineError::Other(format!("no shape {id}")))
 }
 
-/// Effective box of a shape (placeholders inherit theirs). A table's box is at least as tall as its
-/// rows are drawn (rows grow to fit their text), so handles and hit tests match what is shown.
+/// Effective box of a shape (placeholders inherit theirs). A table's box is as tall as its rows are
+/// drawn (rows grow to fit their text), so handles, hit tests and inspect match what is shown.
+/// WHIQ (item 78): as tall as its rows, not at least: a box taller than its rows (a font made smaller) was named, and not drawn.
 pub fn xfrm_of(doc: &deckcraft_model::Presentation, sel: &crate::Selection, shape: &deckcraft_model::Shape) -> Xfrm {
     let mut x = shape.xfrm.unwrap_or_else(|| ctx_xfrm(doc, sel, shape));
     if let deckcraft_model::ShapeKind::Table(t) = &shape.kind {
         let drawn: f64 = table_drawn_heights(doc, sel, t).iter().sum();
-        if drawn.is_finite() && drawn > x.h {
+        if drawn.is_finite() && drawn > 0.0 {
             x.h = drawn;
         }
     }
