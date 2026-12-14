@@ -3885,3 +3885,20 @@ fn a_pasted_table_says_where_it_went_and_takes_a_height() {
     let first = t.rows[0].height;
     assert!(t.rows.iter().all(|r| (r.height - first).abs() < 0.01) && (first * 21.0 - 500.0).abs() < 0.5, "{first}");
 }
+
+// WHIQ (review of item 78): a table given a width or a scale that leaves its text needing more height says so, and runs-off is said;
+// Distribute Rows names the rows its text keeps taller
+#[test]
+fn a_table_taller_than_given_is_said_for_every_resize() {
+    let mut s = session();
+    let rows: String = (1..=6).map(|i| format!("<tr><td>A{i}</td><td>Activity {i} with a fairly long description of the work</td></tr>")).collect();
+    let r = s.execute("edit.paste", &json!({"html": format!("<table>{rows}</table>")})).unwrap();
+    let id = r["id"].as_u64().unwrap();
+    let r = s.execute("shape.sizePosition", &json!({"ids": [id], "w": 200})).unwrap();
+    assert!(r["note"].as_str().is_some_and(|n| n.contains("its rows' text needs that")), "{r}");
+    let r = s.execute("shape.sizePosition", &json!({"ids": [id], "scaleH": 10})).unwrap();
+    assert!(r["note"].as_str().is_some_and(|n| n.contains("not ")), "{r}");
+    s.execute("text.set", &json!({"id": id, "cell": [0, 1], "text": "one\ntwo\nthree\nfour"})).unwrap();
+    let r = s.execute("table.distributeRows", &json!({"id": id})).unwrap();
+    assert!(r["note"].as_str().is_some_and(|n| n.contains("stay taller: their text needs it")), "{r}");
+}

@@ -614,16 +614,40 @@ fn distribute(s: &mut Session, p: &Value, rows: bool) -> Result<Value> {
             _ => None,
         }
     };
-    with_table(s, p, "table.distribute", move |t| {
+    let id = table_id(s, p, "table.distribute")?;
+    let shared = std::cell::Cell::new(0.0f64);
+    let out = with_table(s, p, "table.distribute", |t| {
         if rows {
             let h = drawn.unwrap_or_else(|| t.height()) / t.n_rows().max(1) as f64;
+            shared.set(h);
             t.rows.iter_mut().for_each(|r| r.height = h);
         } else {
             let w = t.width() / t.n_cols().max(1) as f64;
             t.cols.iter_mut().for_each(|c| *c = w);
         }
         Ok(())
-    })
+    })?;
+    // (review of item 78: a row whose text needs more than the shared height stays taller, said — the rows were reported as
+    // distributed and were not equal as drawn)
+    if rows {
+        let st = s.doc()?;
+        if let Some(ShapeKind::Table(t)) = st.shape(id).map(|sh| &sh.kind) {
+            let h = shared.get();
+            let taller: Vec<String> = super::table_drawn_heights(&st.doc, &st.selection, t)
+                .iter()
+                .enumerate()
+                .filter(|(_, d)| **d > h + 0.01)
+                .map(|(i, d)| format!("{i} ({d:.1} pt)"))
+                .collect();
+            if !taller.is_empty() {
+                return Ok(json!({"result": out, "note": format!(
+                    "the rows share {h:.1} pt; row(s) {} (counted from 0) stay taller: their text needs it",
+                    taller.join(", ")
+                )}));
+            }
+        }
+    }
+    Ok(out)
 }
 
 fn column_width(s: &mut Session, p: &Value) -> Result<Value> {

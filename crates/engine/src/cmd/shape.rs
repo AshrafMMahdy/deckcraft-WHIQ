@@ -425,6 +425,8 @@ fn size_position(s: &mut Session, p: &Value) -> Result<Value> {
             })
             .collect()
     };
+    // the height each table was given, to say when its text needs more (a narrower table's text wraps onto more lines too)
+    let given: std::cell::RefCell<Vec<(ShapeId, f64)>> = std::cell::RefCell::new(Vec::new());
     let mut out = edit_geometry(s, p, SIZE_POS, |sh| {
         let aspect = letterboxed_aspect(sh);
         let id = sh.id;
@@ -439,6 +441,7 @@ fn size_position(s: &mut Session, p: &Value) -> Result<Value> {
                 if th > 1e-6 {
                     t.rows.iter_mut().zip(rows).for_each(|(r, h)| r.height = h.max(0.0) * nx.h / th);
                 }
+                given.borrow_mut().push((id, nx.h));
                 *x = nx;
             }
             (_, Some(x), _) => apply_size(x, spec),
@@ -447,15 +450,19 @@ fn size_position(s: &mut Session, p: &Value) -> Result<Value> {
         refit_letterbox(sh, aspect);
         Ok(())
     })?;
-    // a table whose text needs more height than asked is as tall as its text, said
-    if let Some(asked) = spec.h.filter(|_| !drawn.is_empty()) {
+    // a table whose text needs more height than it was given is as tall as its text, said, and when it then runs off the slide
+    // (review of item 78: said for a height, a scale and a width alike — a narrower table grows as its text wraps)
+    {
         let st = s.doc()?;
-        let taller: Vec<String> = drawn
-            .keys()
-            .filter_map(|id| st.shape(*id).map(|sh| (id, xfrm_of(&st.doc, &st.selection, sh).h)))
-            .filter(|(_, h)| *h > asked + 0.01)
-            .map(|(id, h)| {
-                format!("table {id} is {:.1} pt tall, not {asked}: its rows' text needs that (a smaller font or fewer rows make it shorter)", h)
+        let slide_h = st.doc.slide_size.height;
+        let taller: Vec<String> = given
+            .borrow()
+            .iter()
+            .filter_map(|(id, asked)| st.shape(*id).map(|sh| (id, *asked, xfrm_of(&st.doc, &st.selection, sh))))
+            .filter(|(_, asked, x)| x.h > asked + 0.01)
+            .map(|(id, asked, x)| {
+                let off = if x.y + x.h > slide_h + 0.01 { format!("; it runs off the slide (its bottom at {:.1} pt, the slide {slide_h} pt)", x.y + x.h) } else { String::new() };
+                format!("table {id} is {:.1} pt tall, not {asked:.1}: its rows' text needs that (fewer rows, wider columns or a smaller font make it shorter){off}", x.h)
             })
             .collect();
         if !taller.is_empty() {

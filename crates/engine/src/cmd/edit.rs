@@ -414,7 +414,7 @@ fn paste_table(s: &mut Session, found: super::html_table::Found, cmd: &str) -> R
     }
     if h > size.height + 0.01 || w > size.width + 0.01 {
         notes.push(format!(
-            "the table is {} × {} pt and the slide {} × {} pt, so it runs off the slide: a smaller font (format.size) and then the table's height (shape.sizePosition {{h}}, its rows scale down to their text), fewer rows, or the rows split over more slides make it fit",
+            "the table is {} × {} pt and the slide {} × {} pt, so it runs off the slide: fewer rows, the rows split over more slides, or a smaller font and then the table's height (shape.sizePosition {{h}}: its rows scale down to their text) make it fit",
             r1(w),
             r1(h),
             r1(size.width),
