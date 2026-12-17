@@ -50,7 +50,7 @@ mod tests {
     fn one_record_per_bound_counted_and_taken_once() {
         let _ = super::take();
         super::hit("test.a", || "bound A reached".into());
-        super::hit("test.a", || unreachable_text());
+        super::hit("test.a", unreachable_text);
         super::hit("test.b", || "bound B reached".into());
         let t = super::take();
         assert!(t.contains(&"bound A reached (2 times)".to_string()), "{t:?}");

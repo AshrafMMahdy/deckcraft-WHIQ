@@ -627,7 +627,6 @@ pub(crate) fn gradient_param(v: &Value, cmd: &str) -> Result<Gradient> {
         }
         Some(other) => return Err(bad(cmd, format!("`focus` takes four fractions [l, t, r, b] from 0 to 1, and {other} was sent"))),
     };
-    let mut stops = stops;
     stops.sort_by(|a, b| a.pos.total_cmp(&b.pos));
     let path = |p: &str| GradientShape::Path { path: p.into(), focus };
     let shape = match v.get("kind").and_then(Value::as_str) {
