@@ -270,7 +270,7 @@ pub fn row_heights(rctx: &Ctx, t: &Table, fields: &dyn Fields) -> Vec<f64> {
             let tmp = Shape::table_cell(body.clone());
             let need = deckcraft_text::fit_height(rctx, &tmp, &body, Rect::new(*x0, 0.0, *x1, h.max(1.0)), fields);
             if need.is_finite() {
-                h = h.max(need.min(20_000.0));
+                h = h.max(need.min(deckcraft_model::MAX_COORD_PT)); // (item 76: a row as tall as its text, to the deck's largest size — it was 20,000 pt)
             }
         }
         out.push(h);

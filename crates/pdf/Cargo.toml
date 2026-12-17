@@ -10,6 +10,7 @@ workspace = true
 
 [dependencies]
 deckcraft-model = { workspace = true }
+deckcraft-geom = { workspace = true }
 deckcraft-fonts = { workspace = true }
 deckcraft-text = { workspace = true }
 deckcraft-render = { workspace = true }
@@ -23,7 +24,6 @@ thiserror = { workspace = true }
 log = { workspace = true }
 
 [dev-dependencies]
-deckcraft-geom = { workspace = true }
 hayro-syntax = { version = "=0.7.2", default-features = false, features = ["std"] }
 
 [target.'cfg(target_arch = "wasm32")'.dev-dependencies]

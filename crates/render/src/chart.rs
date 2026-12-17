@@ -269,7 +269,7 @@ fn draw_inner(ctx: &mut dyn Canvas, rctx: &Ctx, c: &Chart, m: Affine, w: f64, h:
                 let k = c.series_kind(s);
                 let line = !k.is_bar_like() && !matches!(k, ChartType::Area | ChartType::StackedArea | ChartType::FilledRadar);
                 let key = if matches!(k, ChartType::Line | ChartType::LineMarkers | ChartType::StackedLine) {
-                    let lw = s.line.as_ref().and_then(|l| l.width).filter(|w| w.is_finite() && *w > 0.0).unwrap_or(2.25).clamp(0.25, 20.0);
+                    let lw = s.line.as_ref().and_then(|l| l.width).filter(|w| w.is_finite() && *w > 0.0).unwrap_or(2.25); // (item 76: the series line as wide as set — it was drawn 0.25–20 pt)
                     Key::Line(series_line(rctx, c, i, s), lw, k == ChartType::LineMarkers)
                 } else if line {
                     Key::Box(series_line(rctx, c, i, s))
@@ -779,7 +779,7 @@ fn draw_inner(ctx: &mut dyn Canvas, rctx: &Ctx, c: &Chart, m: Affine, w: f64, h:
             ctx.set_paint(color(col, 0.85));
             ctx.fill_path(&a);
         } else if kind != ChartType::Scatter {
-            let lw = s.line.as_ref().and_then(|l| l.width).filter(|w| w.is_finite() && *w > 0.0).unwrap_or(2.25).clamp(0.25, 20.0);
+            let lw = s.line.as_ref().and_then(|l| l.width).filter(|w| w.is_finite() && *w > 0.0).unwrap_or(2.25); // (item 76: the series line as wide as set — it was drawn 0.25–20 pt)
             ctx.set_paint(color(col, 1.0));
             ctx.set_stroke(kurbo::Stroke::new(lw).with_join(kurbo::Join::Round).with_caps(kurbo::Cap::Round));
             ctx.stroke_path(&p);

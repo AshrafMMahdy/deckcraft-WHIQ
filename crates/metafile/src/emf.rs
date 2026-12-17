@@ -213,7 +213,7 @@ fn ext_select_clip(cv: &mut Canvas, r: Bytes) -> Option<()> {
     if r.u32(header + 4)? != 1 {
         return Some(());
     }
-    let n = (r.u32(header + 8)? as usize).min(crate::clip::MAX_CLIP_RECTS);
+    let n = crate::capped(r.u32(header + 8)? as usize, crate::clip::MAX_CLIP_RECTS);
     let end = header.checked_add(cb)?;
     let mut rects = Vec::new();
     for i in 0..n {
@@ -373,7 +373,7 @@ fn dx_array(r: Bytes, off: usize, n: usize, opts: u32) -> Vec<f32> {
 /// glyphs of a font the reader cannot match, so they are left out.
 fn ext_text_out(cv: &mut Canvas, r: Bytes, wide: bool) -> Option<()> {
     let at = xy32(r, 36)?;
-    let n = (r.u32(44)? as usize).min(MAX_CHARS);
+    let n = crate::capped(r.u32(44)? as usize, MAX_CHARS);
     let off = r.u32(48)? as usize;
     let opts = r.u32(52)?;
     let (rect, dx_off) = if opts & ETO_NO_RECT != 0 { (None, r.u32(56)?) } else { (rect32(r, 56), r.u32(72)?) };
@@ -396,7 +396,7 @@ fn ext_text_out(cv: &mut Canvas, r: Bytes, wide: bool) -> Option<()> {
 /// bounds (absent under ETO_NO_RECT), then the characters: 8-bit under ETO_SMALL_CHARS, else UTF-16.
 fn small_text_out(cv: &mut Canvas, r: Bytes) -> Option<()> {
     let at = xy32(r, 8)?;
-    let n = (r.u32(16)? as usize).min(MAX_CHARS);
+    let n = crate::capped(r.u32(16)? as usize, MAX_CHARS);
     let opts = r.u32(20)?;
     if opts & ETO_GLYPH_INDEX != 0 {
         return None;

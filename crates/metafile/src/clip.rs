@@ -60,6 +60,9 @@ fn subtract_one(a: [f64; 4], b: [f64; 4]) -> Vec<[f64; 4]> {
 }
 
 fn cap(mut rects: Vec<[f64; 4]>) -> Vec<[f64; 4]> {
+    if rects.len() > MAX_CLIP_RECTS {
+        crate::cut();
+    }
     rects.truncate(MAX_CLIP_RECTS);
     rects
 }
@@ -71,6 +74,7 @@ fn subtract_all(subject: Vec<[f64; 4]>, cuts: &[[f64; 4]]) -> Vec<[f64; 4]> {
         for s in cur {
             for piece in subtract_one(s, *cut) {
                 if next.len() >= MAX_CLIP_RECTS {
+                    crate::cut();
                     return next;
                 }
                 next.push(piece);
@@ -114,6 +118,8 @@ pub(crate) fn combine(current: Option<Vec<[f64; 4]>>, incoming: Vec<[f64; 4]>, m
                 for a in &rects {
                     for b in &incoming {
                         if out.len() >= MAX_CLIP_RECTS {
+                    crate::cut();
+                            crate::cut();
                             return Some(out);
                         }
                         if let Some(r) = intersection(*a, *b) {

@@ -11,6 +11,8 @@ use skrifa::{GlyphId, MetadataProvider};
 use vello_cpu::peniko;
 
 /// Nesting depth of clips and layers past which a glyph opens no more (hostile fonts).
+// AGREED LIMIT (owner, 2026-11-28): 64 levels of a colour glyph's layers — why: item 26 rule 6, "Necessary limits - agreed"
+// (classified in item 76) — necessary against hostile fonts (the paint recurses).
 const MAX_DEPTH: usize = 64;
 
 /// Paint `gid` of `face` as a colour glyph, its origin mapped by `at` (y down, points) at `scale`

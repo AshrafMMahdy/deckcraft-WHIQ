@@ -71,7 +71,7 @@ impl Header {
         let pal_n = match (bpp <= 8, clr_used) {
             (true, 0) => 1usize << bpp,
             (true, n) => n.min(1usize << bpp),
-            (false, n) => n.min(MAX_PALETTE),
+            (false, n) => crate::capped(n, MAX_PALETTE),
         };
         Some(Header { w: w as usize, h: h.unsigned_abs() as usize, top_down: h < 0, bpp, masks, pal_off, pal_n })
     }
@@ -89,7 +89,11 @@ pub(crate) fn info_len(dib: Bytes) -> Option<usize> {
 pub(crate) fn decode(info: Bytes, bits: Bytes, keep_alpha: bool) -> Option<Rgba> {
     let hd = Header::read(info)?;
     let pixels = hd.w.checked_mul(hd.h)?;
-    if pixels == 0 || pixels > MAX_PIXELS {
+    if pixels > MAX_PIXELS {
+        crate::cut();
+        return None;
+    }
+    if pixels == 0 {
         return None;
     }
     let stride = hd.w.checked_mul(hd.bpp)?.checked_add(31)? / 32 * 4;

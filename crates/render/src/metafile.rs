@@ -18,6 +18,8 @@ use skrifa::MetadataProvider as _;
 use vello_cpu::{Pixmap, RenderContext, Resources, peniko};
 
 /// Longest side of a metafile drawn without a target size (export, thumbnails of the picture).
+// AGREED LIMIT (owner, 2026-11-28): an EMF / WMF drawn as pixels at 1,024 px a side when no size is asked, 8,192 at most — why: item 26
+// rule 6, "Necessary limits - agreed" (classified in item 76) — necessary because the picture is drawn in memory (on a slide it is drawn at its shown size).
 pub const DEFAULT_SIDE: u32 = 1024;
 /// Largest side drawn.
 const MAX_SIDE: u32 = 8192;

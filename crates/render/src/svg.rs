@@ -35,7 +35,7 @@ pub struct PictureLimits {
 
 impl Default for PictureLimits {
     fn default() -> Self {
-        // AGREED LIMIT (owner, 2026-11-28): a preview keeps a picture of up to 3 MB as it is, 24 MB of them in all; larger ones are drawn smaller, said in a warning — why: item 26 rule 5, "Timers, memory, and safety - agreed" — arbitrary by agreement.
+        // AGREED LIMIT (owner, 2026-11-28): a preview keeps a picture of up to 3 MB as it is, 24 MB of them in all; larger ones are drawn smaller, said in the answer's `pictures.note` (item 76: only a count, `reencoded`, said it) — why: item 26 rule 5, "Timers, memory, and safety - agreed" — arbitrary by agreement.
         PictureLimits { max_original: 3 << 20, original_budget: 24 << 20, reduce: 1 }
     }
 }
@@ -284,8 +284,8 @@ fn browser_mime(b: &[u8]) -> Option<&'static str> {
 /// The EXIF orientation of a JPEG (1 = as stored), if it has one.
 fn jpeg_orientation(b: &[u8]) -> Option<u16> {
     let mut i = 2usize;
-    // Markers up to the first scan.
-    for _ in 0..64 {
+    // Markers up to the first scan. (item 76: every marker — past 64 the orientation was not found; each step moves on, so it ends)
+    loop {
         if b.get(i) != Some(&0xFF) {
             return None;
         }
@@ -308,7 +308,7 @@ fn jpeg_orientation(b: &[u8]) -> Option<u16> {
             };
             let ifd = usize::try_from(u32_at(4)?).ok()?;
             let n = usize::from(u16_at(ifd)?);
-            for k in 0..n.min(512) {
+            for k in 0..n { // (item 76: every EXIF entry — it was 512)
                 let e = ifd + 2 + k * 12;
                 if u16_at(e)? == 0x0112 {
                     return u16_at(e + 8);
@@ -318,7 +318,6 @@ fn jpeg_orientation(b: &[u8]) -> Option<u16> {
         }
         i = i.checked_add(2 + len)?;
     }
-    None
 }
 
 /// A pixmap as JPEG (opaque) or PNG bytes, its sides divided by `reduce`.

@@ -487,6 +487,8 @@ impl Plus {
     fn push(&mut self, id: u32) {
         if self.stack.len() < MAX_STACK {
             self.stack.push(Saved { id, world: self.world, page: self.page, clip: self.clip.clone() });
+        } else {
+            crate::cut();
         }
     }
 
@@ -516,7 +518,7 @@ impl Plus {
         let kind = (flags >> 8) & 0x7F;
         if flags & 0x8000 != 0 {
             // A continued object: the total size, then this record's share of the bytes.
-            let total = (r.u32(0)? as usize).min(MAX_OBJECT_BYTES);
+            let total = crate::capped(r.u32(0)? as usize, MAX_OBJECT_BYTES);
             let chunk = r.tail(4)?.0;
             let p = match self.partial.take() {
                 Some(p) if p.id == id && p.kind == kind && p.total == total => p,
@@ -634,7 +636,7 @@ impl Plus {
             Some(Some(Obj::Format(f))) => *f,
             _ => Format::default(),
         };
-        let len = (r.u32(8)? as usize).min(MAX_CHARS);
+        let len = crate::capped(r.u32(8)? as usize, MAX_CHARS);
         let [x, y, w, h] = floats::<4>(r, 12)?;
         let units: Vec<u16> = (0..len).map(|i| r.u16(28 + i * 2)).collect::<Option<_>>()?;
         let lf = self.log_font(&font);
@@ -678,7 +680,7 @@ impl Plus {
         let font = self.font(usize::from(flags & 0xFF))?;
         let color = self.brush_of(flags, r.u32(0)?)?.color();
         let opts = r.u32(4)?;
-        let n = (r.u32(12)? as usize).min(MAX_CHARS);
+        let n = crate::capped(r.u32(12)? as usize, MAX_CHARS);
         let mut units: Vec<u16> = (0..n).map(|i| r.u16(16 + i * 2)).collect::<Option<_>>()?;
         if opts & 1 == 0 {
             // Glyph indices into the font. The crate knows no fonts, but the classic Windows core
@@ -936,13 +938,13 @@ fn linear_gradient(d: Bytes) -> Option<Fill> {
     let mut stops = vec![(0.0, c0), (1.0, c1)];
     if bflags & 0x4 != 0 {
         // Preset colours: positions, then one colour each.
-        let n = (d.u32(off)? as usize).min(MAX_STOPS);
+        let n = crate::capped(d.u32(off)? as usize, MAX_STOPS);
         let pos: Vec<f64> = (0..n).map(|i| d.f32(off + 4 + i * 4).map(f64::from)).collect::<Option<_>>()?;
         let cols: Vec<[u8; 4]> = (0..n).map(|i| d.u32(off + 4 + n * 4 + i * 4).map(argb)).collect::<Option<_>>()?;
         stops = pos.into_iter().zip(cols).collect();
     } else if bflags & 0x8 != 0 {
         // Blend factors: positions, then how far from the start colour to the end colour.
-        let n = (d.u32(off)? as usize).min(MAX_STOPS);
+        let n = crate::capped(d.u32(off)? as usize, MAX_STOPS);
         let pos: Vec<f64> = (0..n).map(|i| d.f32(off + 4 + i * 4).map(f64::from)).collect::<Option<_>>()?;
         let fac: Vec<f64> = (0..n).map(|i| d.f32(off + 4 + n * 4 + i * 4).map(f64::from)).collect::<Option<_>>()?;
         stops = pos.into_iter().zip(fac).map(|(p, k)| (p, lerp(c0, c1, k.clamp(0.0, 1.0)))).collect();
@@ -958,7 +960,7 @@ fn path_gradient(d: Bytes) -> Option<Fill> {
     let bflags = d.u32(0)?;
     let center_c = argb(d.u32(8)?);
     let [cx, cy] = floats::<2>(d, 12)?;
-    let nc = (d.u32(20)? as usize).min(MAX_STOPS);
+    let nc = crate::capped(d.u32(20)? as usize, MAX_STOPS);
     let surround = if nc > 0 { argb(d.u32(24)?) } else { center_c };
     let mut off = 24 + nc * 4;
     let bbox = if bflags & 0x1 != 0 {
@@ -989,7 +991,7 @@ fn pen(r: Bytes) -> Option<Obj> {
     }
     for bit in [0x100, 0x200, 0x400] {
         if pflags & bit != 0 {
-            off += if bit == 0x200 { 4 } else { 4 + 4 * (r.u32(off)? as usize).min(MAX_POINTS) };
+            off += if bit == 0x200 { 4 } else { 4 + 4 * crate::capped(r.u32(off)? as usize, MAX_POINTS) };
         }
     }
     for bit in [0x800, 0x1000] {
@@ -1003,7 +1005,7 @@ fn pen(r: Bytes) -> Option<Obj> {
 
 /// A path object: points, then one type byte per point (start, line, Bézier; 0x80 closes).
 fn path(r: Bytes) -> Option<Vec<Op>> {
-    let n = (r.u32(4)? as usize).min(MAX_POINTS);
+    let n = crate::capped(r.u32(4)? as usize, MAX_POINTS);
     let pflags = r.u32(8)?;
     if pflags & 0x1800 != 0 {
         // Relative (0x0800) and run-length encoded (0x1000) points: not read yet.
@@ -1046,6 +1048,7 @@ fn region(r: Bytes) -> Option<Obj> {
 /// One region node at `off`: its area and its length in bytes.
 fn region_node(r: Bytes, off: usize, depth: usize) -> Option<(Area, usize)> {
     if depth > MAX_REGION_DEPTH {
+        crate::cut();
         return None;
     }
     match r.u32(off)? {
@@ -1189,6 +1192,7 @@ fn metafile(r: Bytes) -> Option<Picture> {
     let data = r.slice(16, size).or_else(|| r.tail(16).map(|t| t.0))?;
     let depth = NESTING.with(|n| n.get());
     if depth >= MAX_NESTING {
+        crate::cut();
         return None;
     }
     NESTING.with(|n| n.set(depth + 1));
@@ -1292,7 +1296,7 @@ fn decode_compressed(bytes: &[u8]) -> Option<Rgba> {
 
 /// `n` points at `off`: 16-bit integers when compressed, else 32-bit floats.
 fn points(r: Bytes, off: usize, n: usize, compressed: bool) -> Option<Vec<P>> {
-    let n = n.min(MAX_POINTS);
+    let n = crate::capped(n, MAX_POINTS);
     let mut v = Vec::with_capacity(n);
     for i in 0..n {
         v.push(if compressed {

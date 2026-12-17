@@ -552,6 +552,10 @@ pub fn memory_value(limit_mb: Option<u64>) -> Value {
         "rss_bytes": rss,
         "committed_bytes": committed,
         "limit_bytes": limit_mb.map(|mb| mb * 1024 * 1024),
+        // (item 76: the budget every reader and picture holds to — half the machine without --max-memory-mb — said here as the mark on
+        // memory_budget promised; limit_bytes was null without the flag)
+        "budget_bytes": deckcraft_engine::model::spill::memory_budget(),
+        "budget_from": if limit_mb.is_some() { "--max-memory-mb" } else { "half the machine's memory (4 GiB where it cannot be read, at least 256 MiB)" },
         "measured": rss.is_some(),
         "source": source,
     })

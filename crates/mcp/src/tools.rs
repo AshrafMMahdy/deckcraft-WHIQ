@@ -269,7 +269,7 @@ pub fn tool_definitions() -> Vec<Value> {
                 json!({
                     "theme": string("Theme name"),
                     "template": string("A starter presentation's name (execute file.templates lists them)"),
-                    "size": {"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2, "description": "Slide size [width, height] in points"},
+                    "size": {"type": "array", "items": {"type": "number", "minimum": 72, "maximum": 4032}, "minItems": 2, "maxItems": 2, "description": "Slide size [width, height] in points, 72–4032 each (1–56 in, PowerPoint's; default widescreen 960 × 540)"},
                     "blank": boolean("No first slide")
                 }),
                 &[],

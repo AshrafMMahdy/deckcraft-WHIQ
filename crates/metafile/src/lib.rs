@@ -39,6 +39,12 @@ use geom::{Op, P};
 pub use place::{MAX_BITMAP_SIDE, PlacedItem};
 pub use text::{Font, HAlign, SYMBOL_CHARSET, Text, VAlign};
 
+// AGREED LIMIT (owner, 2026-11-28): an EMF/WMF picture is drawn up to 200,000 items, 4,096 objects, 40 megapixels a bitmap, 1,024 saved
+// states, 2,000,000 path steps, 256 MB, 64 clip rectangles, 16,384 characters a text record, a 256-px pattern tile; EMF+ 64 objects, 64 saved states, 100,000
+// points, 256 gradient stops, 32,768 characters, 64 MB an object, 32 region levels; a bitmap 30,000 px a side — past any of them the rest
+// is not drawn and that is said ([`CUT_NOTE`]) — why: item 26 rule 5 (classified in item 76, as WordCraft's), every record of a
+// metafile is replayed on each drawing — necessary because a damaged metafile can repeat records or claim sizes without end; a real one
+// stays far below.
 /// Items kept from one file. Past the cap the parse stops and keeps what it has.
 pub(crate) const MAX_ITEMS: usize = 200_000;
 /// Object table slots (WMF handles, EMF object indices).
@@ -51,6 +57,22 @@ pub(crate) const MAX_STACK: usize = 1024;
 pub(crate) const MAX_PATH_OPS: usize = 2_000_000;
 /// Bytes of path ops and pixels kept from one file (about 256 MB).
 pub(crate) const MAX_BYTES: usize = 256 * 1024 * 1024;
+
+/// What is said when a picture passes one of the bounds above: one wording everywhere.
+pub const CUT_NOTE: &str = "an EMF/WMF picture is past what DeckCraft draws of one (200,000 items, 4,096 objects, 1,024 saved states, 40 megapixels a bitmap, 2,000,000 path steps, 256 MB, its EMF+ and text bounds): the rest of it is not drawn";
+
+/// Record that a bound above was hit (item 76: they cut the picture without a word).
+pub(crate) fn cut() {
+    deckcraft_geom::limits::hit("metafile-cut", || CUT_NOTE.to_string());
+}
+
+/// `n` held to `max`, said when it is more.
+pub(crate) fn capped(n: usize, max: usize) -> usize {
+    if n > max {
+        cut();
+    }
+    n.min(max)
+}
 
 /// A parsed metafile. Items use coordinates in `0..width` and `0..height`, y down.
 #[derive(Debug, Clone, PartialEq)]

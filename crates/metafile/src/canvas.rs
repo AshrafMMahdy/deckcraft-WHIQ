@@ -84,7 +84,11 @@ impl Brush {
     /// A pattern brush painting `img`. A monochrome brush paints its dark pixels in the text
     /// colour and its light ones in the background colour. None for an empty or oversized tile.
     pub fn pattern(img: Rgba, mono: bool) -> Option<Self> {
-        if img.w == 0 || img.h == 0 || img.w > MAX_TILE_SIDE || img.h > MAX_TILE_SIDE || img.px.len() != img.w * img.h * 4 {
+        if img.w > MAX_TILE_SIDE || img.h > MAX_TILE_SIDE {
+            crate::cut();
+            return None;
+        }
+        if img.w == 0 || img.h == 0 || img.px.len() != img.w * img.h * 4 {
             return None;
         }
         let pattern = Arc::new(Pattern { w: img.w, h: img.h, px: img.px, mono, plain: OnceLock::new() });
@@ -402,6 +406,7 @@ impl Canvas {
             Raw::Text { text: t, .. } => t.text.len() + t.dx.len() * 4 + t.font.family.len() + 128,
         };
         if self.items.len() >= MAX_ITEMS || self.used.saturating_add(cost) > MAX_BYTES {
+            crate::cut();
             self.full = true;
         } else {
             self.used += cost;
@@ -587,6 +592,7 @@ impl Canvas {
                 clip: self.clip.clone(),
             });
         } else {
+            crate::cut();
             self.full = true;
         }
     }
@@ -630,6 +636,9 @@ impl Canvas {
                 out.push(d);
             }
             if out.len() >= MAX_CLIP_RECTS {
+                if logical.len() > out.len() {
+                    crate::cut();
+                }
                 break;
             }
         }
@@ -666,6 +675,7 @@ impl Canvas {
         if let Obj::Brush(Brush { pattern: Some(p), .. }) = &obj {
             let cost = p.px.len();
             if self.used.saturating_add(cost) > MAX_BYTES {
+                crate::cut();
                 self.full = true;
                 return;
             }
@@ -680,7 +690,7 @@ impl Canvas {
                     *s = Some(obj);
                 }
             }
-            Some(_) => {}
+            Some(_) => crate::cut(),
             None => match self.objects.iter().position(Option::is_none) {
                 Some(i) => {
                     if let Some(s) = self.objects.get_mut(i) {
@@ -688,7 +698,7 @@ impl Canvas {
                     }
                 }
                 None if self.objects.len() < MAX_OBJECTS => self.objects.push(Some(obj)),
-                None => {}
+                None => crate::cut(),
             },
         }
     }
@@ -830,6 +840,7 @@ impl Canvas {
     fn push_path_ops(&mut self, ops: impl IntoIterator<Item = Op>) {
         for op in ops {
             if self.path.len() >= MAX_PATH_OPS {
+                crate::cut();
                 return;
             }
             self.path.push(op);

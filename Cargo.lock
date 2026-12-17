@@ -1090,6 +1090,7 @@ dependencies = [
 name = "deckcraft-metafile"
 version = "0.7.0"
 dependencies = [
+ "deckcraft-geom",
  "image",
  "kurbo",
  "thiserror 2.0.21",

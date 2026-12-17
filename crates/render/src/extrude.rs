@@ -16,6 +16,9 @@ use crate::camera::{self, Camera};
 use crate::light::Lighting;
 
 /// Outlines with more edges than this (after flattening) are not extruded.
+// AGREED LIMIT (owner, 2026-11-28): 4,096 edges of an outline extruded in 3-D — a denser outline is drawn flat, said — why: item 26 rule 5,
+// "Timers, memory, and safety - agreed" (classified in item 76) — necessary against runaway work (each edge is a side face sorted and drawn
+// every frame).
 const MAX_EDGES: usize = 4096;
 
 /// An extrusion: its depth in points and its own colour, if set.
@@ -131,6 +134,7 @@ pub fn draw(
     let mut quads: Vec<(f64, BezPath, Rgba)> = vec![];
     for poly in &polys {
         if poly.len() > MAX_EDGES {
+            deckcraft_geom::limits::hit("extrude-edges", || "a 3-D shape's outline has more than 4,096 edges; it is drawn without its extrusion".to_string());
             continue;
         }
         let area: f64 = poly.windows(2).map(|q| q[0].x * q[1].y - q[1].x * q[0].y).sum::<f64>() / 2.0;

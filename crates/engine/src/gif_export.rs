@@ -21,7 +21,7 @@ const CMD: &str = "file.export";
 pub const SIZE_PRESETS: [(&str, u32); 4] = [("small", 640), ("medium", 960), ("large", 1280), ("extraLarge", 1920)];
 /// Frame width when none is given (the `medium` preset).
 pub const DEFAULT_WIDTH: u32 = 960;
-// AGREED LIMIT (owner, 2026-11-28): a GIF frame 16–3,840 pixels wide (longest side 3,840), 0.1–600 s a slide — refused outside in words — why: item 26 rule 5, "Timers, memory, and safety - agreed" — arbitrary by agreement (0.1 s: viewers draw shorter delays as 0.1 s).
+// AGREED LIMIT (owner, 2026-11-28): a GIF frame 16–3,840 pixels wide (longest side 3,840), 0.1–600 s a slide — refused outside in words, a width that would make a tall slide's frame taller than 3,840 too — why: item 26 rule 5, "Timers, memory, and safety - agreed" — arbitrary by agreement (0.1 s: viewers draw shorter delays as 0.1 s). (item 76: a tall slide's frame was made narrower without a word.)
 pub const MIN_WIDTH: u32 = 16;
 pub const MAX_WIDTH: u32 = 3840;
 /// Longest frame side: a very tall slide is scaled down to fit.
@@ -30,9 +30,9 @@ pub const DEFAULT_SECONDS: f64 = 5.0;
 /// GIF delays are in hundredths of a second; viewers treat delays under 0.02 s as 0.1 s anyway.
 pub const MIN_SECONDS: f64 = 0.1;
 pub const MAX_SECONDS: f64 = 600.0;
-/// WHIQ: a `slides` list longer than this is not a request but hostile input. Frame counts are
-/// otherwise not limited: an export to a file streams frame by frame (one frame in memory).
-// AGREED LIMIT (owner, 2026-11-28): 100,000 frames; 200,000,000 pixels (or half the memory budget) for a GIF built in memory — refused in words — why: item 26 rule 5, "Timers, memory, and safety - agreed" — necessary against hostile input (a file streams frame by frame).
+/// WHIQ: a `slides` list longer than this is not a request but hostile input, for a GIF written to a file too; a file streams frame by
+/// frame (one frame in memory), so its pixels are not limited.
+// AGREED LIMIT (owner, 2026-11-28): 100,000 frames for every GIF; 200,000,000 pixels (or half the memory budget) for a GIF built in memory — refused in words — why: item 26 rule 5, "Timers, memory, and safety - agreed" — necessary against hostile input (a file streams frame by frame). (item 76, fault 9: the comments said a GIF written to a file had no cap on frames.)
 pub const MAX_FRAMES: usize = 100_000;
 /// Floor of the in-memory cap below (≈ 96 Full HD frames or 480 frames at 960×540).
 pub const MAX_TOTAL_PIXELS: u64 = 200_000_000;
@@ -214,7 +214,25 @@ pub fn encode(doc: &Presentation, opts: &GifOptions) -> Result<GifOutput> {
     encode_within(doc, opts, max_total_pixels_in_memory())
 }
 
+/// A width that would make this deck's frames taller than [`MAX_SIDE`], refused in words naming the widest that fits.
+fn check_frame(doc: &Presentation, width: u32) -> Result<()> {
+    let (sw, sh) = (doc.slide_size.width, doc.slide_size.height);
+    if !(sw.is_finite() && sh.is_finite() && sw > 0.0 && sh > 0.0) {
+        return Ok(());
+    }
+    let h = f64::from(width) * sh / sw;
+    if h > f64::from(MAX_SIDE) {
+        let most = (f64::from(MAX_SIDE) * sw / sh).floor().max(f64::from(MIN_WIDTH)) as u32;
+        return Err(bad(
+            CMD,
+            format!("a {width}-pixel-wide frame of this deck's tall slides would be {h:.0} pixels tall; a GIF frame is at most {MAX_SIDE} a side — send width {most} or less"),
+        ));
+    }
+    Ok(())
+}
+
 fn encode_within(doc: &Presentation, opts: &GifOptions, cap: u64) -> Result<GifOutput> {
+    check_frame(doc, opts.width)?;
     let frames = opts.frames(doc)?;
     let (w, h) = frame_size(doc, opts.width);
     let total = (frames.len() as u64).saturating_mul(u64::from(w)).saturating_mul(u64::from(h));
@@ -240,6 +258,7 @@ fn encode_within(doc: &Presentation, opts: &GifOptions, cap: u64) -> Result<GifO
 pub fn encode_into(doc: &Presentation, opts: &GifOptions, sink: &mut dyn std::io::Write) -> Result<GifOutput> {
     use image::codecs::gif::{GifEncoder, Repeat};
 
+    check_frame(doc, opts.width)?;
     let frames = opts.frames(doc)?;
     let delay_cs = opts.delay_cs()?;
     let (w, h) = frame_size(doc, opts.width);
@@ -426,11 +445,14 @@ mod tests {
     #[test]
     fn sizes_are_bounded() {
         let mut s = deck();
-        // A very tall slide is scaled down so no side exceeds MAX_SIDE.
+        // A very tall slide: a width that would pass MAX_SIDE is refused, naming the widest that fits (item 76: it was made narrower).
         s.execute("design.slideSize", &json!({"w": 100.0, "h": 4000.0, "scale": "none"})).unwrap();
         let doc = &s.doc().unwrap().doc;
         let (w, h) = frame_size(doc, MAX_WIDTH);
         assert!(w >= 1 && h <= MAX_SIDE && w <= MAX_WIDTH, "{w}×{h}");
+        let e = check_frame(doc, 640).unwrap_err().to_string();
+        assert!(e.contains("send width 96 or less"), "{e}");
+        assert!(check_frame(doc, 96).is_ok());
         // The total pixel budget stops huge requests before anything is rendered.
         let mut big = Presentation::clone(doc);
         big.slide_size = deckcraft_geom::Size::new(960.0, 540.0);

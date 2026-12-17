@@ -309,7 +309,7 @@ pub fn master_text_style(pres: &Presentation, m: &deckcraft_model::Master, sh: &
         Some(deckcraft_model::Fill::Solid { color }) => ctx.color(color, None),
         _ => deckcraft_model::Rgba::rgb(0x60, 0x60, 0x60),
     };
-    TextStyle { family, size: r.size.unwrap_or(12.0).clamp(1.0, 400.0), bold: r.bold == Some(true), italic: r.italic == Some(true), color }
+    TextStyle { family, size: r.size.unwrap_or(12.0).clamp(1.0, 4000.0), /* (item 76: a size's whole range, 1–4,000 pt as everywhere — it was 400) */ bold: r.bold == Some(true), italic: r.italic == Some(true), color }
 }
 
 /// One laid-out piece of master text on a page of `paper` points: a run's text on one line, its

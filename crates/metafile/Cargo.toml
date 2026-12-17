@@ -9,6 +9,7 @@ description = "DeckCraft metafiles (ported from WordCraft): parses Windows WMF a
 workspace = true
 
 [dependencies]
+deckcraft-geom = { workspace = true }
 kurbo = { workspace = true }
 thiserror = { workspace = true }
 image = { workspace = true }

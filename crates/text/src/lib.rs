@@ -173,6 +173,8 @@ impl Deco {
                 let mut out = Vec::new();
                 let mut x = r.x0;
                 let mut k = 0usize;
+                // AGREED LIMIT (owner, 2026-11-28): 10,000 dashes of one underline — past them the rest is drawn solid, said — why: item 26
+                // rule 5, "Timers, memory, and safety - agreed" (classified in item 76) — necessary against runaway work (a hostile dash on a long line).
                 while x < r.x1 && out.len() < 10_000 {
                     let len = pat.get(k % pat.len()).copied().unwrap_or(1.0) * unit;
                     if k.is_multiple_of(2) {
@@ -180,6 +182,10 @@ impl Deco {
                     }
                     x += len;
                     k += 1;
+                }
+                if x < r.x1 {
+                    out.push(Rect::new(x, r.y0, r.x1, r.y1));
+                    deckcraft_geom::limits::hit("underline-dashes", || "a dashed underline of more than 10,000 dashes is drawn solid past them".to_string());
                 }
                 out
             }
@@ -588,7 +594,7 @@ fn letters(list: &[char], n: u32) -> String {
     let len = list.len().max(1) as u32;
     let Some(i) = n.checked_sub(1) else { return String::new() };
     let c = list.get((i % len) as usize).copied().unwrap_or('?');
-    std::iter::repeat_n(c, (i / len + 1).min(50) as usize).collect()
+    std::iter::repeat_n(c, (i / len + 1) as usize).collect() // (item 76: as PowerPoint, item 1,300 and on too — it stopped at 50 letters)
 }
 
 /// `n` written with the digits `zero..zero+9` (Thai, Devanagari, full-width digits).
@@ -2340,6 +2346,8 @@ fn layout_scaled(ctx: &Ctx, shape: &Shape, body: &TextBody, bp: &BodyProps, opts
                         let tg = face.map(|f| f.glyph_for('\u{0640}')).unwrap_or(0);
                         let tw = face.map(|f| f.advance(tg) * size / f.upem.max(1.0)).unwrap_or(0.0);
                         if tg != 0 && tw > 0.0 {
+                            // AGREED LIMIT (owner, 2026-11-28): 256 kashidas stretch one Arabic gap — a wider gap is left open past them — why:
+                            // item 26 rule 5 (classified in item 76) — necessary against runaway work (a hostile justification width).
                             let count = ((kash / tw).ceil() as usize).clamp(1, 256);
                             for i in 0..count {
                                 r.glyphs.push((tg, cl + (i as f64 * tw).min((kash - tw).max(0.0)), base_y));

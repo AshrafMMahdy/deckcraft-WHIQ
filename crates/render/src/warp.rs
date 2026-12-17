@@ -13,6 +13,9 @@ use vello_cpu::peniko;
 use crate::{ParaState, color, glyph, scale_of, text_transform};
 
 /// Most points one warped glyph may have (a hostile size or zoom can't explode the work).
+// AGREED LIMIT (owner, 2026-11-28): 40,000 points a warped glyph, 512 pieces a segment; the guide 100,000 points and 4,096 parallel
+// lines (geom::warp) — past them the WordArt is drawn coarser, said — why: item 26 rule 5, "Timers, memory, and safety - agreed"
+// (classified in item 76) — necessary against runaway work (a hostile size or zoom).
 const MAX_POINTS: usize = 40_000;
 
 /// The line of `l` a glyph of paragraph `para` on baseline `y` belongs to.

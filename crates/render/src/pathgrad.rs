@@ -140,6 +140,11 @@ pub fn polygons(path: &BezPath) -> Vec<Vec<Point>> {
             poly.push(f);
         }
     }
+    // AGREED LIMIT (owner, 2026-11-28): 100,000 points of an outline shaded by a path gradient — a denser one is filled without the
+    // gradient, said — why: item 26 rule 5 (classified in item 76) — necessary against runaway work.
+    if out.iter().any(|p| p.len() >= 100_000) {
+        deckcraft_geom::limits::hit("pathgrad-points", || "a shape outline of more than 100,000 points is filled without its path gradient".to_string());
+    }
     out.retain(|p| p.len() > 2 && p.len() < 100_000);
     out
 }

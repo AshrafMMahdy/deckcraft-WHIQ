@@ -18,6 +18,9 @@ use vello_cpu::{Pixmap, peniko};
 use crate::light::Lighting;
 
 /// Longest side of the rasterised lighting, in pixels.
+// AGREED LIMIT (owner, 2026-11-28): bevel lighting drawn at 512 px a side (2,048 at most), a path gradient at 384 (4,096), 64,000,000
+// pixel × edge tests — the picture is smoothed up to the shape's size — why: item 26 rule 5, "Timers, memory, and safety - agreed"
+// (classified in item 76) — necessary against runaway work (each pixel tests every edge of the outline).
 const MAX_SIDE: f64 = 512.0;
 
 /// A top bevel: its width and height in points and its preset.

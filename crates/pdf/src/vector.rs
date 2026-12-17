@@ -291,6 +291,12 @@ impl VectorWriter<'_> {
             let b = inv.transform_rect_bbox(path.bounding_box());
             let (c0, c1) = ((b.x0 / w).floor() as i64, (b.x1 / w).ceil() as i64);
             let (r0, r1) = ((b.y0 / h).floor() as i64, (b.y1 / h).ceil() as i64);
+            // AGREED LIMIT (owner, 2026-11-28): 4,096 tiles of a tiled picture fill drawn in a vector PDF — a fill of more is left out of
+            // that page, said — why: item 26 rule 5, "Timers, memory, and safety - agreed" (classified in item 76) — necessary against runaway work (each
+            // tile is its own drawing in the file).
+            if (c1 - c0).saturating_mul(r1 - r0) > 4096 {
+                deckcraft_geom::limits::hit("pdf-tiles", || "a tiled picture fill of more than 4,096 tiles is left out of the PDF; export with raster: true to draw it".to_string());
+            }
             if (c1 - c0).saturating_mul(r1 - r0) <= 4096 {
                 for r in r0..r1 {
                     for c in c0..c1 {

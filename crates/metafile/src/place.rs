@@ -107,6 +107,9 @@ impl Item {
         let Item::Bitmap { width, height, rgba, .. } = self else { return None };
         let (w, h, px) = (*width, *height, std::mem::take(rgba));
         let sides = (1..=MAX_BITMAP_SIDE).contains(&w) && (1..=MAX_BITMAP_SIDE).contains(&h);
+        if w > MAX_BITMAP_SIDE || h > MAX_BITMAP_SIDE {
+            crate::cut();
+        }
         (sides && px.len() == (w as usize).saturating_mul(h as usize).saturating_mul(4)).then_some((w, h, px))
     }
 }
@@ -164,5 +167,9 @@ fn bez(segs: &[Seg]) -> BezPath {
 
 /// Whether a placed box is finite and within ±[`MAX_COORD`].
 fn in_range(b: Rect) -> bool {
-    [b.x0, b.y0, b.x1, b.y1].iter().all(|v| v.is_finite() && v.abs() < MAX_COORD)
+    let ok = [b.x0, b.y0, b.x1, b.y1].iter().all(|v| v.is_finite() && v.abs() < MAX_COORD);
+    if !ok {
+        crate::cut();
+    }
+    ok
 }

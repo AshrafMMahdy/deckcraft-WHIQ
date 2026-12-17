@@ -370,6 +370,8 @@ const SYSTEM_FALLBACKS: &[&str] = &[
 ];
 
 static NEXT_ID: AtomicU32 = AtomicU32::new(1);
+// AGREED LIMIT (owner, 2026-11-28): 50,000 glyph outlines cached — past it the cache starts again; nothing is lost — why: item 26 rule 5,
+// "Timers, memory, and safety - agreed" (classified in item 76) — arbitrary by agreement (a cache).
 const OUTLINE_CACHE_MAX: usize = 50_000;
 
 fn name(font: &skrifa::FontRef<'_>, ids: &[StringId]) -> Option<String> {
@@ -422,10 +424,10 @@ const OUTLINE_TABLES: [&[u8; 4]; 4] = [b"glyf", b"CFF ", b"CFF2", b"VARC"];
 #[cfg(not(target_arch = "wasm32"))]
 fn file_face_names(path: &std::path::Path) -> Vec<(String, String)> {
     use std::io::{Read, Seek, SeekFrom};
-    /// Caps on what a (possibly damaged) file can make the scan read.
-    const MAX_FACES: u32 = 256;
-    const MAX_NAME_TABLE: u32 = 1 << 20;
+    // (item 76: every face of a collection and a name table of any size the file holds — they were 256 faces and 1 MB; what a damaged
+    // header claims is held to the file's own length, so it cannot make the scan read or allocate past the file)
     let Ok(mut file) = std::fs::File::open(path) else { return vec![] };
+    let file_len = file.metadata().map(|m| m.len()).unwrap_or(0);
     let mut read_at = |offset: u64, len: usize| -> Option<Vec<u8>> {
         let mut buf = vec![0; len];
         file.seek(SeekFrom::Start(offset)).ok()?;
@@ -436,7 +438,7 @@ fn file_face_names(path: &std::path::Path) -> Vec<(String, String)> {
     let Some(head) = read_at(0, 12) else { return vec![] };
     // A collection lists where each face's table directory starts.
     let starts: Vec<u32> = if head.starts_with(b"ttcf") {
-        let n = be32(&head, 8).unwrap_or(0).min(MAX_FACES) as usize;
+        let n = (u64::from(be32(&head, 8).unwrap_or(0)).min(file_len.saturating_sub(12) / 4)) as usize;
         read_at(12, n * 4).map(|b| b.as_chunks::<4>().0.iter().map(|c| u32::from_be_bytes(*c)).collect()).unwrap_or_default()
     } else {
         vec![0]
@@ -452,7 +454,7 @@ fn file_face_names(path: &std::path::Path) -> Vec<(String, String)> {
             }
             let rec = records.as_chunks::<16>().0.iter().find(|r| r.starts_with(b"name"))?;
             let (offset, len) = (be32(rec, 8)?, be32(rec, 12)?);
-            if len > MAX_NAME_TABLE {
+            if u64::from(offset) + u64::from(len) > file_len {
                 return None;
             }
             let table = read_at(offset.into(), len as usize)?;
@@ -476,11 +478,12 @@ fn file_face_names(path: &std::path::Path) -> Vec<(String, String)> {
 }
 
 /// Folder depth below a font folder that the system scan descends.
+// AGREED LIMIT (owner, 2026-11-28): 12 folder levels below a font folder scanned (logged when a deeper one is passed over), and a font file
+// of 512 MB at most read (the biggest CJK collections are a few hundred MB) — why: item 26 rule 6, "Necessary limits - agreed"
+// (classified in item 76) — necessary against a link loop and because a font file is read whole into memory. (item 76: every entry of the folders is
+// looked at — the scan stopped after 200,000 — and a missing glyph is looked for in fonts up to this size, not 40 or 64 MB.)
 #[cfg(not(target_arch = "wasm32"))]
 const MAX_SCAN_DEPTH: usize = 12;
-/// Directory entries the system scan looks at in all.
-#[cfg(not(target_arch = "wasm32"))]
-const MAX_SCAN_ENTRIES: usize = 200_000;
 /// The largest font file read (the biggest CJK collections are a few hundred MB).
 #[cfg(not(target_arch = "wasm32"))]
 pub const MAX_FONT_FILE: u64 = 512 << 20;
@@ -564,7 +567,7 @@ fn xdg_font_dirs(data_home: Option<&str>, data_dirs: Option<&str>, home: Option<
         }
     }
     let dirs = data_dirs.filter(|d| !d.is_empty()).unwrap_or("/usr/local/share:/usr/share");
-    v.extend(dirs.split(':').filter(|d| d.starts_with('/')).take(64).map(|d| std::path::Path::new(d).join("fonts")));
+    v.extend(dirs.split(':').filter(|d| d.starts_with('/')).map(|d| std::path::Path::new(d).join("fonts"))); // (item 76: every data folder — it was 64)
     v
 }
 
@@ -574,7 +577,7 @@ fn fontconfig_files() -> Vec<std::path::PathBuf> {
     if let Ok(entries) = std::fs::read_dir("/etc/fonts/conf.d") {
         let mut files: Vec<_> = entries.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "conf")).collect();
         files.sort();
-        files.truncate(512);
+        // (item 76: every configuration file — it was the first 512)
         v.extend(files);
     }
     v
@@ -598,7 +601,7 @@ fn fontconfig_dirs(text: &str, data_home: Option<&str>, home: Option<&std::path:
         let Some(end) = body.find("</dir>") else { break };
         let path = body[..end].trim();
         rest = &body[end..];
-        if attrs.trim_end().ends_with('/') || path.is_empty() || v.len() >= 64 {
+        if attrs.trim_end().ends_with('/') || path.is_empty() { // (item 76: every font folder named — it was 64)
             continue;
         }
         let p = if attrs.contains("prefix=\"xdg\"") {
@@ -952,26 +955,20 @@ impl FontDb {
         let mut stack: Vec<(std::path::PathBuf, usize)> = self.font_dirs.iter().map(|d| (d.clone(), 0)).collect();
         // Each folder once, however links lead back to it.
         let mut visited = std::collections::HashSet::new();
-        let mut entries = 0usize;
         while let Some((d, depth)) = stack.pop() {
             if !visited.insert(std::fs::canonicalize(&d).unwrap_or_else(|_| d.clone())) {
                 continue;
             }
             let Ok(rd) = std::fs::read_dir(&d) else { continue };
             for e in rd.flatten() {
-                // A link to `/` or a vast tree mustn't turn start-up into a disk crawl.
-                entries += 1;
-                if entries > MAX_SCAN_ENTRIES {
-                    log::warn!("font scan stopped after {MAX_SCAN_ENTRIES} entries");
-                    stack.clear();
-                    break;
-                }
                 let p = e.path();
                 // Follows links: what matters is what the entry leads to.
                 let Ok(meta) = std::fs::metadata(&p) else { continue };
                 if meta.is_dir() {
                     if depth < MAX_SCAN_DEPTH {
                         stack.push((p, depth + 1));
+                    } else {
+                        log::warn!("font scan: {} is more than {MAX_SCAN_DEPTH} folders deep and is passed over", p.display());
                     }
                     continue;
                 }
@@ -1258,7 +1255,7 @@ impl FontDb {
         paths.sort();
         paths.dedup();
         for p in paths {
-            if std::fs::metadata(&p).map(|m| m.len() > 40 << 20).unwrap_or(true) {
+            if std::fs::metadata(&p).map(|m| m.len() > MAX_FONT_FILE).unwrap_or(true) {
                 continue;
             }
             let Ok(data) = std::fs::read(&p) else { continue };
@@ -1352,7 +1349,7 @@ impl FontDb {
         paths.sort();
         paths.dedup();
         for p in paths {
-            if std::fs::metadata(&p).map(|m| m.len() > 40 << 20).unwrap_or(true) {
+            if std::fs::metadata(&p).map(|m| m.len() > MAX_FONT_FILE).unwrap_or(true) {
                 continue;
             }
             let Ok(data) = std::fs::read(&p) else { continue };
@@ -1387,7 +1384,7 @@ impl FontDb {
         paths.sort();
         paths.dedup();
         for p in paths {
-            if std::fs::metadata(&p).map(|m| m.len() > 64 << 20).unwrap_or(true) {
+            if std::fs::metadata(&p).map(|m| m.len() > MAX_FONT_FILE).unwrap_or(true) {
                 continue;
             }
             let Ok(data) = std::fs::read(&p) else { continue };

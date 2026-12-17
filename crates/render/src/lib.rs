@@ -1566,6 +1566,8 @@ pub(crate) fn scale_of(m: Affine) -> f64 {
     m.determinant().abs().sqrt()
 }
 
+// AGREED LIMIT (owner, 2026-11-28): a blur of 500 px at most (glow, soft edges, shadow) — a stronger one looks the same and costs more —
+// why: item 26 rule 5, "Timers, memory, and safety - agreed" (classified in item 76) — necessary against runaway work.
 fn blur(sigma: f64) -> Filter {
     Filter::from_primitive(FilterPrimitive::GaussianBlur { std_deviation: sigma.clamp(0.0, 500.0) as f32, edge_mode: EdgeMode::None })
 }
@@ -1751,6 +1753,8 @@ fn dash_with_caps(mut pat: Vec<f64>, cap: kurbo::Cap, width: f64) -> Vec<f64> {
 /// tiny dash on a huge shape (a 1 EMU-wide `custDash` on a 2147483647 EMU rectangle) would
 /// otherwise need gigabytes and abort the app when the slide is drawn. Past this count the
 /// pattern is scaled up evenly, which looks the same: the dashes are far below a pixel by then.
+// AGREED LIMIT (owner, 2026-11-28): 20,000 dashes a stroke, then the pattern is scaled up evenly (the dashes are below a pixel by then,
+// so it looks the same) — why: item 26 rule 5, "Timers, memory, and safety - agreed" (classified in item 76) — necessary against runaway work.
 const MAX_DASHES: f64 = 20_000.0;
 
 fn limit_dash_count(path: &BezPath, pat: Vec<f64>) -> Vec<f64> {

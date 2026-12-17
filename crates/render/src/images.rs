@@ -7,16 +7,22 @@ use std::sync::{Arc, Mutex};
 use deckcraft_model::style::PictureAdjust;
 use vello_cpu::Pixmap;
 
-const BUDGET: usize = 512 << 20;
-
-/// Largest straight-RGBA picture a decode may produce (bytes, 4 per pixel). Checked from the
-/// header before decoding and again before the conversion to RGBA, which the decoder's own
-/// allocation limit doesn't cover (a grey image converts to four times its decoded size).
-const MAX_RGBA: u64 = 512 << 20;
+/// Decoded pictures held for drawing, and the largest one decoded: each a quarter of the memory budget (item 76, R2: they were fixed
+/// 512 MB; a picture past it is drawn as an empty frame and that is said). Checked from the header before decoding and again before
+/// the conversion to RGBA, which the decoder's own allocation limit doesn't cover (a grey image converts to four times its size).
+fn cache_budget() -> usize {
+    usize::try_from(deckcraft_model::spill::memory_budget() / 4).unwrap_or(usize::MAX)
+}
+fn max_rgba() -> u64 {
+    deckcraft_model::spill::memory_budget() / 4
+}
 
 /// Pictures that failed to decode, remembered so they aren't retried every frame: at most this
 /// many, holding at most this many encoded bytes (oldest forgotten first). Larger failed inputs
 /// aren't kept at all.
+// AGREED LIMIT (owner, 2026-11-28): 256 failed pictures (64 MB) remembered so they are not decoded again every frame — a forgotten one is
+// only tried again — why: item 26 rule 5, "Timers, memory, and safety - agreed" (classified in item 76) — arbitrary by agreement
+// (a cache: nothing is lost).
 const BAD_MAX: usize = 256;
 const BAD_BUDGET: usize = 64 << 20;
 
@@ -153,13 +159,11 @@ pub fn decode(bytes: &[u8]) -> Option<image::RgbaImage> {
 
 /// [`decode`], with a metafile drawn with its longer side `side` px.
 fn decode_at(bytes: &[u8], side: u32) -> Option<image::RgbaImage> {
-    if bytes.len() > 512 << 20 {
-        return None;
-    }
+    // (item 76: encoded bytes of any size — they are in memory already; the decoded size is what the budget holds)
     if crate::metafile::is_metafile(bytes) {
         return crate::metafile::rasterize(bytes, side);
     }
-    decode_raster(bytes, MAX_RGBA)
+    decode_raster(bytes, max_rgba())
 }
 
 impl Cache {
@@ -184,9 +188,15 @@ impl Cache {
     }
 }
 
-/// Whether a `w` × `h` picture fits [`MAX_RGBA`] (`max`: the cap in bytes).
+/// Whether a `w` × `h` picture fits `max` bytes decoded; one that does not is said.
 fn fits(w: u32, h: u32, max: u64) -> bool {
-    w > 0 && h > 0 && (w as u64) * (h as u64) * 4 <= max
+    let ok = w > 0 && h > 0 && (w as u64) * (h as u64) * 4 <= max;
+    if !ok && w > 0 && h > 0 {
+        deckcraft_geom::limits::hit("picture-too-large", || {
+            format!("a {w}×{h} picture needs more than a quarter of the memory budget decoded ({} MB, --max-memory-mb); it is drawn as an empty frame", max >> 20)
+        });
+    }
+    ok
 }
 
 /// Decode a raster picture to RGBA, refusing (before decoding, by its header, and again before
@@ -229,7 +239,8 @@ pub fn dpi(bytes: &[u8]) -> Option<(f64, f64)> {
     let be16 = |b: &[u8], i: usize| b.get(i..i + 2).map(|s| u16::from_be_bytes([s[0], s[1]]));
     if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
         let mut i = 8usize;
-        for _ in 0..64 {
+        // (item 76: every chunk up to the image data — past 64 the resolution was not found; each step moves on, so it ends)
+        loop {
             let len = be32(bytes, i)? as usize;
             let kind = bytes.get(i + 4..i + 8)?;
             if kind == b"pHYs" {
@@ -241,7 +252,6 @@ pub fn dpi(bytes: &[u8]) -> Option<(f64, f64)> {
             }
             i = i.checked_add(12)?.checked_add(len)?;
         }
-        return None;
     }
     if bytes.starts_with(&[0xFF, 0xD8]) && bytes.get(6..11) == Some(b"JFIF\0".as_slice()) {
         let unit = *bytes.get(13)?;
@@ -308,7 +318,7 @@ fn ihdr_end(png: &[u8]) -> Option<usize> {
 
 fn has_phys(png: &[u8]) -> bool {
     let mut i = 8usize;
-    for _ in 0..64 {
+    loop {
         let len = match be_u32(png, i) {
             Some(n) => n as usize,
             None => return false,
@@ -325,7 +335,6 @@ fn has_phys(png: &[u8]) -> bool {
             _ => return false,
         };
     }
-    false
 }
 
 fn be_u32(bytes: &[u8], i: usize) -> Option<u32> {
@@ -384,7 +393,7 @@ pub fn decode_for(bytes: &Arc<Vec<u8>>, want: f64, adj: &PictureAdjust) -> Optio
         let n = w as usize * h as usize * 4;
         c.bytes += n;
         c.map.insert(key, Entry { _bytes: bytes.clone(), pm: pm.clone(), stamp: c.clock });
-        while c.bytes > BUDGET && c.map.len() > 1 {
+        while c.bytes > cache_budget() && c.map.len() > 1 {
             let Some(oldest) = c.map.iter().min_by_key(|(_, e)| e.stamp).map(|(k, _)| *k) else { break };
             if let Some(e) = c.map.remove(&oldest) {
                 c.bytes = c.bytes.saturating_sub(e.pm.width() as usize * e.pm.height() as usize * 4);
@@ -570,8 +579,8 @@ mod tests {
         let mut huge = png.clone();
         huge[16..20].copy_from_slice(&60_000u32.to_be_bytes());
         huge[20..24].copy_from_slice(&60_000u32.to_be_bytes());
-        assert!(decode_raster(&huge, MAX_RGBA).is_none());
-        assert!(!fits(60_000, 60_000, MAX_RGBA) && fits(8192, 8192, MAX_RGBA));
+        assert!(decode_raster(&huge, 512 << 20).is_none());
+        assert!(!fits(60_000, 60_000, 512 << 20) && fits(8192, 8192, 512 << 20));
     }
 
     #[test]

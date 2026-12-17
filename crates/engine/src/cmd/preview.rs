@@ -102,6 +102,12 @@ fn render_preview(s: &mut Session, p: &Value) -> Result<Value> {
             "bytes": page.stats.picture_bytes,
         },
     });
+    if page.stats.reencoded > 0 {
+        v["pictures"]["note"] = json!(format!(
+            "{} picture(s) larger than 3 MB, or past 24 MB of pictures in all, are drawn smaller in this preview; the deck keeps them whole",
+            page.stats.reencoded
+        ));
+    }
     if let Some(src) = src {
         v["source"] = json!(src);
     }

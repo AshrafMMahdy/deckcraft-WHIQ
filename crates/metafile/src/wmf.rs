@@ -259,7 +259,7 @@ fn charset(cv: &Canvas) -> u8 {
 /// array of i16 advances.
 fn ext_text_out(cv: &mut Canvas, r: Bytes) -> Option<()> {
     let (y, x) = (r.i16(6)?, r.i16(8)?);
-    let n = usize::from(r.u16(10)?).min(MAX_CHARS);
+    let n = crate::capped(usize::from(r.u16(10)?), MAX_CHARS);
     let opts = u32::from(r.u16(12)?);
     let has_rect = opts & (ETO_OPAQUE | ETO_CLIPPED) != 0;
     let rect = if has_rect { Some([i16s(r, 14), i16s(r, 16), i16s(r, 18), i16s(r, 20)]) } else { None };
@@ -277,7 +277,7 @@ fn ext_text_out(cv: &mut Canvas, r: Bytes) -> Option<()> {
 
 /// TEXTOUT (MS-WMF 2.3.3.20): string length, the string padded to a word, then y and x.
 fn text_out(cv: &mut Canvas, r: Bytes) -> Option<()> {
-    let n = usize::from(r.u16(6)?).min(MAX_CHARS);
+    let n = crate::capped(usize::from(r.u16(6)?), MAX_CHARS);
     let bytes = r.slice(8, n)?;
     let at = 8 + n.next_multiple_of(2);
     let (y, x) = (r.i16(at)?, r.i16(at + 2)?);

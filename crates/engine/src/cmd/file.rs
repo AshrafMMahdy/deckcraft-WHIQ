@@ -13,7 +13,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "New Presentation",
             ["File"],
             Some("Cmd+N"),
-            "{theme?: name, template?: starter name, size?: [w,h] pt, blank?: bool}",
+            "{theme?: name, template?: starter name, size?: [w,h] pt (72-4032 each: 1-56 in, PowerPoint's; default widescreen), blank?: bool}",
             always,
             new
         ),
@@ -33,7 +33,7 @@ pub fn specs() -> Vec<CommandSpec> {
         cmd!(noundo "file.saveAs", "Save As…", ["File"], Some("Cmd+Shift+S"), "{path, format?}", has_doc, save_as),
         cmd!(noundo "file.saveTemplate", "Save as Template…", ["File"], None, "{path}", has_doc, save_as),
         cmd!(query "file.saveBytes", "Save to Data", [], None, "{format?: deckcraft|pptx} → {data: base64}", has_doc, save_bytes_cmd),
-        cmd!(noundo "file.export", "Export…", ["File"], None, "{path, format?: png|jpeg|pptx|deckcraft|outline|pdf|gif (else by path), slide?: index, all?: bool, scale?: px per pt 0.01-16 (2; a picture at most 16,000 px a side), layout?: slides|notes|handouts (pdf), perPage?: 1|2|3|4|6|9, paper?: letter|a4|legal|a3 (pdf), orientation?: portrait|landscape (pdf), dpi?, raster?: bool (pdf: slides as pictures instead of vector artwork with real text), slides?: [index]|range (\"1-3,5\"), includeHidden?, textLayer?, frame?, width?: px 16-3840|small|medium|large|extraLarge (gif), secondsPerSlide?: 0.1-600 (gif; 5), loop?: bool (gif; true: forever)} → {path, bytes} or {files} (png, jpeg); gif adds frames, width, height, secondsPerSlide", has_doc, export),
+        cmd!(noundo "file.export", "Export…", ["File"], None, "{path, format?: png|jpeg|pptx|deckcraft|outline|pdf|gif (else by path), slide?: index, all?: bool, scale?: px per pt 0.01-16 (2; a picture at most 16,000 px a side), layout?: slides|notes|handouts (pdf), perPage?: 1|2|3|4|6|9, paper?: letter|a4|legal|a3 (pdf), orientation?: portrait|landscape (pdf), dpi?, raster?: bool (pdf: slides as pictures instead of vector artwork with real text), slides?: [index]|range (\"1-3,5\"), includeHidden?, textLayer?, frame?, width?: px 16-3840 (a tall slide's frame at most 3840 tall)|small|medium|large|extraLarge (gif), secondsPerSlide?: 0.1-600 (gif; 5), loop?: bool (gif; true: forever)} → {path, bytes} or {files} (png, jpeg); gif adds frames, width, height, secondsPerSlide", has_doc, export),
         cmd!(
             query "file.info",
             "Info",
@@ -76,12 +76,17 @@ fn theme_named(name: &str) -> Option<deckcraft_model::Theme> {
     deckcraft_model::theme::builtin_themes().into_iter().find(|t| t.name.eq_ignore_ascii_case(name))
 }
 
-fn slide_size(p: &Value) -> deckcraft_geom::Size {
-    p.get("size")
-        .and_then(Value::as_array)
-        .and_then(|a| Some(deckcraft_geom::Size::new(a.first()?.as_f64()?, a.get(1)?.as_f64()?)))
-        .filter(|s| s.width >= 1.0 && s.height >= 1.0 && s.width < 5000.0 && s.height < 5000.0)
-        .unwrap_or(defaults::WIDE)
+/// `size` of `file.new`: [w, h] in points within PowerPoint's 1–56 inches (72–4,032 pt) a side, as design.slideSize; widescreen when
+/// absent. (item 76: a size outside 1–5,000 pt, or one that was not two numbers, became widescreen without a word.)
+fn slide_size(p: &Value) -> Result<deckcraft_geom::Size> {
+    match p.get("size") {
+        None | Some(Value::Null) => Ok(defaults::WIDE),
+        Some(Value::Array(a)) if a.len() == 2 => Ok(deckcraft_geom::Size::new(
+            value_in("file.new", "size[0]", &a[0], 72.0, 4032.0)?,
+            value_in("file.new", "size[1]", &a[1], 72.0, 4032.0)?,
+        )),
+        Some(v) => Err(bad("file.new", format!("`size` takes [width, height] in points (72–4032 each), and {v} was sent"))),
+    }
 }
 
 fn templates(_s: &mut Session, _p: &Value) -> Result<Value> {
@@ -104,7 +109,7 @@ fn new(s: &mut Session, p: &Value) -> Result<Value> {
     if template.is_some() && bool_or(p, "blank", false) {
         return Err(bad("file.new", "a template is not a blank presentation"));
     }
-    let size = slide_size(p);
+    let size = slide_size(p)?;
     let (doc, template_name) = if let Some(name) = template {
         let doc = crate::templates::build(name, size)?;
         let chosen = crate::templates::find(name).map(|t| t.name);
@@ -840,7 +845,8 @@ fn export(s: &mut Session, p: &Value) -> Result<Value> {
             if let Some(text) = p.get("slides").and_then(Value::as_str) {
                 gp["slides"] = json!(parse_slide_range(text, st.doc.slides.len())?);
             }
-            // WHIQ: streamed into the file a frame at a time; no cap on frames or size.
+            // WHIQ: streamed into the file a frame at a time, so its size is not limited; its frames are 100,000 at most, as every GIF's
+            // (item 76, fault 9: this said there was no cap on frames).
             let opts = crate::gif_export::GifOptions::from_params(&gp)?;
             let (out, n) = gif_to_path(&st.doc, &opts, &path)?;
             Ok(json!({
