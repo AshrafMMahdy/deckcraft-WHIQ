@@ -13,7 +13,14 @@ fn ms_attr(e: &El, name: &str) -> Option<u32> {
     if v == "indefinite" {
         return None;
     }
-    v.parse::<f64>().ok().filter(|v| v.is_finite()).map(|v| v.clamp(0.0, 86_400_000.0) as u32)
+    // (item 76: the file format's whole range, 0 to 4,294,967,295 ms (`ST_TLTime`) — it was cut to 24 hours; a value outside it, which
+    // only a damaged file has, is read at the nearest end and said)
+    let v = v.parse::<f64>().ok().filter(|v| v.is_finite())?;
+    let max = f64::from(u32::MAX);
+    if !(0.0..=max).contains(&v) {
+        deckcraft_geom::limits::hit("pptx-time", || format!("a time of {v} ms in the file was read as {} ms: the format's times run 0 to 4,294,967,295 ms", v.clamp(0.0, max)));
+    }
+    Some(v.clamp(0.0, max) as u32)
 }
 
 pub fn transition(imp: &mut Imp, part: &Part, t: &El) -> Option<Transition> {
@@ -55,8 +62,14 @@ struct Found<'a> {
     trigger: Option<u32>,
 }
 
+// AGREED LIMIT (owner, 2026-11-28): 64 levels of a slide's timing tree read — deeper effects are left out and said — why: item 26 rule 5,
+// "Timers, memory, and safety - agreed" (classified in item 76) — necessary against a hostile file (the walk recurses).
+const TIMING_DEPTH: usize = 64;
+
 fn collect<'a>(e: &'a El, trigger: Option<u32>, out: &mut Vec<Found<'a>>, depth: usize) {
-    if depth > 64 || out.len() > 10_000 {
+    // (item 76: every effect is read — it was the first 10,000)
+    if depth > TIMING_DEPTH {
+        deckcraft_geom::limits::left_out("pptx-timing-depth", "animation effects nested deeper than 64 levels in a slide's timing", TIMING_DEPTH);
         return;
     }
     for c in e.elements() {
@@ -76,7 +89,7 @@ fn collect<'a>(e: &'a El, trigger: Option<u32>, out: &mut Vec<Found<'a>>, depth:
 }
 
 fn max_dur(e: &El, depth: usize) -> Option<u32> {
-    if depth > 64 {
+    if depth > TIMING_DEPTH {
         return None;
     }
     let mut best: Option<u32> = None;
@@ -183,7 +196,8 @@ pub fn animations(imp: &mut Imp, part: &Part, ctx: &IdCtx, timing: &El, _shapes:
         };
         a.repeat = match c.attr("repeatCount") {
             Some("indefinite") => u32::MAX,
-            Some(v) => v.parse::<f64>().ok().filter(|v| v.is_finite()).map(|v| (v / 1000.0).round().clamp(1.0, 10_000.0) as u32).unwrap_or(1),
+            // (item 76: the file's own count, at least 1 — it was cut to 10,000; the format stores it in thousandths of a 32-bit number)
+            Some(v) => v.parse::<f64>().ok().filter(|v| v.is_finite()).map(|v| (v / 1000.0).round().clamp(1.0, f64::from(u32::MAX / 1000)) as u32).unwrap_or(1),
             None => 1,
         };
         if let Some(m) = c.find("animMotion") {

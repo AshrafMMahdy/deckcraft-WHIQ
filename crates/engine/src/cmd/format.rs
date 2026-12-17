@@ -38,7 +38,7 @@ pub fn specs() -> Vec<CommandSpec> {
         cmd!("format.superscript", "Superscript", ["Home", "Font"], Some("Cmd+Shift+="), "{on?: bool}", has_text_or_shapes, superscript),
         cmd!("format.subscript", "Subscript", ["Home", "Font"], Some("Cmd+="), "{on?: bool}", has_text_or_shapes, subscript),
         cmd!("format.font", "Font", ["Home", "Font"], None, "{family}", has_text_or_shapes, font),
-        cmd!("format.size", "Font Size", ["Home", "Font"], None, "{size: pt}", has_text_or_shapes, size),
+        cmd!("format.size", "Font Size", ["Home", "Font"], None, "{size: pt (1-4000, PowerPoint's range)}", has_text_or_shapes, size),
         cmd!("format.grow", "Increase Font Size", ["Home", "Font"], Some("Cmd+Shift+."), "{}", has_text_or_shapes, grow),
         cmd!("format.shrink", "Decrease Font Size", ["Home", "Font"], Some("Cmd+Shift+,"), "{}", has_text_or_shapes, shrink),
         cmd!("format.color", "Font Color", ["Home", "Font"], None, "{color: #RRGGBB|accent1..6|tx1…|{scheme, lumMod…}}", has_text_or_shapes, color),
@@ -76,7 +76,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Character Spacing",
             ["Home", "Font"],
             None,
-            "{pt} (veryTight -3, tight -1.5, normal 0, loose 3, veryLoose 6)",
+            "{pt: -4000 to 4000 (the file format's range)} (veryTight -3, tight -1.5, normal 0, loose 3, veryLoose 6)",
             has_text_or_shapes,
             spacing
         ),
@@ -86,7 +86,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Font…",
             ["Home", "Font"],
             Some("Cmd+T"),
-            "{family?, size?: pt, bold?: bool, italic?: bool, underline?: none|sng|dbl|heavy|dotted|dash|wavy, color?, strike?: none|sng|dbl, baseline?: none|super|sub|<fraction>, caps?: none|small|all, spacing?: pt} — with none of these, opens the Font dialog",
+            "{family?, size?: pt, bold?: bool, italic?: bool, underline?: none|sng|dbl|heavy|dotted|dash|wavy, color?, strike?: none|sng|dbl, baseline?: none|super|sub|<fraction> (-1 to 1), caps?: none|small|all, spacing?: pt (-4000 to 4000)} — size 1-4000 pt; with none of these, opens the Font dialog",
             has_text_or_shapes,
             font_dialog
         ),
@@ -136,7 +136,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Bullets",
             ["Home", "Paragraph"],
             None,
-            "{on?: bool, char?: •|○|■|□|◆|➢|✓|–, color?, size?: % of text}",
+            "{on?: bool, char?: •|○|■|□|◆|➢|✓|–, color?, size?: % of text (25-400, PowerPoint's range)}",
             has_text_or_shapes,
             bullets
         ),
@@ -145,18 +145,18 @@ pub fn specs() -> Vec<CommandSpec> {
             "Numbering",
             ["Home", "Paragraph"],
             None,
-            "{on?: bool, scheme?: arabicPeriod|arabicParenR|romanUcPeriod|romanLcPeriod|alphaUcPeriod|alphaLcParenR|alphaLcPeriod, start?: n, color?, size?: % of text}",
+            "{on?: bool, scheme?: arabicPeriod|arabicParenR|romanUcPeriod|romanLcPeriod|alphaUcPeriod|alphaLcParenR|alphaLcPeriod, start?: n (1-32767), color?, size?: % of text (25-400)} (PowerPoint's ranges)",
             has_text_or_shapes,
             numbering
         ),
-        cmd!("format.indent", "Increase List Level", ["Home", "Paragraph"], Some("Tab"), "{}", has_text_or_shapes, |s, _| level(s, 1)),
+        cmd!("format.indent", "Increase List Level", ["Home", "Paragraph"], Some("Tab"), "{} (PowerPoint's 9 list levels: a paragraph on the last one stays there)", has_text_or_shapes, |s, _| level(s, 1)),
         cmd!("format.outdent", "Decrease List Level", ["Home", "Paragraph"], Some("Shift+Tab"), "{}", has_text_or_shapes, |s, _| level(s, -1)),
         cmd!(
             "format.lineSpacing",
             "Line Spacing",
             ["Home", "Paragraph"],
             None,
-            "{lines?: 1.0|1.5|2.0…, pt?: exactly}",
+            "{lines?: 1.0|1.5|2.0… (0-9.99), pt?: exactly (0-1584)} (PowerPoint's ranges)",
             has_text_or_shapes,
             line_spacing
         ),
@@ -165,7 +165,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Paragraph…",
             ["Format"],
             None,
-            "{align?, indentLeft?: pt, indentFirst?: pt (negative = hanging), spaceBefore?: pt, spaceAfter?: pt, lineSpacing?: lines, lineSpacingPt?: pt}",
+            "{align?: left|center|right|justify|distributed, indentLeft?: pt, indentFirst?: pt (negative = hanging), spaceBefore?: pt, spaceAfter?: pt, lineSpacing?: lines, lineSpacingPt?: pt} (PowerPoint's ranges: indentFirst -1584 to 1584 pt, the other pt values 0-1584, lineSpacing 0-9.99 lines)",
             has_text_or_shapes,
             paragraph
         ),
@@ -175,7 +175,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Paragraph…",
             ["Home", "Paragraph"],
             None,
-            "{align?: left|center|right|justify|justLow|distributed, indentLeft?: pt, indentRight?: pt, special?: none|first|hanging, specialBy?: pt, indentFirst?: pt, spaceBefore?: pt, spaceAfter?: pt, spaceBeforeKind?: pts|pct, spaceAfterKind?: pts|pct, lineSpacing?: lines, lineSpacingPt?: pt} — with none of these, opens the Paragraph dialog",
+            "{align?: left|center|right|justify|justLow|distributed, indentLeft?: pt, indentRight?: pt, special?: none|first|hanging, specialBy?: pt, indentFirst?: pt, spaceBefore?: pt, spaceAfter?: pt, spaceBeforeKind?: pts|pct, spaceAfterKind?: pts|pct, lineSpacing?: lines, lineSpacingPt?: pt} (PowerPoint's ranges: indentFirst -1584 to 1584 pt, the other pt values 0-1584, spacing in lines 0-10, lineSpacing 0-9.99) — with none of these, opens the Paragraph dialog",
             has_text_or_shapes,
             paragraph_dialog
         ),
@@ -184,7 +184,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Tabs…",
             ["Home", "Paragraph"],
             None,
-            "{set?: [{pos, align?}] (replaces all), add?: {pos, align?: l|ctr|r|dec}, move?: {from, to}, remove?: pos, clear?: bool, defaultTab?: pt} on the selected paragraphs; with none of them, opens the Tabs dialog (pos in pt from the text area's left)",
+            "{set?: [{pos, align?}] (replaces all), add?: {pos, align?: l|ctr|r|dec}, move?: {from, to}, remove?: pos, clear?: bool, defaultTab?: pt} on the selected paragraphs; with none of them, opens the Tabs dialog (pos in pt from the text area's left, 0-1584; defaultTab 1-1584; at most 32 stops a paragraph, PowerPoint's)",
             has_text_or_shapes,
             tabs
         ),
@@ -198,7 +198,7 @@ pub fn specs() -> Vec<CommandSpec> {
             has_text_or_shapes,
             direction
         ),
-        cmd!("format.columns", "Columns", ["Home", "Paragraph"], None, "{count, spacing?: pt}", has_text_or_shapes, columns),
+        cmd!("format.columns", "Columns", ["Home", "Paragraph"], None, "{count: 1-16, spacing?: pt (0-1584)} (PowerPoint's ranges)", has_text_or_shapes, columns),
         cmd!("format.autofit", "Autofit", ["Format Shape", "Text Box"], None, "{mode: none|shrink|resize}", has_text_or_shapes, autofit),
         cmd!("format.wrap", "Wrap Text in Shape", ["Format Shape", "Text Box"], None, "{on: bool}", has_text_or_shapes, wrap),
         cmd!(
@@ -306,7 +306,7 @@ fn font(s: &mut Session, p: &Value) -> Result<Value> {
     format_run(s, &move |r| r.font = Some(f.clone()))
 }
 fn size(s: &mut Session, p: &Value) -> Result<Value> {
-    let v = f64_param(p, "size").ok_or_else(|| bad("format.size", "missing `size`"))?.clamp(1.0, 4000.0);
+    let v = num_in(p, "size", "format.size", 1.0, 4000.0)?.ok_or_else(|| bad("format.size", "missing `size` (1 to 4000 pt)"))?;
     format_run(s, &move |r| r.size = Some(v))
 }
 
@@ -354,11 +354,7 @@ fn with_transparency(c: &mut ColorRef, transparency: f64) {
 /// fill takes the colour it shows now (from the placeholder, master or theme) so only its
 /// opacity changes.
 fn text_transparency(s: &mut Session, p: &Value) -> Result<Value> {
-    let v = f64_param(p, "value").ok_or_else(|| bad("format.textTransparency", "missing `value` (0–1)"))?;
-    if !v.is_finite() {
-        return Err(bad("format.textTransparency", "`value` must be a number from 0 to 1"));
-    }
-    let v = v.clamp(0.0, 1.0);
+    let v = num_in(p, "value", "format.textTransparency", 0.0, 1.0)?.ok_or_else(|| bad("format.textTransparency", "missing `value` (0–1)"))?;
     let shown = match current_run(s).fill {
         Some(f @ (Fill::Solid { .. } | Fill::Gradient(_))) => f,
         _ => Fill::solid(ColorRef::scheme(SchemeSlot::Tx1)),
@@ -408,7 +404,7 @@ fn caps(s: &mut Session, p: &Value) -> Result<Value> {
     format_run(s, &move |r| r.caps = Some(c))
 }
 fn spacing(s: &mut Session, p: &Value) -> Result<Value> {
-    let v = f64_param(p, "pt").unwrap_or(0.0).clamp(-100.0, 400.0);
+    let v = num_in(p, "pt", "format.spacing", -4000.0, 4000.0)?.unwrap_or(0.0);
     format_run(s, &move |r| r.spacing = Some(v))
 }
 
@@ -505,7 +501,7 @@ fn font_edits(p: &Value) -> Result<FontEdits> {
         None => None,
         Some(v) => {
             let n = v.as_f64().filter(|n| n.is_finite()).ok_or_else(|| bad("format.fontDialog", "`size` must be a finite number"))?;
-            Some(n.clamp(1.0, 4000.0))
+            Some(in_range("format.fontDialog", "size", n, 1.0, 4000.0)?)
         }
     };
     let underline = match font_str(p, "underline")? {
@@ -536,7 +532,7 @@ fn font_edits(p: &Value) -> Result<FontEdits> {
         },
         Some(Value::Number(n)) => {
             let f = n.as_f64().filter(|v| v.is_finite()).ok_or_else(|| bad("format.fontDialog", "`baseline` must be finite"))?;
-            Some(f.clamp(-1.0, 1.0))
+            Some(in_range("format.fontDialog", "baseline", f, -1.0, 1.0)?)
         }
         Some(_) => return Err(bad("format.fontDialog", "`baseline` must be none, super, sub or a fraction")),
     };
@@ -551,7 +547,7 @@ fn font_edits(p: &Value) -> Result<FontEdits> {
         None => None,
         Some(v) => {
             let n = v.as_f64().filter(|n| n.is_finite()).ok_or_else(|| bad("format.fontDialog", "`spacing` must be a finite number"))?;
-            Some(n.clamp(-100.0, 400.0))
+            Some(in_range("format.fontDialog", "spacing", n, -4000.0, 4000.0)?)
         }
     };
     Ok(FontEdits { family, size, bold: font_bool(p, "bold")?, italic: font_bool(p, "italic")?, underline, color, strike, baseline, caps, spacing })
@@ -661,7 +657,7 @@ fn text_warp(s: &mut Session, p: &Value) -> Result<Value> {
                 let Some(n) = a.as_f64().filter(|n| n.is_finite()) else {
                     return Err(bad("format.textWarp", "adjust values must be finite numbers"));
                 };
-                v.push(n.clamp(-2.0e9, 2.0e9));
+                v.push(in_range("format.textWarp", "adj", n, -2.0e9, 2.0e9)?);
             }
             v
         }
@@ -781,7 +777,7 @@ fn bullets(s: &mut Session, p: &Value) -> Result<Value> {
     let on = on_param(p, Some(cur));
     let ch = str_param(p, "char").unwrap_or("•").to_string();
     let col = color_param(p, "color");
-    let size = f64_param(p, "size").map(|v| (v / 100.0).clamp(0.25, 4.0));
+    let size = num_in(p, "size", "format.bullets", 25.0, 400.0)?.map(|v| v / 100.0);
     let explicit_char = p.get("char").is_some();
     format_para(s, &move |para| {
         if on {
@@ -812,9 +808,9 @@ fn numbering(s: &mut Session, p: &Value) -> Result<Value> {
     let cur = matches!(current_para(s).bullet, Some(Bullet::AutoNum { .. }));
     let on = on_param(p, Some(cur));
     let scheme = str_param(p, "scheme").unwrap_or("arabicPeriod").to_string();
-    let start = p.get("start").and_then(Value::as_u64).map(|v| v.clamp(1, 32767) as u32).unwrap_or(1);
+    let start = whole_in(p, "start", "format.numbering", 1, 32767)?.map_or(1, |v| v as u32);
     let col = color_param(p, "color");
-    let size = f64_param(p, "size").map(|v| (v / 100.0).clamp(0.25, 4.0));
+    let size = num_in(p, "size", "format.numbering", 25.0, 400.0)?.map(|v| v / 100.0);
     format_para(s, &move |para| {
         if on {
             para.props.bullet = Some(Bullet::AutoNum { scheme: scheme.clone(), start_at: start });
@@ -839,6 +835,7 @@ fn numbering(s: &mut Session, p: &Value) -> Result<Value> {
 
 fn level(s: &mut Session, d: i32) -> Result<Value> {
     format_para(s, &move |p| {
+        // (PowerPoint's 9 list levels: the button does nothing on the last one — said in the command's doc)
         let l = (p.level as i32 + d).clamp(0, 8) as u8;
         // Explicit indents shift with the level.
         if l != p.level {
@@ -851,8 +848,11 @@ fn level(s: &mut Session, d: i32) -> Result<Value> {
 }
 
 fn line_spacing(s: &mut Session, p: &Value) -> Result<Value> {
-    let sp =
-        if let Some(pt) = f64_param(p, "pt") { Spacing::Pts(pt.clamp(0.0, 1584.0)) } else { Spacing::Pct(f64_or(p, "lines", 1.0).clamp(0.0, 9.99)) };
+    const CMD: &str = "format.lineSpacing";
+    let sp = match num_in(p, "pt", CMD, 0.0, 1584.0)? {
+        Some(pt) => Spacing::Pts(pt),
+        None => Spacing::Pct(num_in(p, "lines", CMD, 0.0, 9.99)?.unwrap_or(1.0)),
+    };
     format_para(s, &move |para| para.props.line_spacing = Some(sp))
 }
 
@@ -864,33 +864,35 @@ fn paragraph(s: &mut Session, p: &Value) -> Result<Value> {
         "distributed" => Align::Distributed,
         _ => Align::Left,
     });
-    let ml = f64_param(p, "indentLeft");
-    let ind = f64_param(p, "indentFirst");
-    let sb = f64_param(p, "spaceBefore");
-    let sa = f64_param(p, "spaceAfter");
-    let ls = f64_param(p, "lineSpacing");
-    let lsp = f64_param(p, "lineSpacingPt");
+    // (item 76: outside PowerPoint's ranges refused in words — they were moved into range, a negative one to 0)
+    const CMD: &str = "format.paragraph";
+    let ml = num_in(p, "indentLeft", CMD, 0.0, 1584.0)?;
+    let ind = num_in(p, "indentFirst", CMD, -1584.0, 1584.0)?;
+    let sb = num_in(p, "spaceBefore", CMD, 0.0, 1584.0)?;
+    let sa = num_in(p, "spaceAfter", CMD, 0.0, 1584.0)?;
+    let ls = num_in(p, "lineSpacing", CMD, 0.0, 9.99)?;
+    let lsp = num_in(p, "lineSpacingPt", CMD, 0.0, 1584.0)?;
     format_para(s, &move |para| {
         if a.is_some() {
             para.props.align = a;
         }
         if ml.is_some() {
-            para.props.margin_left = ml.map(|v| v.max(0.0));
+            para.props.margin_left = ml;
         }
         if ind.is_some() {
             para.props.indent = ind;
         }
         if let Some(v) = sb {
-            para.props.space_before = Some(Spacing::Pts(v.max(0.0)));
+            para.props.space_before = Some(Spacing::Pts(v));
         }
         if let Some(v) = sa {
-            para.props.space_after = Some(Spacing::Pts(v.max(0.0)));
+            para.props.space_after = Some(Spacing::Pts(v));
         }
         if let Some(v) = ls {
-            para.props.line_spacing = Some(Spacing::Pct(v.clamp(0.0, 9.99)));
+            para.props.line_spacing = Some(Spacing::Pct(v));
         }
         if let Some(v) = lsp {
-            para.props.line_spacing = Some(Spacing::Pts(v.max(0.0)));
+            para.props.line_spacing = Some(Spacing::Pts(v));
         }
     })
 }
@@ -912,8 +914,9 @@ fn finite_key(p: &Value, cmd: &str, key: &str) -> Result<Option<f64>> {
     }
 }
 
-fn clamp_pt(v: f64) -> f64 {
-    v.clamp(0.0, 1584.0)
+/// A distance of the Paragraph dialog within PowerPoint's 0–1584 pt, refused in words outside it (item 76: it was moved into range).
+fn pt_in(cmd: &str, key: &str, v: f64) -> Result<f64> {
+    in_range(cmd, key, v, 0.0, 1584.0)
 }
 
 fn parse_align(cmd: &str, s: &str) -> Result<Align> {
@@ -982,8 +985,8 @@ fn paragraph_dialog_params(s: &Session) -> Value {
     })
 }
 
-fn write_spacing(kind: Option<&str>, value: f64) -> Spacing {
-    if kind == Some("pct") { Spacing::Pct(value.clamp(0.0, 10.0)) } else { Spacing::Pts(clamp_pt(value)) }
+fn write_spacing(cmd: &str, key: &str, kind: Option<&str>, value: f64) -> Result<Spacing> {
+    Ok(if kind == Some("pct") { Spacing::Pct(in_range(cmd, key, value, 0.0, 10.0)?) } else { Spacing::Pts(pt_in(cmd, key, value)?) })
 }
 
 fn paragraph_dialog(s: &mut Session, p: &Value) -> Result<Value> {
@@ -997,11 +1000,11 @@ fn paragraph_dialog(s: &mut Session, p: &Value) -> Result<Value> {
         Some(Value::String(a)) => Some(parse_align(CMD, a)?),
         Some(_) => return Err(bad(CMD, "`align` must be a string")),
     };
-    let indent_left = finite_key(p, CMD, "indentLeft")?.map(clamp_pt);
-    let indent_right = finite_key(p, CMD, "indentRight")?.map(clamp_pt);
-    let special_by = finite_key(p, CMD, "specialBy")?.map(|v| clamp_pt(v.max(0.0)));
+    let indent_left = finite_key(p, CMD, "indentLeft")?.map(|v| pt_in(CMD, "indentLeft", v)).transpose()?;
+    let indent_right = finite_key(p, CMD, "indentRight")?.map(|v| pt_in(CMD, "indentRight", v)).transpose()?;
+    let special_by = finite_key(p, CMD, "specialBy")?.map(|v| pt_in(CMD, "specialBy", v)).transpose()?;
     let indent = match p.get("special") {
-        None => finite_key(p, CMD, "indentFirst")?.map(|v| v.clamp(-1584.0, 1584.0)),
+        None => finite_key(p, CMD, "indentFirst")?.map(|v| in_range(CMD, "indentFirst", v, -1584.0, 1584.0)).transpose()?,
         Some(Value::String(kind)) => {
             let by = special_by.unwrap_or(0.0);
             Some(match kind.as_str() {
@@ -1022,8 +1025,10 @@ fn paragraph_dialog(s: &mut Session, p: &Value) -> Result<Value> {
             return Err(bad(CMD, "spacing kind must be pts or pct"));
         }
     }
-    let line_mult = finite_key(p, CMD, "lineSpacing")?.map(|v| v.clamp(0.0, 9.99));
-    let line_pt = finite_key(p, CMD, "lineSpacingPt")?.map(clamp_pt);
+    let line_mult = finite_key(p, CMD, "lineSpacing")?.map(|v| in_range(CMD, "lineSpacing", v, 0.0, 9.99)).transpose()?;
+    let line_pt = finite_key(p, CMD, "lineSpacingPt")?.map(|v| pt_in(CMD, "lineSpacingPt", v)).transpose()?;
+    let space_before = space_before.map(|v| write_spacing(CMD, "spaceBefore", before_kind, v)).transpose()?;
+    let space_after = space_after.map(|v| write_spacing(CMD, "spaceAfter", after_kind, v)).transpose()?;
     format_para(s, &move |para| {
         if align.is_some() {
             para.props.align = align;
@@ -1037,11 +1042,11 @@ fn paragraph_dialog(s: &mut Session, p: &Value) -> Result<Value> {
         if indent.is_some() {
             para.props.indent = indent;
         }
-        if let Some(v) = space_before {
-            para.props.space_before = Some(write_spacing(before_kind, v));
+        if space_before.is_some() {
+            para.props.space_before = space_before;
         }
-        if let Some(v) = space_after {
-            para.props.space_after = Some(write_spacing(after_kind, v));
+        if space_after.is_some() {
+            para.props.space_after = space_after;
         }
         if let Some(v) = line_mult {
             para.props.line_spacing = Some(Spacing::Pct(v));
@@ -1086,8 +1091,9 @@ fn direction(s: &mut Session, p: &Value) -> Result<Value> {
     format_body(s, &move |b| b.vert = Some(d))
 }
 fn columns(s: &mut Session, p: &Value) -> Result<Value> {
-    let n = p.get("count").and_then(Value::as_u64).unwrap_or(1).clamp(1, 16) as u32;
-    let sp = f64_or(p, "spacing", 0.0).max(0.0);
+    // (item 76: outside PowerPoint's 1–16 columns and 0–1584 pt refused in words — they were moved into range)
+    let n = whole_in(p, "count", "format.columns", 1, 16)?.map_or(1, |v| v as u32);
+    let sp = num_in(p, "spacing", "format.columns", 0.0, 1584.0)?.unwrap_or(0.0);
     format_body(s, &move |b| {
         b.columns = Some(n);
         b.col_spacing = Some(sp);
@@ -1265,36 +1271,44 @@ fn ruler(s: &mut Session, _p: &Value) -> Result<Value> {
     }))
 }
 
+/// PowerPoint's 32 tab stops a paragraph (the format's `a:tabLst` holds at most 32): more are refused in words (item 76, fault 4: 33–64
+/// stops sent in `set`, or one added past 32, were cut to the first 32 without a word).
 const MAX_TABS: usize = 32;
 
 fn tabs(s: &mut Session, p: &Value) -> Result<Value> {
     const CMD: &str = "format.tabs";
-    let fin = |v: Option<f64>| v.filter(|x| x.is_finite()).map(|x| x.clamp(0.0, 4000.0));
+    // (item 76: a position outside PowerPoint's 0–1584 pt, or one that is not a number, is refused in words — it was moved into
+    // 0–4000 pt here and 0–1584 in `set`, or the edit was skipped)
+    let pos_of = |v: Option<&Value>, key: &str| -> Result<Option<f64>> { v.map(|v| value_in(CMD, key, v, 0.0, 1584.0)).transpose() };
     let align_of = |v: &Value| match v.get("align").and_then(Value::as_str).unwrap_or("l") {
         "ctr" | "center" => "ctr",
         "r" | "right" => "r",
         "dec" | "decimal" => "dec",
         _ => "l",
     };
-    let add = p.get("add").and_then(|a| fin(a.get("pos").and_then(Value::as_f64)).map(|pos| (pos, align_of(a).to_string())));
-    let mv = p.get("move").and_then(|m| Some((fin(m.get("from").and_then(Value::as_f64))?, fin(m.get("to").and_then(Value::as_f64))?)));
-    let remove = fin(p.get("remove").and_then(Value::as_f64));
-    // `set` replaces every stop: entries without a usable position are dropped, an unknown
-    // alignment or a non-object entry is an error; stops within 0.05 pt collapse (the last wins).
+    let add = match p.get("add") {
+        None | Some(Value::Null) => None,
+        Some(a) => Some((pos_of(a.get("pos"), "add.pos")?.ok_or_else(|| bad(CMD, "`add` needs `pos`"))?, align_of(a).to_string())),
+    };
+    let mv = match p.get("move") {
+        None | Some(Value::Null) => None,
+        Some(m) => Some((
+            pos_of(m.get("from"), "move.from")?.ok_or_else(|| bad(CMD, "`move` needs `from`"))?,
+            pos_of(m.get("to"), "move.to")?.ok_or_else(|| bad(CMD, "`move` needs `to`"))?,
+        )),
+    };
+    let remove = pos_of(p.get("remove").filter(|v| !v.is_null()), "remove")?;
+    // `set` replaces every stop: an entry without a position, an unknown alignment or a non-object entry is an error; stops within
+    // 0.05 pt collapse (the last wins).
     let set = match p.get("set") {
         None => None,
         Some(Value::Array(items)) => {
-            if items.len() > 64 {
-                return Err(bad(CMD, "`set` has more than 64 tab stops"));
-            }
             let mut out: Vec<TabStop> = Vec::new();
             for (i, item) in items.iter().enumerate() {
                 let Some(obj) = item.as_object() else {
                     return Err(bad(CMD, format!("tab stop {i} must be an object")));
                 };
-                let Some(pos) = obj.get("pos").and_then(Value::as_f64).filter(|n| n.is_finite()).map(clamp_pt) else {
-                    continue;
-                };
+                let pos = pos_of(obj.get("pos"), &format!("set[{i}].pos"))?.ok_or_else(|| bad(CMD, format!("tab stop {i} needs `pos`")))?;
                 let align = match obj.get("align").and_then(Value::as_str) {
                     None => "l",
                     Some(a) => tab_align(a).ok_or_else(|| bad(CMD, format!("tab stop {i} align must be l, ctr, r or dec")))?,
@@ -1310,7 +1324,7 @@ fn tabs(s: &mut Session, p: &Value) -> Result<Value> {
         Some(_) => return Err(bad(CMD, "`set` must be an array")),
     };
     let clear = bool_or(p, "clear", false);
-    let default_tab = finite_key(p, CMD, "defaultTab")?.map(|v| v.clamp(1.0, 1584.0));
+    let default_tab = finite_key(p, CMD, "defaultTab")?.map(|v| in_range(CMD, "defaultTab", v, 1.0, 1584.0)).transpose()?;
     let edits_stops = set.is_some() || add.is_some() || mv.is_some() || remove.is_some() || clear;
     if !edits_stops && default_tab.is_none() {
         // No fields: open the Tabs dialog on the caret's paragraph.
@@ -1322,12 +1336,17 @@ fn tabs(s: &mut Session, p: &Value) -> Result<Value> {
     let base = current_para(s).tabs.unwrap_or_default();
     let near = |a: f64, b: f64| (a - b).abs() < 0.5;
     let mut stops = if clear { vec![] } else { set.unwrap_or(base) };
+    // (item 76: a stop to remove or move that is not there is refused — nothing was done without a word)
     if let Some(at) = remove {
+        if !stops.iter().any(|t| near(t.pos, at)) {
+            return Err(bad(CMD, format!("there is no tab stop at {at} pt to remove (format.ruler lists the stops)")));
+        }
         stops.retain(|t| !near(t.pos, at));
     }
-    if let Some((from, to)) = mv
-        && let Some(t) = stops.iter_mut().find(|t| near(t.pos, from))
-    {
+    if let Some((from, to)) = mv {
+        let Some(t) = stops.iter_mut().find(|t| near(t.pos, from)) else {
+            return Err(bad(CMD, format!("there is no tab stop at {from} pt to move (format.ruler lists the stops)")));
+        };
         t.pos = to;
     }
     if let Some((pos, align)) = add {
@@ -1336,7 +1355,12 @@ fn tabs(s: &mut Session, p: &Value) -> Result<Value> {
     }
     stops.sort_by(|a, b| a.pos.total_cmp(&b.pos));
     stops.dedup_by(|a, b| near(a.pos, b.pos));
-    stops.truncate(MAX_TABS);
+    if stops.len() > MAX_TABS {
+        return Err(bad(
+            CMD,
+            format!("a paragraph holds at most {MAX_TABS} tab stops (PowerPoint's), and this would make {}; nothing was changed", stops.len()),
+        ));
+    }
     format_para(s, &move |para| {
         if edits_stops {
             para.props.tabs = Some(stops.clone());

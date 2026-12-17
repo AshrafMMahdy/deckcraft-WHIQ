@@ -576,6 +576,8 @@ impl Server {
             }
         };
         let mut warnings = vec![];
+        // (item 76: what an earlier piece of work hit is not this call's)
+        let _ = deckcraft_geom::limits::take();
         // Arguments that are not an object can't be understood (as in every craft app).
         if !raw_args.is_object() && !raw_args.is_null() {
             let e = ToolError::new(
@@ -698,7 +700,7 @@ impl Server {
                         format!("no open presentation has the handle `{h}` (closed, evicted or never opened)"),
                         "use a handle from server_status `documents`, or open the file again with open",
                     )
-                    .with("closest", json!(contract::closest(&h, open.iter().map(String::as_str), 3)))
+                    .with("closest", json!(contract::closest(&h, open.iter().map(String::as_str), contract::CLOSEST)))
                     .with("open_documents", json!(open));
                     return self.finish(name, &args, Err(e), warnings, vec![]);
                 }
@@ -886,7 +888,7 @@ impl Server {
                 self.shared.job_value(&id).map(Outcome::new).ok_or_else(|| {
                     let ids = self.shared.job_ids();
                     ToolError::new(code::NOT_FOUND, format!("no job `{id}`"), "job_status without job_id lists the jobs of this server")
-                        .with("closest", json!(contract::closest(&id, ids.iter().map(String::as_str), 5)))
+                        .with("closest", json!(contract::closest(&id, ids.iter().map(String::as_str), contract::CLOSEST)))
                 })
             }
             "cancel" => {
@@ -1090,12 +1092,18 @@ impl Server {
         let l = msg.to_ascii_lowercase();
         if l.contains("shape") {
             if let Ok(v) = self.backend.call("engine.execute", json!({"command": "slide.inspect", "params": {}})) {
-                let list: Vec<Value> = v
-                    .get("shapes")
-                    .and_then(Value::as_array)
-                    .map(|a| a.iter().take(30).map(|s| json!({"id": s.get("id"), "name": s.get("name"), "kind": s.get("kind")})).collect())
-                    .unwrap_or_default();
+                // (the list rule: 25 of the slide's shapes, how many there are, and where every one is: item 76, 30 were listed unsaid)
+                let all = v.get("shapes").and_then(Value::as_array).cloned().unwrap_or_default();
+                let list: Vec<Value> = all
+                    .iter()
+                    .take(crate::answer_cap::LISTED)
+                    .map(|s| json!({"id": s.get("id"), "name": s.get("name"), "kind": s.get("kind")}))
+                    .collect();
                 e.extra.insert("closest".into(), Value::Array(list));
+                if all.len() > crate::answer_cap::LISTED {
+                    e.extra.insert("shapes_total".into(), json!(all.len()));
+                    e.extra.insert("shapes_note".into(), json!("execute {command: \"slide.inspect\"} lists every shape of the slide"));
+                }
             }
             return;
         }
@@ -1111,8 +1119,10 @@ impl Server {
             let allowed =
                 deckcraft_engine::file_access::confine(roots.as_ref(), || deckcraft_engine::file_access::check_read(&dir.to_string_lossy()).is_ok());
             if allowed && let Ok(rd) = std::fs::read_dir(&dir) {
+                // AGREED LIMIT (owner, 2026-11-28): 2,000 file names looked at for `closest` suggestions — the suggestions only — why: item 26
+                // rule 5, "Timers, memory, and safety - agreed" (classified in item 76, as PdfCraft's B39) — arbitrary by agreement.
                 let names: Vec<String> = rd.flatten().take(2000).map(|e| e.file_name().to_string_lossy().to_string()).collect();
-                let near = contract::closest(&want, names.iter().map(String::as_str), 5);
+                let near = contract::closest(&want, names.iter().map(String::as_str), contract::CLOSEST);
                 let full: Vec<String> = near.iter().map(|n| dir.join(n).to_string_lossy().to_string()).collect();
                 e.extra.insert("closest".into(), json!(full));
             }
@@ -1220,7 +1230,7 @@ impl Server {
         let mut o = self.tool("render", &a)?;
         let mut tries = 0;
         while let Some(img) = &o.image {
-            // AGREED LIMIT (owner, 2026-11-28): 4 tries — a render_slide picture over 6 MiB is drawn smaller up to four times, then returned as it is; each step is said — why: item 26 rule 5 — arbitrary by agreement.
+            // AGREED LIMIT (owner, 2026-11-28): 4 tries — a `render` picture over 6 MiB is drawn smaller up to four times, then returned as it is; each step is said; each try's scale is 0.1–0.95 of the last (0.9 of the size ratio's root) — why: item 26 rule 5 — arbitrary by agreement.
             if img.len() <= cap || tries >= 4 {
                 break;
             }
@@ -1438,6 +1448,8 @@ impl Server {
 
     /// The `CallToolResult`: content blocks, `structuredContent`, `isError`.
     fn finish(&mut self, name: &str, args: &Value, outcome: Result<Outcome, ToolError>, mut warnings: Vec<String>, renamed: Vec<Value>) -> Value {
+        // (item 76: the bounds this call hit — against damaged files or runaway work — are said with its warnings, on an error too)
+        warnings.extend(deckcraft_geom::limits::take());
         let recovered: Vec<Value> = self.shared.take_unannounced().iter().map(crate::state::Recovered::to_value).collect();
         // WHIQ (item 26, rule 2 — "Answer Size - Agreed, unify it"): one answer size, the platform's (answer_cap). A reading tool
         // pages by size (`continue_from`, or `offset` / `limit` on the list tools); any other tool's lists over 25 are cut with

@@ -49,7 +49,7 @@ impl Default for Config {
             author: String::new(),
             read_root: None,
             write_root: None,
-            // AGREED LIMIT (owner, 2026-11-28): 6 MiB — a render_slide picture larger is drawn again smaller (four tries; each step said in a warning) — why: item 26 rule 5, "Timers, memory, and safety - agreed" — arbitrary by agreement.
+            // AGREED LIMIT (owner, 2026-11-28): 6 MiB — a `render` picture larger is drawn again smaller (four tries; each step said in a warning) — why: item 26 rule 5, "Timers, memory, and safety - agreed" — arbitrary by agreement.
             max_image_bytes: 6 * 1024 * 1024,
             // AGREED LIMIT (owner, 2026-11-28): 20 MB — opening a file this large is a job from the start (job_id, retry_after_ms) — why: item 26 rule 5 — arbitrary by agreement (--open-job-mb sets it).
             open_job_bytes: 20 * 1024 * 1024,

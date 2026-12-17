@@ -25,13 +25,13 @@ pub fn specs() -> Vec<CommandSpec> {
             edit_points
         ),
         cmd!(query "shape.points", "Points", [], None, "{id?} → {id, paths: [[[x, y] slide pt]], types: [[smooth|straight|corner]]} vertices of a freeform", has_selection, points),
-        cmd!("shape.movePoint", "Move Point", [], None, "{path?: 0, index, x, y: slide pt, id?}", has_selection, move_point),
+        cmd!("shape.movePoint", "Move Point", [], None, "{path?: 0, index, x, y: slide pt (-1000000 to 1000000), id?}", has_selection, move_point),
         cmd!(
             "shape.addPoint",
             "Add Point",
             [],
             None,
-            "{path?: 0, segment: index of the vertex ending it, t?: 0..1 (0.5), id?}",
+            "{path?: 0, segment: index of the vertex ending it, t?: 0.01..0.99 (0.5), id?}",
             has_selection,
             add_point
         ),
@@ -49,7 +49,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Move Handle",
             [],
             None,
-            "{path?: 0, index, side: in|out, x, y: slide pt, type?: smooth|straight|corner (default: read from the handles), id?}",
+            "{path?: 0, index, side: in|out, x, y: slide pt (-1000000 to 1000000), type?: smooth|straight|corner (default: read from the handles), id?}",
             has_selection,
             move_handle
         ),
@@ -91,7 +91,8 @@ pub fn parse(d: &str) -> Vec<Seg> {
     let pt = |i: usize| Some(Point::new(num(i)?, num(i + 1)?));
     let mut out = Vec::new();
     let mut i = 0;
-    while i < toks.len() && out.len() < 100_000 {
+    // (item 76: every command of the path — past 100,000 the rest of the outline was lost on an edit)
+    while i < toks.len() {
         let (seg, n) = match toks.get(i).copied().unwrap_or("") {
             "M" => (pt(i + 1).map(Seg::M), 3),
             "L" => (pt(i + 1).map(Seg::L), 3),
@@ -480,14 +481,20 @@ fn index_param(p: &Value, key: &str, cmd: &str) -> Result<usize> {
     p.get(key).and_then(Value::as_u64).map(|v| v as usize).ok_or_else(|| bad(cmd, format!("give `{key}`")))
 }
 
+/// `x`, `y` in slide points, within ±[`deckcraft_model::MAX_COORD_PT`] (item 76: refused in words — they were moved into ±100,000 pt).
+fn slide_point(p: &Value, cmd: &str) -> Result<Point> {
+    let m = deckcraft_model::MAX_COORD_PT;
+    match (num_in(p, "x", cmd, -m, m)?, num_in(p, "y", cmd, -m, m)?) {
+        (Some(x), Some(y)) => Ok(Point::new(x, y)),
+        _ => Err(bad(cmd, "give `x` and `y` in slide points")),
+    }
+}
+
 fn move_point(s: &mut Session, p: &Value) -> Result<Value> {
     let id = target(s, p, "shape.movePoint")?;
     let path = super::opt_usize_param(p, "path", "shape.movePoint")?.unwrap_or(0);
     let index = index_param(p, "index", "shape.movePoint")?;
-    let to = match (f64_param(p, "x"), f64_param(p, "y")) {
-        (Some(x), Some(y)) if x.is_finite() && y.is_finite() => Point::new(x.clamp(-1e5, 1e5), y.clamp(-1e5, 1e5)),
-        _ => return Err(bad("shape.movePoint", "give `x` and `y` in slide points")),
-    };
+    let to = slide_point(p, "shape.movePoint")?;
     edit_path(s, id, path, "shape.movePoint", move |segs, vs, x| {
         let si = *vs.get(index).ok_or_else(|| bad("shape.movePoint", "no such point"))?;
         let local = x.affine().inverse() * to;
@@ -501,7 +508,8 @@ fn add_point(s: &mut Session, p: &Value) -> Result<Value> {
     let id = target(s, p, "shape.addPoint")?;
     let path = super::opt_usize_param(p, "path", "shape.addPoint")?.unwrap_or(0);
     let seg = index_param(p, "segment", "shape.addPoint")?;
-    let t = f64_param(p, "t").filter(|t| t.is_finite()).unwrap_or(0.5).clamp(0.01, 0.99);
+    // (item 76: outside 0.01–0.99 refused in words — it was moved into range)
+    let t = num_in(p, "t", "shape.addPoint", 0.01, 0.99)?.unwrap_or(0.5);
     edit_path(s, id, path, "shape.addPoint", move |segs, vs, _| {
         let si = *vs.get(seg).ok_or_else(|| bad("shape.addPoint", "no such segment"))?;
         // The closing edge of a closed outline ends at the start: split it, not the start.
@@ -757,10 +765,7 @@ fn move_handle(s: &mut Session, p: &Value) -> Result<Value> {
         Some("in") => false,
         _ => return Err(bad("shape.moveHandle", "`side` is in or out")),
     };
-    let to = match (f64_param(p, "x"), f64_param(p, "y")) {
-        (Some(x), Some(y)) if x.is_finite() && y.is_finite() => Point::new(x.clamp(-1e5, 1e5), y.clamp(-1e5, 1e5)),
-        _ => return Err(bad("shape.moveHandle", "give `x` and `y` in slide points")),
-    };
+    let to = slide_point(p, "shape.moveHandle")?;
     let kind = str_param(p, "type").filter(|k| matches!(*k, "smooth" | "straight" | "corner")).map(str::to_string);
     edit_path(s, id, path, "shape.moveHandle", move |segs, vs, x| {
         let si = *vs.get(index).ok_or_else(|| bad("shape.moveHandle", "no such point"))?;

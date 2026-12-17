@@ -307,12 +307,16 @@ pub fn handle(app: &mut SlideApp, ctx: &egui::Context, req: &ControlRequest) -> 
             if i >= d.doc.slides.len() {
                 return err(format!("no slide {i}"));
             }
-            let (png, w, h) = deckcraft_engine::cmd::file::render_png(
+            let (png, w, h) = match deckcraft_engine::cmd::file::render_png(
                 &d.doc,
                 i,
                 p.get("scale").and_then(Value::as_f64).unwrap_or(1.0),
                 p.get("edit").and_then(Value::as_bool).unwrap_or(false),
-            );
+                "ui.render",
+            ) {
+                Ok(r) => r,
+                Err(e) => return err(e.to_string()),
+            };
             match s("path") {
                 Some(path) => match app.services.write.as_mut().map(|w| w(path, &png)) {
                     Some(Ok(())) => ok(json!({"path": path, "width": w, "height": h})),

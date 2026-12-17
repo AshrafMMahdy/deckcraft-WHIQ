@@ -158,6 +158,7 @@ fn fast_answer(msg: &Value, shared: &Arc<Shared>, server: &Arc<Mutex<Server>>, h
                                     "next_step": if ended { format!("the job had ended; job_status {{job_id: \"{id}\"}} has its result") } else { format!("it stops at its next safe point; job_status {{job_id: \"{id}\"}} then says cancelled") },
                                 });
                                 if !ended {
+                                    // AGREED LIMIT (owner, 2026-11-28): 500 ms — the retry_after_ms of a job being cancelled — why: item 26 rule 5 — arbitrary by agreement.
                                     answer["retry_after_ms"] = json!(500);
                                 }
                                 // A call that became a job: stop the call itself.
@@ -174,7 +175,7 @@ fn fast_answer(msg: &Value, shared: &Arc<Shared>, server: &Arc<Mutex<Server>>, h
                                 let ids = shared.job_ids();
                                 return Some(json!({"jsonrpc": "2.0", "id": id_of(msg), "result": tool_error(
                                     &ToolError::new(code::NOT_FOUND, format!("no job `{id}`"), "job_status without job_id lists the jobs of this server")
-                                        .with("closest", json!(contract::closest(&id, ids.iter().map(String::as_str), 5))),
+                                        .with("closest", json!(contract::closest(&id, ids.iter().map(String::as_str), contract::CLOSEST))),
                                 )}));
                             }
                         }
@@ -236,7 +237,7 @@ fn fast_answer(msg: &Value, shared: &Arc<Shared>, server: &Arc<Mutex<Server>>, h
                                         format!("no job `{jid}`"),
                                         "job_status without job_id lists the jobs of this server",
                                     )
-                                    .with("closest", json!(contract::closest(&jid, ids.iter().map(String::as_str), 5))),
+                                    .with("closest", json!(contract::closest(&jid, ids.iter().map(String::as_str), contract::CLOSEST))),
                                 )
                             }
                         },
@@ -425,6 +426,8 @@ pub fn serve(server: Server, input: impl BufRead + Send + 'static, output: impl 
             let job_after = shared.config.job_after_ms;
             let mut last_memory_evict: Option<Instant> = None;
             while !stop.load(Ordering::SeqCst) {
+                // AGREED LIMIT (owner, 2026-11-28): 50 ms — the watchdog's tick: a busy answer, a job hand-off and a progress note come at
+                // most this late — why: item 26 rule 5, "Timers, memory, and safety - agreed" (classified in item 76) — arbitrary by agreement.
                 std::thread::sleep(Duration::from_millis(50));
                 // The running call's progress, to a client that asked for it.
                 if let Some(n) = progress_notification(&shared) {
@@ -508,6 +511,8 @@ pub fn serve(server: Server, input: impl BufRead + Send + 'static, output: impl 
         let (shared, stop, roots) = (Arc::clone(&shared), Arc::clone(&stop), roots.clone());
         std::thread::Builder::new().name("deckcraft-mcp-checkpoint".into()).spawn(move || {
             while !stop.load(Ordering::SeqCst) {
+                // AGREED LIMIT (owner, 2026-11-28): 200 ms — the checkpointer's tick: a checkpoint is written at most this late — why: item 26
+                // rule 5, "Timers, memory, and safety - agreed" (classified in item 76) — arbitrary by agreement.
                 std::thread::sleep(Duration::from_millis(200));
                 for path in crate::checkpoint::tick(&shared, roots.as_ref(), Instant::now()) {
                     eprintln!("deckcraft-cli: checkpoint written to {path}");

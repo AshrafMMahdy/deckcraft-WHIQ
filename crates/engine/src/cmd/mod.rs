@@ -354,6 +354,37 @@ pub(crate) const NO_ID_SPACE: &str = "the presentation has used every object id 
 pub(crate) fn bad(cmd: &str, msg: impl Into<String>) -> EngineError {
     EngineError::BadParams { cmd: cmd.into(), msg: msg.into() }
 }
+/// WHIQ (item 76, R6): `v` for `key` within `lo..=hi`, refused in words naming the range — an agent's value is never moved into range
+/// without a word (they were clamped). The range is PowerPoint's or the file format's own unless the command's doc says otherwise.
+pub(crate) fn in_range(cmd: &str, key: &str, v: f64, lo: f64, hi: f64) -> Result<f64> {
+    if v.is_finite() && v >= lo && v <= hi { Ok(v) } else { Err(bad(cmd, format!("`{key}` {v} is outside {lo} to {hi}; nothing was changed"))) }
+}
+/// [`in_range`] on a JSON value (`key` names it in the refusal): refused when it is not a number.
+pub(crate) fn value_in(cmd: &str, key: &str, v: &Value, lo: f64, hi: f64) -> Result<f64> {
+    match v.as_f64() {
+        Some(x) => in_range(cmd, key, x, lo, hi),
+        None => Err(bad(cmd, format!("`{key}` takes a number from {lo} to {hi}, and {v} was sent; nothing was changed"))),
+    }
+}
+/// [`value_in`] on the param `key` of `p`: `Ok(None)` when it is absent or null.
+pub(crate) fn num_in(p: &Value, key: &str, cmd: &str, lo: f64, hi: f64) -> Result<Option<f64>> {
+    match p.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(v) => value_in(cmd, key, v, lo, hi).map(Some),
+    }
+}
+/// A whole-number param of `p` within `lo..=hi`: `Ok(None)` when absent or null; refused in words when it is not a whole number or is
+/// outside the range (item 76: a fraction, a string or a negative number was read as absent, or clamped).
+pub(crate) fn whole_in(p: &Value, key: &str, cmd: &str, lo: u64, hi: u64) -> Result<Option<u64>> {
+    match p.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(v) => match v.as_u64() {
+            Some(n) if n >= lo && n <= hi => Ok(Some(n)),
+            Some(n) => Err(bad(cmd, format!("`{key}` {n} is outside {lo} to {hi}; nothing was changed"))),
+            None => Err(bad(cmd, format!("`{key}` takes a whole number from {lo} to {hi}, and {v} was sent; nothing was changed"))),
+        },
+    }
+}
 pub(crate) fn f64_param(p: &Value, key: &str) -> Option<f64> {
     p.get(key).and_then(Value::as_f64).filter(|v| v.is_finite())
 }

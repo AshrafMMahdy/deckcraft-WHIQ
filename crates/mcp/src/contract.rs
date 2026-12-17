@@ -230,7 +230,15 @@ pub fn squash(k: &str) -> String {
     k.chars().filter(|c| !matches!(c, '_' | '-' | ' ' | '.')).flat_map(char::to_lowercase).collect()
 }
 
+// AGREED LIMIT (owner, 2026-12-15): 5 names — the closest to a name that is not known, ranked (a prefix or substring first, then edit
+// distance); the list of all is named beside it (tools/list, list_commands, the tool's arguments, the open handles, job_status, the
+// folder) — why: item 84 F2, "a ranked suggestion keeps its default and says the rest" (classified in item 76; it was 3 for tools and
+// handles, 2 for arguments, 5 elsewhere) — arbitrary by agreement.
+pub const CLOSEST: usize = 5;
+
 /// Levenshtein distance (bounded inputs: names and ids).
+// AGREED LIMIT (owner, 2026-11-28): the first 128 characters of each name are compared — for the `closest` suggestions only — why: item
+// 26 rule 5, "Timers, memory, and safety - agreed" (classified in item 76) — arbitrary by agreement (the work of comparing many names).
 pub fn distance(a: &str, b: &str) -> usize {
     let a: Vec<char> = a.chars().take(128).collect();
     let b: Vec<char> = b.chars().take(128).collect();
@@ -266,13 +274,13 @@ pub fn closest<'a>(want: &str, names: impl IntoIterator<Item = &'a str>, n: usiz
 /// A tool by its exact name (WHIQ item 64, rule A: another spelling or a short name was read as a tool). `Err` carries the
 /// closest names.
 pub fn resolve_tool<'a>(name: &str, names: &[&'a str]) -> Result<&'a str, Vec<String>> {
-    names.iter().find(|n| **n == name).copied().ok_or_else(|| closest(name, names.iter().copied(), 3))
+    names.iter().find(|n| **n == name).copied().ok_or_else(|| closest(name, names.iter().copied(), CLOSEST))
 }
 
 /// A command by its exact id (WHIQ item 64, rule A: `Slide.New`, `slide_new` or `slideNew` was read as `slide.new`). `Err`
 /// carries the closest ids.
 pub fn resolve_command<'a>(id: &str, ids: &[&'a str]) -> Result<&'a str, Vec<String>> {
-    ids.iter().find(|i| **i == id).copied().ok_or_else(|| closest(id, ids.iter().copied(), 5))
+    ids.iter().find(|i| **i == id).copied().ok_or_else(|| closest(id, ids.iter().copied(), CLOSEST))
 }
 
 /// Normalised arguments plus warnings about what was renamed or dropped; `error`: the call is refused (an argument of another
@@ -335,7 +343,7 @@ pub fn normalize_args(tool: &str, schema: &Value, args: &Value) -> Normalized {
             None => {
                 let mut names: Vec<&str> = props.keys().map(String::as_str).collect();
                 names.sort_unstable();
-                let near = closest(k, names.iter().copied(), 2);
+                let near = closest(k, names.iter().copied(), CLOSEST);
                 let e = ToolError::new(
                     code::INVALID_ARGUMENT,
                     format!("{tool}: `{k}` is not an argument of this tool; nothing was done"),
@@ -453,9 +461,12 @@ fn type_error(key: &str, v: &Value, ty: &Value) -> ToolError {
     )
 }
 
+// AGREED LIMIT (owner, 2026-11-28): 80 characters — the value sent, quoted in an argument's refusal; a longer one is quoted to 80 and its
+// length said — why: item 26 rule 3, a message's list (classified in item 76; only an ellipsis said it) — arbitrary by agreement.
 fn short(v: &Value) -> String {
     let s = v.to_string();
-    if s.len() > 80 { format!("{}…", s.chars().take(80).collect::<String>()) } else { s }
+    let n = s.chars().count();
+    if n > 80 { format!("{}… ({n} characters)", s.chars().take(80).collect::<String>()) } else { s }
 }
 
 /// An enumerated value in any case or spelling; a whole number written 2.0 for an integer. Anything else is taken as sent
@@ -503,16 +514,20 @@ pub fn trim_list(v: &mut Value, cap: usize, prefer: Option<&str>) -> Option<Trim
         return None;
     }
     let mut first: Option<Trimmed> = None;
-    for _ in 0..4 {
+    // (item 76: until it fits — every pass cuts a list, so it ends; it was 4 passes, then the answer rule's cut)
+    loop {
         let total_len = len(v);
         if total_len <= cap {
             break;
         }
         let preferred = prefer.and_then(|p| v.pointer(p).filter(|a| a.as_array().is_some_and(|a| !a.is_empty())).map(|a| (p.to_string(), len(a))));
-        let Some((path, arr_len)) = preferred.or_else(|| largest_array(v, "", 0)) else { break };
+        let Some((path, arr_len)) = preferred.or_else(|| largest_array(v, "")) else { break };
         let Some(arr) = v.pointer_mut(&path).and_then(Value::as_array_mut) else { break };
         let total = arr.len();
         // Bytes the rest of the document takes, then keep as many items as fit.
+        // AGREED LIMIT (owner, 2026-11-28): 90 % of the room left — a page's list keeps a tenth of the room for the `truncated` /
+        // `continue_from` keys added after it; an inner list is the one paged when it holds 80 % of its parent's bytes — why: item 26
+        // rule 2, "Answer Size - Agreed, unify it", and item 64.3's one way to page (classified in item 76) — arbitrary by agreement.
         let rest = total_len.saturating_sub(arr_len);
         let budget = (cap.saturating_sub(rest)).saturating_mul(9) / 10;
         let mut used = 2usize;
@@ -531,6 +546,9 @@ pub fn trim_list(v: &mut Value, cap: usize, prefer: Option<&str>) -> Option<Trim
         // (item 26 blind review: one item larger than the page is kept, so continue_from moves on; the answer rule then cuts it by
         // structure and saves it whole — with 0 kept, continue_from named the same offset for ever and the file held no item)
         let kept = kept.max(1);
+        if kept >= total {
+            break;
+        }
         arr.truncate(kept);
         if first.is_none() {
             first = Some(Trimmed { path: path.clone(), kept, total });
@@ -539,10 +557,9 @@ pub fn trim_list(v: &mut Value, cap: usize, prefer: Option<&str>) -> Option<Trim
     first
 }
 
-fn largest_array(v: &Value, path: &str, depth: usize) -> Option<(String, usize)> {
-    if depth > 6 {
-        return None;
-    }
+// (item 76: every level and every item is looked at — the list paged is the one that holds the bytes, however deep; it was 6 levels and
+// the first 64 items)
+fn largest_array(v: &Value, path: &str) -> Option<(String, usize)> {
     let here = match v {
         Value::Array(a) if a.len() > 1 => Some((path.to_string(), serde_json::to_string(v).map(|s| s.len()).unwrap_or(0), a.len())),
         _ => None,
@@ -550,11 +567,11 @@ fn largest_array(v: &Value, path: &str, depth: usize) -> Option<(String, usize)>
     let mut best = here.map(|(p, l, _)| (p, l));
     let children: Vec<(String, &Value)> = match v {
         Value::Object(o) => o.iter().map(|(k, c)| (format!("{path}/{}", k.replace('~', "~0").replace('/', "~1")), c)).collect(),
-        Value::Array(a) => a.iter().enumerate().take(64).map(|(i, c)| (format!("{path}/{i}"), c)).collect(),
+        Value::Array(a) => a.iter().enumerate().map(|(i, c)| (format!("{path}/{i}"), c)).collect(),
         _ => vec![],
     };
     for (p, c) in children {
-        if let Some((cp, cl)) = largest_array(c, &p, depth + 1) {
+        if let Some((cp, cl)) = largest_array(c, &p) {
             // Prefer the inner array only when it holds most of the bytes.
             let replace = match &best {
                 None => true,
@@ -570,7 +587,7 @@ fn largest_array(v: &Value, path: &str, depth: usize) -> Option<(String, usize)>
 
 /// The largest array of `v` (where [`trim`] would cut): its JSON pointer.
 pub fn bulk_pointer(v: &Value) -> Option<String> {
-    largest_array(v, "", 0).map(|(p, _)| p)
+    largest_array(v, "").map(|(p, _)| p)
 }
 
 /// `offset` / `limit` applied to the array at `pointer` of `v`; returns the total length.

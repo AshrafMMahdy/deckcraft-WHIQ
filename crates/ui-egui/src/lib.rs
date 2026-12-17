@@ -2391,7 +2391,7 @@ mod tests {
         let session = Session::with_new();
         let png = {
             let d = session.active().unwrap();
-            deckcraft_engine::cmd::file::render_png(&d.doc, 0, 0.1, false).0
+            deckcraft_engine::cmd::file::render_png(&d.doc, 0, 0.1, false, "test").unwrap().0
         };
         assert!(!png.is_empty());
         let services = Services { clipboard_image: Some(Box::new(move || Some(png.clone()))), ..Default::default() };

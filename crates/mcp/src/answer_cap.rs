@@ -119,9 +119,11 @@ fn save(dir: &Path, tool: &str, text: &str) -> Result<PathBuf, String> {
     }
 }
 
-// AGREED LIMIT (owner, 2026-11-28): 25 — a list in the answer of a tool that changes the presentation shows its first 25, with
-// `<list>_total` and `<list>_note` naming the file that holds every item — why: item 26 rule 3, "Lists inside Answers, Agreed" — the
-// platform's and the P6 clone's list rule, arbitrary by agreement. Reading tools return what is asked (and page).
+// AGREED LIMIT (owner, 2026-11-28): 25 — a list in the answer of a tool that changes the presentation, and the warnings, renamed files
+// and recovered files the server adds to any answer, show their first 25, with `<list>_total` and `<list>_note` naming the file that
+// holds every item; `initialize` names the first 25 recovered files (server_status lists every one) and `notice` the first 25 renamed
+// (the list is beside it) — why: item 26 rule 3, "Lists inside Answers, Agreed" — the platform's and the P6 clone's list rule,
+// arbitrary by agreement. Reading tools return what is asked (and page).
 pub const LISTED: usize = 25;
 
 /// The list rule on an answer: each top-level list longer than [`LISTED`] is cut to its first [`LISTED`] items, with `<list>_total`

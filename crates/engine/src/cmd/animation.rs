@@ -15,7 +15,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Animation Styles",
             ["Animations", "Animation"],
             None,
-            "{effect: fade|fly|zoom|wipe|appear|spin|pulse|fadeOut|lines|… (animation.list), class?: entrance|emphasis|exit|path, option?, start?: onClick|withPrevious|afterPrevious, duration?: ms, delay?: ms, ids?} — replaces the shapes' animations",
+            "{effect: fade|fly|zoom|wipe|appear|spin|pulse|fadeOut|lines|… (animation.list), class?: entrance|emphasis|exit|path, option?, start?: onClick|withPrevious|afterPrevious, duration?: whole ms, delay?: whole ms (0-4294967295), ids?} — replaces the shapes' animations",
             has_selection,
             set
         ),
@@ -24,7 +24,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Add Animation",
             ["Animations", "Advanced Animation"],
             None,
-            "{effect, class?, option?, start?: onClick|withPrevious|afterPrevious, duration?: ms, delay?: ms, ids?}",
+            "{effect, class?, option?, start?: onClick|withPrevious|afterPrevious, duration?: whole ms, delay?: whole ms (0-4294967295), ids?}",
             has_selection,
             add
         ),
@@ -35,7 +35,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Timing",
             ["Animations", "Timing"],
             None,
-            "{index? (else the animations of `ids`, else of the selected shapes), ids?, start?: onClick|withPrevious|afterPrevious, duration?: ms, delay?: ms, repeat?: n, rewind?: bool, trigger?: shape id | null}",
+            "{index? (else the animations of `ids`, else of the selected shapes), ids?, start?: onClick|withPrevious|afterPrevious, duration?: whole ms, delay?: whole ms (0-4294967295), repeat?: n (0-4294967, the file format's), rewind?: bool, trigger?: shape id | null}",
             has_slide,
             timing
         ),
@@ -144,8 +144,10 @@ fn build(p: &Value) -> Result<Animation> {
             }
             None => info.5.first().map(|o| o.to_string()).unwrap_or_default(),
         },
-        duration_ms: p.get("duration").and_then(Value::as_u64).map(|v| v.min(600_000) as u32).unwrap_or(info.4),
-        delay_ms: p.get("delay").and_then(Value::as_u64).map(|v| v.min(600_000) as u32).unwrap_or(0),
+        // (item 76, fault 5: whole milliseconds up to the file format's 4,294,967,295, refused in words otherwise — a fraction or a string
+        // was read as the effect's default, and past 600,000 ms it was cut)
+        duration_ms: anim_ms(p, "duration")?.unwrap_or(info.4),
+        delay_ms: anim_ms(p, "delay")?.unwrap_or(0),
         preset_id: Some(info.3),
         ..Default::default()
     };
@@ -286,9 +288,10 @@ fn each_target(s: &mut Session, p: &Value, f: impl Fn(&mut Animation)) -> Result
 
 fn timing(s: &mut Session, p: &Value) -> Result<Value> {
     let start = str_param(p, "start").map(start_of);
-    let dur = p.get("duration").and_then(Value::as_u64).map(|v| v.min(600_000) as u32);
-    let delay = p.get("delay").and_then(Value::as_u64).map(|v| v.min(600_000) as u32);
-    let repeat = p.get("repeat").and_then(Value::as_u64).map(|v| v.min(u32::MAX as u64) as u32);
+    let dur = anim_ms(p, "duration")?;
+    let delay = anim_ms(p, "delay")?;
+    // (the file format stores a repeat count in thousandths of a 32-bit number: 4,294,967 at most)
+    let repeat = whole_in(p, "repeat", "animation.timing", 0, u64::from(u32::MAX / 1000))?.map(|v| v as u32);
     let rewind = bool_param(p, "rewind");
     // `trigger`: a shape id, or null to clear it; anything else is refused (it cleared the trigger).
     let trigger = match p.get("trigger") {
@@ -554,4 +557,9 @@ mod tests {
         s.execute("animation.painterApply", &json!({"ids": [id3]})).unwrap();
         assert!(s.anim_painter.is_some());
     }
+}
+
+/// An effect's `duration` or `delay`: whole milliseconds, 0 to the file format's 4,294,967,295 (`ST_TLTime`), refused in words otherwise.
+fn anim_ms(p: &Value, key: &str) -> Result<Option<u32>> {
+    Ok(whole_in(p, key, "animation", 0, u64::from(u32::MAX))?.map(|v| v as u32))
 }

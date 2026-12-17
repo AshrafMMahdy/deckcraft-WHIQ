@@ -329,53 +329,85 @@ impl Shape3d {
 
     /// Applies `{camera?, rotX?, rotY?, rotZ?, z?, bevelTop?, bevelTopW?, bevelTopH?, bevelBottom?,
     /// bevelBottomW?, bevelBottomH?, depth?, contour?, material?, lighting?, lightAngle?}`.
-    pub fn apply(&mut self, p: &Value) {
-        let f = |k: &str| p.get(k).and_then(Value::as_f64).filter(|v| v.is_finite());
-        let pick = |k: &str, list: &[&str]| p.get(k).and_then(Value::as_str).filter(|v| list.contains(v)).map(str::to_string);
-        if let Some(c) = pick("camera", CAMERAS) {
+    /// (item 76: a length outside PowerPoint's range, an angle that is not a number or a name that is not one of the presets is refused
+    /// in words — they were moved into range or ignored)
+    pub fn apply(&mut self, p: &Value) -> crate::Result<()> {
+        const CMD: &str = "shape.effects";
+        let num = |k: &str, lo: f64, hi: f64| super::num_in(p, k, CMD, lo, hi);
+        let pick = |k: &str, list: &[&str]| -> crate::Result<Option<String>> {
+            match p.get(k) {
+                None | Some(Value::Null) => Ok(None),
+                Some(Value::String(v)) if list.contains(&v.as_str()) => Ok(Some(v.clone())),
+                Some(v) => Err(super::bad(CMD, format!("`threeD.{k}` {v} is not one of {}", list.join(", ")))),
+            }
+        };
+        let f = |k: &str| -> crate::Result<Option<f64>> {
+            match p.get(k) {
+                None | Some(Value::Null) => Ok(None),
+                Some(v) => v
+                    .as_f64()
+                    .filter(|x| x.is_finite())
+                    .map(Some)
+                    .ok_or_else(|| super::bad(CMD, format!("`threeD.{k}` takes an angle in degrees, and {v} was sent"))),
+            }
+        };
+        let (rx, ry, rz) = (f("rotX")?, f("rotY")?, f("rotZ")?);
+        let z = num("z", -1584.0, 1584.0)?;
+        let (depth, contour) = (num("depth", 0.0, 1584.0)?, num("contour", 0.0, 1584.0)?);
+        let (material, lighting) = (pick("material", MATERIALS)?, pick("lighting", LIGHTS)?);
+        let mut bevels = Vec::new();
+        for key in ["bevelTop", "bevelBottom"] {
+            let preset = match p.get(key) {
+                None | Some(Value::Null) => None,
+                Some(Value::String(b)) if b == "none" || BEVELS.contains(&b.as_str()) => Some(b.clone()),
+                Some(v) => return Err(super::bad(CMD, format!("`{key}` {v} is not none or one of {}", BEVELS.join(", ")))),
+            };
+            bevels.push((preset, num(&format!("{key}W"), 0.0, 1584.0)?, num(&format!("{key}H"), 0.0, 1584.0)?));
+        }
+        if let Some(c) = pick("camera", CAMERAS)? {
             self.camera = c;
             // A preset sets its own angles.
             self.rot = None;
         }
-        let (rx, ry, rz) = (f("rotX"), f("rotY"), f("rotZ"));
         if rx.is_some() || ry.is_some() || rz.is_some() {
             let (ox, oy, oz) = self.rot.unwrap_or((0.0, 0.0, 0.0));
             let d = |v: Option<f64>, o: f64| v.map_or(o, |v| v.rem_euclid(360.0));
             self.rot = Some((d(rx, ox), d(ry, oy), d(rz, oz)));
         }
-        if let Some(v) = f("z") {
-            self.z = v.clamp(-1584.0, 1584.0);
+        if let Some(v) = z {
+            self.z = v;
         }
-        for (key, slot) in [("bevelTop", &mut self.top), ("bevelBottom", &mut self.bottom)] {
-            match p.get(key).and_then(Value::as_str) {
+        for ((preset, w, h), slot) in bevels.into_iter().zip([&mut self.top, &mut self.bottom]) {
+            match preset.as_deref() {
                 Some("none") => *slot = None,
-                Some(b) if BEVELS.contains(&b) => {
+                Some(b) => {
                     let old = slot.take().unwrap_or(Bevel { preset: String::new(), w: 6.0, h: 6.0 });
                     *slot = Some(Bevel { preset: b.to_string(), ..old });
                 }
-                _ => {}
+                None => {}
             }
             if let Some(b) = slot.as_mut() {
-                if let Some(w) = f(&format!("{key}W")) {
-                    b.w = w.clamp(0.0, 1584.0);
+                if let Some(w) = w {
+                    b.w = w;
                 }
-                if let Some(h) = f(&format!("{key}H")) {
-                    b.h = h.clamp(0.0, 1584.0);
+                if let Some(h) = h {
+                    b.h = h;
                 }
             }
         }
-        if let Some(v) = f("depth") {
-            self.depth = v.clamp(0.0, 1584.0);
+        if let Some(v) = depth {
+            self.depth = v;
         }
-        if let Some(v) = f("contour") {
-            self.contour = v.clamp(0.0, 1584.0);
+        if let Some(v) = contour {
+            self.contour = v;
         }
-        if let Some(m) = pick("material", MATERIALS) {
+        if let Some(m) = material {
             self.material = m;
         }
-        if let Some(l) = pick("lighting", LIGHTS) {
+        if let Some(l) = lighting {
             self.light = l;
         }
+        Ok(())
     }
 }
 

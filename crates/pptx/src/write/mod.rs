@@ -1520,7 +1520,7 @@ fn view_props_xml(p: &Presentation) -> Vec<u8> {
         w.empty("p:origin", A::new().a("x", 0).a("y", 0));
         w.close("p:cViewPr");
         w.open0("p:guideLst");
-        for g in p.guides.iter().take(1000) {
+        for g in &p.guides {
             let pos = (g.pos * 8.0).round().clamp(-1.0e9, 1.0e9) as i64;
             let a = if g.vertical { A::new().a("pos", pos) } else { A::new().a("orient", "horz").a("pos", pos) };
             w.empty("p:guide", a);

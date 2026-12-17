@@ -400,8 +400,8 @@ fn value_nulls_before(src: &[u8], end: usize) -> impl Iterator<Item = usize> + '
     })
 }
 
-/// Largest coordinate or size kept, in points (about 350 m; PowerPoint's own limit is far smaller).
-const MAX_COORD: f64 = 1.0e6;
+/// Largest coordinate or size kept, in points ([`deckcraft_model::MAX_COORD_PT`]).
+const MAX_COORD: f64 = deckcraft_model::MAX_COORD_PT;
 
 /// Numbers no view can draw or no file should keep: non-finite positions, sizes and angles become
 /// 0, huge ones are clamped, angles are brought into 0–360, crops into a sane range, font sizes

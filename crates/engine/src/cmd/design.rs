@@ -43,7 +43,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Format Background",
             ["Design", "Customize"],
             None,
-            "{color? | gradient? | picture?: base64 | pattern? | style?: 1..12 | reset?, all?: bool, index?, transparency?: 0..1, pictureProps?: {tile?, offsetX?, offsetY?: pt, scaleX?, scaleY?: 0.01..10, align?, mirror?, stretch?: [l,t,r,b], rotateWithShape?}, copy?: bool}",
+            "{color? | gradient? | picture?: base64 | pattern? | style?: 1..12 | reset?, all?: bool, index?, transparency?: 0..1, pictureProps?: {tile?, offsetX?, offsetY?: pt (-4000 to 4000), scaleX?, scaleY?: 0.01..10, align?: tl|t|tr|l|ctr|r|bl|b|br, mirror?: none|x|y|xy, stretch?: [l,t,r,b] (-10 to 0.99), rotateWithShape?}, copy?: bool}",
             has_slide,
             background
         ),
@@ -53,7 +53,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Slide Size",
             ["Design", "Customize"],
             None,
-            "{preset: widescreen|standard|…, orientation?: portrait|landscape, scale?: maximize|ensureFit|none} | {w: pt, h: pt, orientation?: portrait|landscape, scale?: maximize|ensureFit|none}",
+            "{preset: widescreen|standard|…, orientation?: portrait|landscape, scale?: maximize|ensureFit|none} | {w: pt, h: pt (72-4032 each: 1-56 in, PowerPoint's), orientation?: portrait|landscape, scale?: maximize|ensureFit|none}",
             has_doc,
             slide_size
         ),
@@ -484,7 +484,12 @@ fn background(s: &mut Session, p: &Value) -> Result<Value> {
         return copy_slide_background(s);
     }
     let props = p.get("pictureProps").filter(|v| v.is_object()).cloned();
-    let transparency = f64_param(p, "transparency");
+    // (item 76: outside its range refused in words before anything changes — they were moved into range, an unknown mirror or
+    // alignment ignored; the picture options are the same as shape.fill's)
+    let transparency = num_in(p, "transparency", "design.background", 0.0, 1.0)?;
+    if let Some(pp) = &props {
+        super::shape::picture_props(&mut deckcraft_model::style::PictureFill::default(), pp, "design.background")?;
+    }
     let reset = bool_or(p, "reset", false);
     let color = color_param(p, "color");
     let style = opt_usize_param(p, "style", "design.background")?;
@@ -509,7 +514,7 @@ fn background(s: &mut Session, p: &Value) -> Result<Value> {
             color: deckcraft_model::ColorRef::scheme(slots.get(i % 4).copied().unwrap_or(deckcraft_color::SchemeSlot::Bg1)),
         }))
     } else if let Some(g) = p.get("gradient") {
-        let mut g = super::shape::gradient_param(g).ok_or_else(|| bad("design.background", "gradient needs two or more `stops`"))?;
+        let mut g = super::shape::gradient_param(g, "design.background")?;
         g.rotate_with_shape = false;
         BgOp::Set(Some(Background::Fill { fill: Fill::Gradient(g) }))
     } else if let Some(pt) = p.get("pattern") {
@@ -526,7 +531,7 @@ fn background(s: &mut Session, p: &Value) -> Result<Value> {
         let media = s.edit(|doc, _| doc.add_media(&name, ct, bytes).ok_or_else(|| bad("design.background", NO_ID_SPACE)))?;
         let mut pf = deckcraft_model::style::PictureFill { media, ..Default::default() };
         if let Some(pp) = &props {
-            apply_picture_props(&mut pf, pp);
+            super::shape::picture_props(&mut pf, pp, "design.background")?;
         }
         if let Some(t) = transparency {
             set_picture_transparency(&mut pf, t);
@@ -556,7 +561,7 @@ fn background(s: &mut Session, p: &Value) -> Result<Value> {
             }
             let mut next = current.clone();
             if let Some(bg) = next.as_mut() {
-                adjust_background(bg, props.as_ref(), transparency);
+                adjust_background(bg, props.as_ref(), transparency)?;
             }
             if next == current { None } else { Some(next) }
         };
@@ -655,11 +660,11 @@ fn copy_slide_background(s: &mut Session) -> Result<Value> {
     ok()
 }
 
-fn adjust_background(bg: &mut Background, props: Option<&Value>, transparency: Option<f64>) {
+fn adjust_background(bg: &mut Background, props: Option<&Value>, transparency: Option<f64>) -> Result<()> {
     match bg {
         Background::Fill { fill: Fill::Picture(pf) } => {
             if let Some(pp) = props {
-                apply_picture_props(pf, pp);
+                super::shape::picture_props(pf, pp, "design.background")?;
             }
             if let Some(t) = transparency {
                 set_picture_transparency(pf, t);
@@ -672,67 +677,18 @@ fn adjust_background(bg: &mut Background, props: Option<&Value>, transparency: O
         }
         _ => {}
     }
+    Ok(())
 }
 
 fn set_picture_transparency(pf: &mut deckcraft_model::style::PictureFill, t: f64) {
-    let a = 1.0 - t.clamp(0.0, 1.0);
+    let a = 1.0 - t;
     pf.alpha = (a < 1.0).then_some(a);
 }
 
 fn set_solid_transparency(color: &mut deckcraft_model::ColorRef, t: f64) {
     color.mods.retain(|m| !matches!(m, deckcraft_color::ColorTransform::Alpha(_)));
-    let t = t.clamp(0.0, 1.0);
     if t > 0.0 {
         color.mods.push(deckcraft_color::ColorTransform::Alpha(((1.0 - t) * 100_000.0).round() as i32));
-    }
-}
-
-/// Picture-fill options for Format Background (tile, offsets, scale, alignment, mirror, stretch).
-fn apply_picture_props(pf: &mut deckcraft_model::style::PictureFill, pp: &Value) {
-    use deckcraft_model::style::PictureMode;
-    let f = |k: &str| pp.get(k).and_then(Value::as_f64).filter(|v| v.is_finite());
-    if let Some(up) = pp.get("rotateWithShape").and_then(Value::as_bool) {
-        pf.upright = !up;
-    }
-    match pp.get("tile").and_then(Value::as_bool) {
-        Some(true) if !matches!(pf.mode, PictureMode::Tile { .. }) => {
-            pf.mode = PictureMode::Tile { tx: 0.0, ty: 0.0, sx: 1.0, sy: 1.0, flip: "none".into(), align: "tl".into() };
-        }
-        Some(false) if !matches!(pf.mode, PictureMode::Stretch { .. }) => pf.mode = PictureMode::default(),
-        _ => {}
-    }
-    match &mut pf.mode {
-        PictureMode::Tile { tx, ty, sx, sy, flip, align } => {
-            if let Some(v) = f("offsetX") {
-                *tx = v.clamp(-4000.0, 4000.0);
-            }
-            if let Some(v) = f("offsetY") {
-                *ty = v.clamp(-4000.0, 4000.0);
-            }
-            if let Some(v) = f("scaleX") {
-                *sx = v.clamp(0.01, 10.0);
-            }
-            if let Some(v) = f("scaleY") {
-                *sy = v.clamp(0.01, 10.0);
-            }
-            if let Some(m) = pp.get("mirror").and_then(Value::as_str).filter(|m| matches!(*m, "none" | "x" | "y" | "xy")) {
-                *flip = m.to_string();
-            }
-            if let Some(a) =
-                pp.get("align").and_then(Value::as_str).filter(|a| matches!(*a, "tl" | "t" | "tr" | "l" | "ctr" | "r" | "bl" | "b" | "br"))
-            {
-                *align = a.to_string();
-            }
-        }
-        PictureMode::Stretch { fill_rect } => {
-            if let Some(arr) = pp.get("stretch").and_then(Value::as_array) {
-                for (slot, v) in fill_rect.iter_mut().zip(arr) {
-                    if let Some(v) = v.as_f64().filter(|v| v.is_finite()) {
-                        *slot = v.clamp(-10.0, 0.99);
-                    }
-                }
-            }
-        }
     }
 }
 
@@ -773,8 +729,9 @@ fn slide_size(s: &mut Session, p: &Value) -> Result<Value> {
         Size::new(*w, *h)
     } else {
         Size::new(
-            f64_param(p, "w").ok_or_else(|| bad("design.slideSize", "missing `w`"))?.clamp(72.0, 4032.0),
-            f64_param(p, "h").ok_or_else(|| bad("design.slideSize", "missing `h`"))?.clamp(72.0, 4032.0),
+            // (item 76: outside PowerPoint's 1–56 in refused in words — it was moved into range)
+            num_in(p, "w", "design.slideSize", 72.0, 4032.0)?.ok_or_else(|| bad("design.slideSize", "missing `w` (72–4032 pt)"))?,
+            num_in(p, "h", "design.slideSize", 72.0, 4032.0)?.ok_or_else(|| bad("design.slideSize", "missing `h` (72–4032 pt)"))?,
         )
     };
     let size = match str_param(p, "orientation") {

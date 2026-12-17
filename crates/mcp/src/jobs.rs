@@ -164,8 +164,7 @@ fn export(doc: &Presentation, current: usize, p: &Value) -> Result<Value, String
             if let Some(i) = slides.iter().find(|i| **i >= n) {
                 return Err(format!("file.export: no slide {i}"));
             }
-            let asked = scale;
-            let scale = f::image_scale(doc, scale);
+            let scale = f::image_scale(doc, scale, "file.export").map_err(|e| e.to_string())?;
             let mut written: Vec<String> = vec![];
             deckcraft_engine::task::phase("rendering slides", 0.0, 1.0);
             for (k, i) in slides.iter().enumerate() {
@@ -187,16 +186,7 @@ fn export(doc: &Presentation, current: usize, p: &Value) -> Result<Value, String
                 written.push(out);
                 deckcraft_engine::task::step(k + 1, slides.len()).map_err(|e| e.to_string())?;
             }
-            // (item 26, rule 7: a scale lowered so the slide fits the renderer's largest picture is said)
-            let mut out = json!({"files": written, "slides": slides.len()});
-            if scale < asked {
-                out["scale"] = json!(scale);
-                out["note"] = json!(format!(
-                    "scale {asked} was lowered to {scale:.3}: the slide's longest side fits the largest picture the renderer draws ({} pixels)",
-                    deckcraft_render::MAX_SIDE
-                ));
-            }
-            Ok(out)
+            Ok(json!({"files": written, "slides": slides.len(), "scale": scale}))
         }
         "pdf" => {
             let bytes = f::pdf_bytes(doc, p).map_err(|e| e.to_string())?;

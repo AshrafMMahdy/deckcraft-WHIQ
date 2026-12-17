@@ -126,7 +126,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Chart Elements",
             ["Chart Design", "Chart Layouts"],
             None,
-            "{title?: string|null, legend?: b|t|l|r|null, dataLabels?: bool, gridlines?: bool, palette?, binCount?: n|null, binSize?: n|null, subtotals?: [point index], quartiles?: exclusive|inclusive, upDownBars?: bool, id?}",
+            "{title?: string|null, legend?: b|t|l|r|null, dataLabels?: bool, gridlines?: bool, palette?, binCount?: n (1-1000)|null, binSize?: n|null (at most 1,000 bins of the data), subtotals?: [point index], quartiles?: exclusive|inclusive, upDownBars?: bool, id?}",
             has_selection,
             chart_options
         ),
@@ -2010,7 +2010,13 @@ fn chart_data(s: &mut Session, p: &Value) -> Result<Value> {
 
 fn chart_options(s: &mut Session, p: &Value) -> Result<Value> {
     // Histogram bins: a count or a width (setting one clears the other; null for automatic).
-    let bin_count = p.get("binCount").map(|v| v.as_u64().map(|n| n.clamp(1, deckcraft_model::chart::MAX_BINS as u64) as u32));
+    // (item 76: a count outside 1–1,000, or a width that makes more than 1,000 bins of the chart's data, is refused in words — the count
+    // was moved into range, the width drawn wider without a word)
+    let bin_count = match p.get("binCount") {
+        None => None,
+        Some(Value::Null) => Some(None),
+        Some(_) => Some(whole_in(p, "binCount", "chart.options", 1, deckcraft_model::chart::MAX_BINS as u64)?.map(|n| n as u32)),
+    };
     let bin_size = p.get("binSize").map(|v| v.as_f64().filter(|w| w.is_finite() && *w > 0.0));
     if p.get("binSize").is_some_and(|v| !v.is_null()) && bin_size.flatten().is_none() {
         return Err(bad("chart.options", "binSize must be a positive number"));
@@ -2038,6 +2044,20 @@ fn chart_options(s: &mut Session, p: &Value) -> Result<Value> {
             }
         }
         if let Some(w) = bin_size {
+            if let Some(w) = w {
+                let v: Vec<f64> = c.series.first().map(|s| s.values.iter().flatten().copied().filter(|x| x.is_finite()).collect()).unwrap_or_default();
+                let span = v.iter().copied().fold(f64::NEG_INFINITY, f64::max) - v.iter().copied().fold(f64::INFINITY, f64::min);
+                if span.is_finite() && span > 0.0 && (span / w).ceil() > deckcraft_model::chart::MAX_BINS as f64 {
+                    return Err(bad(
+                        "chart.options",
+                        format!(
+                            "a binSize of {w} makes {:.0} bins of this chart's data (a span of {span}); a histogram has at most 1,000 — send {} or more",
+                            (span / w).ceil(),
+                            span / deckcraft_model::chart::MAX_BINS as f64
+                        ),
+                    ));
+                }
+            }
             c.bin_size = w;
             if w.is_some() {
                 c.bin_count = None;

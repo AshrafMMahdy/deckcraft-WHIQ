@@ -33,7 +33,7 @@ pub fn specs() -> Vec<CommandSpec> {
         cmd!(noundo "file.saveAs", "Save As…", ["File"], Some("Cmd+Shift+S"), "{path, format?}", has_doc, save_as),
         cmd!(noundo "file.saveTemplate", "Save as Template…", ["File"], None, "{path}", has_doc, save_as),
         cmd!(query "file.saveBytes", "Save to Data", [], None, "{format?: deckcraft|pptx} → {data: base64}", has_doc, save_bytes_cmd),
-        cmd!(noundo "file.export", "Export…", ["File"], None, "{path, format?: png|jpeg|pptx|deckcraft|outline|pdf|gif (else by path), slide?: index, all?: bool, scale?: px per pt, layout?: slides|notes|handouts (pdf), perPage?: 1|2|3|4|6|9, paper?: letter|a4|legal|a3 (pdf), orientation?: portrait|landscape (pdf), dpi?, raster?: bool (pdf: slides as pictures instead of vector artwork with real text), slides?: [index]|range (\"1-3,5\"), includeHidden?, textLayer?, frame?, width?: px 16-3840|small|medium|large|extraLarge (gif), secondsPerSlide?: 0.1-600 (gif; 5), loop?: bool (gif; true: forever)} → {path, bytes} or {files} (png, jpeg); gif adds frames, width, height, secondsPerSlide", has_doc, export),
+        cmd!(noundo "file.export", "Export…", ["File"], None, "{path, format?: png|jpeg|pptx|deckcraft|outline|pdf|gif (else by path), slide?: index, all?: bool, scale?: px per pt 0.01-16 (2; a picture at most 16,000 px a side), layout?: slides|notes|handouts (pdf), perPage?: 1|2|3|4|6|9, paper?: letter|a4|legal|a3 (pdf), orientation?: portrait|landscape (pdf), dpi?, raster?: bool (pdf: slides as pictures instead of vector artwork with real text), slides?: [index]|range (\"1-3,5\"), includeHidden?, textLayer?, frame?, width?: px 16-3840|small|medium|large|extraLarge (gif), secondsPerSlide?: 0.1-600 (gif; 5), loop?: bool (gif; true: forever)} → {path, bytes} or {files} (png, jpeg); gif adds frames, width, height, secondsPerSlide", has_doc, export),
         cmd!(
             query "file.info",
             "Info",
@@ -43,13 +43,13 @@ pub fn specs() -> Vec<CommandSpec> {
             has_doc,
             info
         ),
-        cmd!(query "file.render", "Render Slide", [], None, "{slide?: index, scale?, edit?: bool} → {png: base64, width, height}", has_doc, render),
+        cmd!(query "file.render", "Render Slide", [], None, "{slide?: index, scale?: px per pt 0.01-16 (1; a picture at most 16,000 px a side), edit?: bool} → {png: base64, width, height}", has_doc, render),
         cmd!(
             query "slide.colorAt",
             "Color At",
             [],
             None,
-            "{slide?: index, x, y (slide units), scale?: px per unit (2)} → {color: \"RRGGBB\", alpha: 0..255, x, y}: the colour drawn at a point of the slide (the Eyedropper)",
+            "{slide?: index, x, y (slide units), scale?: px per unit 0.01-16 (2; at most 16,000 px a side)} → {color: \"RRGGBB\", alpha: 0..255, x, y}: the colour drawn at a point of the slide (the Eyedropper)",
             has_doc,
             color_at
         ),
@@ -679,20 +679,38 @@ fn save_bytes_cmd(s: &mut Session, p: &Value) -> Result<Value> {
     Ok(json!({"data": base64_encode(&bytes), "bytes": bytes.len()}))
 }
 
-/// `scale` for rendering `doc`'s slides to an image: within 0.01–16, and small enough that the
-/// slide fits the renderer's largest picture ([`deckcraft_render::MAX_SIDE`]). Past that the
-/// renderer clips, so a 4× export of a 4032 pt slide came out cropped to its first 16,000 pixels.
-pub fn image_scale(doc: &Presentation, scale: f64) -> f64 {
-    let scale = if scale.is_finite() { scale.clamp(0.01, 16.0) } else { 1.0 };
-    let longest = doc.slide_size.width.max(doc.slide_size.height).max(1.0);
-    scale.min(f64::from(deckcraft_render::MAX_SIDE) / longest)
+/// The largest `scale` at which `doc`'s slides fit the renderer's largest picture ([`deckcraft_render::MAX_SIDE`] a side).
+pub fn largest_scale(doc: &Presentation) -> f64 {
+    f64::from(deckcraft_render::MAX_SIDE) / doc.slide_size.width.max(doc.slide_size.height).max(1.0)
 }
 
-/// Render slide `index` (current when absent) to PNG bytes.
-pub fn render_png(doc: &Presentation, index: usize, scale: f64, edit: bool) -> (Vec<u8>, u32, u32) {
-    let scale = image_scale(doc, scale);
+/// `scale` for drawing `doc`'s slides as a picture, refused in words when the slide's longest side would pass the largest picture the
+/// renderer draws. (item 76, fault 1: `render` cropped such a slide without a word, and `file.render` and `save` lowered the scale.)
+pub fn image_scale(doc: &Presentation, scale: f64, cmd: &str) -> Result<f64> {
+    if !scale.is_finite() || scale <= 0.0 {
+        return Err(bad(cmd, format!("`scale` {scale} is not a number above 0")));
+    }
+    let most = largest_scale(doc);
+    if scale > most {
+        let longest = doc.slide_size.width.max(doc.slide_size.height);
+        return Err(bad(
+            cmd,
+            format!(
+                "`scale` {scale} would draw this deck's slides {:.0} pixels long ({longest:.0} pt × {scale}); a picture is at most {} pixels a side — send `scale` {:.3} or less",
+                longest * scale,
+                deckcraft_render::MAX_SIDE,
+                (most * 1000.0).floor() / 1000.0
+            ),
+        ));
+    }
+    Ok(scale)
+}
+
+/// Render slide `index` (current when absent) to PNG bytes; `cmd` names the command in a refusal of the scale.
+pub fn render_png(doc: &Presentation, index: usize, scale: f64, edit: bool, cmd: &str) -> Result<(Vec<u8>, u32, u32)> {
+    let scale = image_scale(doc, scale, cmd)?;
     let img = deckcraft_render::render_slide(doc, index, &deckcraft_render::RenderOpts { scale, edit, ..Default::default() });
-    (img.to_png_at(deckcraft_render::dpi_for_scale(scale)), img.width, img.height)
+    Ok((img.to_png_at(deckcraft_render::dpi_for_scale(scale)), img.width, img.height))
 }
 
 fn picture_bytes(img: &deckcraft_render::Image, format: &str, scale: f64) -> Vec<u8> {
@@ -707,7 +725,8 @@ fn render(s: &mut Session, p: &Value) -> Result<Value> {
     if i >= st.doc.slides.len() {
         return Err(bad("file.render", format!("no slide {i}")));
     }
-    let (png, w, h) = render_png(&st.doc, i, f64_or(p, "scale", 1.0), bool_or(p, "edit", false));
+    // (item 76: outside 0.01–16 refused in words, as `save` — it was clamped)
+    let (png, w, h) = render_png(&st.doc, i, scale_arg(p, "file.render", 1.0)?, bool_or(p, "edit", false), "file.render")?;
     if let Some(why) = st.doc.media_failure() {
         return Err(EngineError::Other(format!("nothing was rendered: {why}")));
     }
@@ -728,7 +747,8 @@ fn color_at(s: &mut Session, p: &Value) -> Result<Value> {
             .ok_or_else(|| bad("slide.colorAt", format!("`{key}` (a number, in slide units) is required")))
     };
     let (x, y) = (coord("x")?, coord("y")?);
-    let scale = f64_or(p, "scale", 2.0).clamp(0.01, 16.0);
+    // (item 76: outside 0.01–16, or past the largest picture, refused in words — it was clamped)
+    let scale = image_scale(&st.doc, scale_arg(p, "slide.colorAt", 2.0)?, "slide.colorAt")?;
     let img = deckcraft_render::render_slide(&st.doc, i, &deckcraft_render::RenderOpts { scale, ..Default::default() });
     let (px, py) = (x * scale, y * scale);
     let inside = px >= 0.0 && py >= 0.0 && px < f64::from(img.width) && py < f64::from(img.height);
@@ -768,8 +788,7 @@ fn export(s: &mut Session, p: &Value) -> Result<Value> {
             if let Some(i) = slides.iter().find(|i| **i >= st.doc.slides.len()) {
                 return Err(bad("file.export", format!("no slide {i}")));
             }
-            let asked = scale;
-            let scale = image_scale(&st.doc, scale);
+            let scale = image_scale(&st.doc, scale, "file.export")?;
             let mut written = vec![];
             crate::task::phase("rendering slides", 0.0, 1.0);
             for (k, i) in slides.iter().enumerate() {
@@ -796,12 +815,6 @@ fn export(s: &mut Session, p: &Value) -> Result<Value> {
                 if let Some(t) = crate::task::current() {
                     t.set(written.len() as u64, slides.len() as u64);
                 }
-            }
-            // WHIQ (item 26, rule 7): a scale lowered so the slide fits the renderer's largest picture is said
-            if scale < asked {
-                return Ok(
-                    json!({"files": written, "scale": scale, "note": format!("scale {asked} was lowered to {scale:.3}: the slide's longest side fits the largest picture the renderer draws ({} pixels)", deckcraft_render::MAX_SIDE)}),
-                );
             }
             // (item 26, rule 4: the scale used is said; 2 pixels a point when none is given)
             Ok(json!({"files": written, "scale": scale, "scale_default_used": p.get("scale").is_none_or(Value::is_null)}))

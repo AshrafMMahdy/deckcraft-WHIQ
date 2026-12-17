@@ -24,6 +24,9 @@ pub(crate) fn recovery_dir(shared: &Shared, original: Option<&str>) -> PathBuf {
 }
 
 /// File-name-safe stem for `title`.
+// AGREED LIMIT (owner, 2026-11-28): 80 characters — a recovered file's name keeps the first 80 of the title (other characters as `_`) —
+// why: item 26 rule 6, "Necessary limits - agreed" (classified in item 76, as WordCraft's) — necessary because the name with its stamp
+// must fit a file name on every system (the path is in the answer).
 pub(crate) fn safe_stem(s: &str) -> String {
     let t: String = s.chars().map(|c| if c.is_alphanumeric() || matches!(c, '-' | '_' | ' ' | '.') { c } else { '_' }).collect();
     let t = t.trim().trim_matches('.').to_string();

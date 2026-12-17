@@ -122,6 +122,8 @@ impl Headless {
                 .filter(|s| s.is_finite() && (0.05..=8.0).contains(s))
                 .ok_or_else(|| format!("render: `scale` {v} is outside 0.05–8 (1 draws the slide at its size in points as pixels)"))?,
         };
+        // (item 76, fault 1: a slide past the largest picture is refused in words — it was cropped)
+        let scale = deckcraft_engine::cmd::file::image_scale(&st.doc, scale, "render").map_err(|e| e.to_string())?;
         let img = deckcraft_engine::render::render_slide(
             &st.doc,
             i,

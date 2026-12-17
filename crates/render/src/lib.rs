@@ -65,6 +65,10 @@ pub use table::row_heights as table_row_heights;
 pub use transition::{SlideParts, composite_transition, render_transition};
 
 /// Largest pixmap side we render (vello_cpu uses u16 sizes).
+// AGREED LIMIT (owner, 2026-11-28): 16,000 pixels a side — the largest picture drawn; `render`, `file.render`, `slide.colorAt` and `save`
+// as png / jpeg refuse a scale past it in words, naming the largest scale for the deck — why: item 26 rule 6, "Necessary limits -
+// agreed" (classified in item 76, as WordCraft's) — necessary because the picture and each group's layer are drawn in memory (1 GiB
+// a picture at 16,000 a side) and the rasteriser's sides are 16-bit.
 pub const MAX_SIDE: u32 = 16_000;
 
 /// A rendered image: premultiplied RGBA8.

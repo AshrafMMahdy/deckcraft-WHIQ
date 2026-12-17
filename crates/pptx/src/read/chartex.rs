@@ -48,7 +48,11 @@ fn data(d: &El) -> Data {
             if ty == "cat" || out.categories.is_empty() {
                 out.categories = points(lvl);
                 // Further levels are the hierarchy's parents, innermost first.
-                out.levels = dim.children_named("lvl").skip(1).take(deckcraft_model::chart::MAX_LEVELS).map(points).collect();
+                let all: Vec<_> = dim.children_named("lvl").skip(1).collect();
+                if all.len() > deckcraft_model::chart::MAX_LEVELS {
+                    deckcraft_geom::limits::left_out("chart-levels", "a chart's category levels", deckcraft_model::chart::MAX_LEVELS);
+                }
+                out.levels = all.into_iter().take(deckcraft_model::chart::MAX_LEVELS).map(points).collect();
             }
         } else if dim.is("numDim") {
             let vals = points(lvl).into_iter().map(|s| s.trim().parse::<f64>().ok().filter(|v| v.is_finite())).collect();

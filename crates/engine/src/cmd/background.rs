@@ -11,8 +11,10 @@ use serde_json::{Value, json};
 use super::*;
 use crate::{Result, Session};
 
-/// Larger pictures are refused rather than matted slowly (16 megapixels).
-const MAX_PIXELS: u64 = 16_000_000;
+/// Bytes the matte holds a pixel: the decoded picture and its RGBA copy (4 + 4), the background mask (1), the seed colours (4), the
+/// flood queue (8) and the soft-edge list (3 at most) — the picture is refused in words when they pass the memory budget (item 76, R2:
+/// it was a fixed 16 megapixels, refused naming only the picture's size).
+const BYTES_A_PIXEL: u64 = 24;
 
 pub fn specs() -> Vec<CommandSpec> {
     vec![cmd!(
@@ -20,7 +22,7 @@ pub fn specs() -> Vec<CommandSpec> {
         "Remove Background",
         ["Picture Format", "Adjust"],
         None,
-        "{tolerance?: 0..100 (how different a colour may be from the edge's, default 20), ids?}",
+        "{tolerance?: 0..100 (how different a colour may be from the edge's, default 20), ids?} → {pictures, skipped?: [{id, why}]} (a picture needs 24 bytes a pixel of the memory budget)",
         has_selection,
         remove_background
     )]
@@ -40,7 +42,7 @@ pub fn matte(img: &mut image::RgbaImage, tolerance: f64) -> usize {
     }
     // Distances run 0–441 (black to white); the step limit follows gradients, the seed limit
     // keeps the fill on the edge's colour.
-    let seed_tol = tolerance.clamp(0.0, 100.0) * 4.41;
+    let seed_tol = tolerance.clamp(0.0, 100.0) * 4.41; // (the command refuses outside 0–100; this guards a direct call)
     let step_tol = (seed_tol * 0.35).max(6.0);
     let px = |img: &image::RgbaImage, i: usize| img.get_pixel((i % w) as u32, (i / w) as u32).0;
     // 0: subject, 1: background; the seed colour each background pixel was reached from.
@@ -133,27 +135,58 @@ pub fn matte(img: &mut image::RgbaImage, tolerance: f64) -> usize {
 }
 
 fn remove_background(s: &mut Session, p: &Value) -> Result<Value> {
-    let tolerance = f64_or(p, "tolerance", 20.0);
+    const CMD: &str = "picture.removeBackground";
+    let tolerance = num_in(p, "tolerance", CMD, 0.0, 100.0)?.unwrap_or(20.0);
     let ids = targets(s, p)?;
     let mut done: Vec<(ShapeId, String, Vec<u8>)> = vec![];
+    // (item 76: a picture passed over is said, with why — it was skipped without a word unless every one was)
+    let mut skipped: Vec<Value> = vec![];
+    let mut skip = |id: ShapeId, why: &str| skipped.push(json!({"id": id.0, "why": why}));
     {
         let st = s.doc()?;
         for id in &ids {
             let Some(sh) = st.shape(*id) else { continue };
-            let ShapeKind::Picture { fill } = &sh.kind else { continue };
-            let Some(item) = st.doc.media(fill.media) else { continue };
-            let Ok(reader) = image::ImageReader::new(std::io::Cursor::new(item.data.as_slice())).with_guessed_format() else { continue };
-            let Ok((iw, ih)) = reader.into_dimensions() else { continue };
-            if u64::from(iw) * u64::from(ih) > MAX_PIXELS {
-                return Err(bad("picture.removeBackground", format!("{iw}×{ih} pixels is too large; compress the picture first")));
+            let ShapeKind::Picture { fill } = &sh.kind else {
+                skip(*id, "not a picture");
+                continue;
+            };
+            let Some(item) = st.doc.media(fill.media) else {
+                skip(*id, "its picture is missing from the file");
+                continue;
+            };
+            let Ok(dims) = image::ImageReader::new(std::io::Cursor::new(item.data.as_slice())).with_guessed_format().map(|r| r.into_dimensions())
+            else {
+                skip(*id, "its picture cannot be read");
+                continue;
+            };
+            let Ok((iw, ih)) = dims else {
+                skip(*id, "its picture cannot be read (a format with no size DeckCraft reads, e.g. a metafile)");
+                continue;
+            };
+            let need = u64::from(iw).saturating_mul(u64::from(ih)).saturating_mul(BYTES_A_PIXEL);
+            let budget = deckcraft_model::spill::memory_budget();
+            if need > budget {
+                return Err(bad(
+                    CMD,
+                    format!(
+                        "a {iw}×{ih} picture needs {} MB to matte, past the memory budget of {} MB (--max-memory-mb); compress the picture first (picture.compress), or give the engine more memory",
+                        need >> 20,
+                        budget >> 20
+                    ),
+                ));
             }
-            let Ok(dynimg) = image::load_from_memory(&item.data) else { continue };
+            let Ok(dynimg) = image::load_from_memory(&item.data) else {
+                skip(*id, "its picture cannot be decoded");
+                continue;
+            };
             let mut img = dynimg.to_rgba8();
             if matte(&mut img, tolerance) == 0 {
+                skip(*id, "no background found: its edges show no colour that runs into the picture");
                 continue;
             }
             let mut png = vec![];
-            if image::DynamicImage::ImageRgba8(img).write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).is_err() {
+            if let Err(e) = image::DynamicImage::ImageRgba8(img).write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png) {
+                skip(*id, &format!("the result could not be written as PNG: {e}"));
                 continue;
             }
             let stem = item.name.rsplit_once('.').map_or(item.name.as_str(), |(a, _)| a);
@@ -161,7 +194,11 @@ fn remove_background(s: &mut Session, p: &Value) -> Result<Value> {
         }
     }
     if done.is_empty() {
-        return Err(bad("picture.removeBackground", "no background found: select a picture whose edges show its background"));
+        let why: Vec<String> = skipped.iter().filter_map(|v| v.get("why").and_then(Value::as_str).map(str::to_string)).collect();
+        return Err(bad(
+            CMD,
+            if why.is_empty() { "select a picture whose edges show its background".to_string() } else { format!("nothing was changed: {}", why.join("; ")) },
+        ));
     }
     let n = done.len();
     s.edit(|doc, sel| {
@@ -181,7 +218,11 @@ fn remove_background(s: &mut Session, p: &Value) -> Result<Value> {
         }
         Ok(())
     })?;
-    Ok(json!({"pictures": n}))
+    let mut out = json!({"pictures": n});
+    if !skipped.is_empty() {
+        out["skipped"] = Value::Array(skipped);
+    }
+    Ok(out)
 }
 
 #[cfg(test)]

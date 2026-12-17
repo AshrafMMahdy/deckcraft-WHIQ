@@ -39,10 +39,10 @@ pub enum Recognized {
 
 /// Strokes smaller than this (points) stay ink.
 const MIN_SIZE: f64 = 6.0;
-const MAX_POINTS: usize = 100_000;
 
 pub fn recognize(points: &[(f64, f64)]) -> Option<Recognized> {
-    let pts: Vec<(f64, f64)> = points.iter().copied().filter(|(x, y)| x.is_finite() && y.is_finite()).take(MAX_POINTS).collect();
+    // (item 76: every point of the stroke — it was the first 100,000)
+    let pts: Vec<(f64, f64)> = points.iter().copied().filter(|(x, y)| x.is_finite() && y.is_finite()).collect();
     if pts.len() < 2 {
         return None;
     }

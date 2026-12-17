@@ -69,7 +69,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Borders",
             ["Table Design", "Draw Borders"],
             None,
-            "{which: all|outside|inside|insideH|insideV|top|bottom|left|right|diagDown|diagUp|none, color?, width?: pt, dash?: solid|dash|dot…, cells?: [[r,c],…] (default: selected cells or all), id?}",
+            "{which: all|outside|inside|insideH|insideV|top|bottom|left|right|diagDown|diagUp|none, color?, width?: pt (0-1584, as every line), dash?: solid|dash|dot…, cells?: [[r,c],…] (default: selected cells or all), id?}",
             has_selection,
             borders
         ),
@@ -78,7 +78,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Cell Margins",
             ["Table Layout", "Alignment"],
             None,
-            "{preset?: normal|none|narrow|wide, left?, right?, top?, bottom?: pt, cells?, id?}",
+            "{preset?: normal|none|narrow|wide, left?, right?, top?, bottom?: pt (0-400), cells?, id?}",
             has_selection,
             cell_margins
         ),
@@ -100,11 +100,11 @@ pub fn specs() -> Vec<CommandSpec> {
             "Width",
             ["Table Layout", "Cell Size"],
             None,
-            "{col, width: pt, keepTotal?: bool (the next column absorbs the change), id?}",
+            "{col, width: pt (4-4000), keepTotal?: bool (the next column absorbs the change), id?}",
             has_selection,
             column_width
         ),
-        cmd!("table.rowHeight", "Height", ["Table Layout", "Cell Size"], None, "{row, height: pt, id?}", has_selection, row_height),
+        cmd!("table.rowHeight", "Height", ["Table Layout", "Cell Size"], None, "{row, height: pt (4-4000), id?}", has_selection, row_height),
         cmd!(
             "table.drawLine",
             "Draw Table",
@@ -119,7 +119,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Table Eraser",
             ["Table Design", "Draw Borders"],
             None,
-            "{at: [x, y] slide pt, id?, tol?: pt (default 6)} merges the two cells on either side of the nearest border",
+            "{at: [x, y] slide pt, id?, tol?: pt (0.5-50, default 6)} merges the two cells on either side of the nearest border",
             has_slide,
             erase_line
         ),
@@ -487,7 +487,8 @@ fn borders(s: &mut Session, p: &Value) -> Result<Value> {
         return Err(bad("table.borders", format!("unknown `which` {which:?}; one of {}", WHICH.join(", "))));
     }
     let color = color_param(p, "color").unwrap_or_else(|| deckcraft_model::ColorRef::rgb(deckcraft_color::Rgba::rgb(0, 0, 0)));
-    let width = f64_param(p, "width").filter(|w| w.is_finite()).unwrap_or(1.0).clamp(0.0, 100.0);
+    // (item 76: a border is a line, 0–1584 pt as `shape.line` — it was moved into 0–100 pt without a word)
+    let width = num_in(p, "width", "table.borders", 0.0, 1584.0)?.unwrap_or(1.0);
     let mut line = Line::solid(color, width);
     if let Some(d) = str_param(p, "dash").filter(|d| *d != "solid") {
         if !deckcraft_model::style::Dash::PRESETS.contains(&d) {
@@ -571,8 +572,9 @@ fn cell_margins(s: &mut Session, p: &Value) -> Result<Value> {
         Some("normal") | None => [7.2, 7.2, 3.6, 3.6],
         Some(o) => return Err(bad("table.cellMargins", format!("unknown preset {o:?}; one of normal, none, narrow, wide"))),
     };
-    let side = |k: &str, i: usize| f64_param(p, k).filter(|v| v.is_finite()).map_or(base[i], |v| v.clamp(0.0, 400.0));
-    let m = [side("left", 0), side("right", 1), side("top", 2), side("bottom", 3)];
+    // (item 76: outside 0–400 pt refused in words — it was moved into range)
+    let side = |k: &str, i: usize| num_in(p, k, "table.cellMargins", 0.0, 400.0).map(|v| v.unwrap_or(base[i]));
+    let m = [side("left", 0)?, side("right", 1)?, side("top", 2)?, side("bottom", 3)?];
     let targets = target_cells(s, p, "table.cellMargins")?;
     with_table(s, p, "table.cellMargins", move |t| {
         for (r, c) in targets(t)? {
@@ -652,7 +654,7 @@ fn distribute(s: &mut Session, p: &Value, rows: bool) -> Result<Value> {
 
 fn column_width(s: &mut Session, p: &Value) -> Result<Value> {
     let (_, c) = at(s, p, "table.columnWidth")?;
-    let w = f64_param(p, "width").ok_or_else(|| bad("table.columnWidth", "missing `width`"))?.clamp(4.0, 4000.0);
+    let w = num_in(p, "width", "table.columnWidth", 4.0, 4000.0)?.ok_or_else(|| bad("table.columnWidth", "missing `width` (4–4000 pt)"))?;
     let keep_total = bool_or(p, "keepTotal", false);
     with_table(s, p, "table.columnWidth", move |t| {
         index_in_table("table.columnWidth", "col", c, t.n_cols(), "columns")?;
@@ -682,7 +684,7 @@ fn column_width(s: &mut Session, p: &Value) -> Result<Value> {
 
 fn row_height(s: &mut Session, p: &Value) -> Result<Value> {
     let (r, _) = at(s, p, "table.rowHeight")?;
-    let h = f64_param(p, "height").ok_or_else(|| bad("table.rowHeight", "missing `height`"))?.clamp(4.0, 4000.0);
+    let h = num_in(p, "height", "table.rowHeight", 4.0, 4000.0)?.ok_or_else(|| bad("table.rowHeight", "missing `height` (4–4000 pt)"))?;
     with_table(s, p, "table.rowHeight", move |t| {
         index_in_table("table.rowHeight", "row", r, t.n_rows(), "rows")?;
         if let Some(x) = t.rows.get_mut(r) {
@@ -746,7 +748,7 @@ fn draw_line(s: &mut Session, p: &Value) -> Result<Value> {
 
 fn erase_line(s: &mut Session, p: &Value) -> Result<Value> {
     let at = point_param(p, "at").ok_or_else(|| bad("table.eraseLine", "missing `at`"))?;
-    let tol = p.get("tol").and_then(Value::as_f64).filter(|v| v.is_finite()).unwrap_or(6.0).clamp(0.5, 50.0);
+    let tol = num_in(p, "tol", "table.eraseLine", 0.5, 50.0)?.unwrap_or(6.0);
     let (id, o) = table_at(s, p, at).ok_or_else(|| bad("table.eraseLine", "no table there"))?;
     let q = (at.0 - o.0, at.1 - o.1);
     with_table(s, &json!({"id": id.0}), "table.eraseLine", move |t| {

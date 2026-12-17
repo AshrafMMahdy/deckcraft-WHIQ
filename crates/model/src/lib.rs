@@ -8,6 +8,13 @@
 #![forbid(unsafe_code)]
 
 pub mod anim;
+
+/// The largest coordinate or size a deck keeps, in points (about 350 m).
+// AGREED LIMIT (owner, 2026-11-28): ±1,000,000 pt — a shape's position or point, and the largest number kept for a position or size
+// read from a .deckcraft file; an agent's value past it is refused in words — why: item 26 rule 6, "Necessary limits - agreed"
+// (classified in item 76; the commands had ±100,000 pt, the reader 1,000,000) — necessary because the renderer draws in 32-bit floats,
+// which lose a slide's pixels past it.
+pub const MAX_COORD_PT: f64 = 1.0e6;
 pub mod bidi;
 pub mod chart;
 pub mod defaults;

@@ -14,11 +14,11 @@ pub fn specs() -> Vec<CommandSpec> {
             "Add Guide",
             ["View", "Show", "Guides"],
             None,
-            "{vertical: bool, pos?: pt (default: the slide's centre)} → {index}. `defaults: true` adds the two centre guides when there are none",
+            "{vertical: bool, pos?: pt from the slide's left or top edge, on the slide (default: the slide's centre)} → {index}. `defaults: true` adds the two centre guides when there are none",
             has_doc,
             guide_add
         ),
-        cmd!("guide.move", "Move Guide", [], None, "{index, pos: pt}", has_doc, guide_move),
+        cmd!("guide.move", "Move Guide", [], None, "{index, pos: pt (on the slide)}", has_doc, guide_move),
         cmd!("guide.delete", "Delete Guide", [], None, "{index}", has_doc, guide_delete),
         cmd!(query "guide.list", "Guides", [], None, "{} → [{vertical, pos}]", has_doc, guide_list),
         cmd!("arrange.bringToFront", "Bring to Front", ["Arrange"], Some("Cmd+Shift+]"), "{ids?}", has_selection, |s, p| order(s, p, 2)),
@@ -355,9 +355,6 @@ fn distribute(s: &mut Session, p: &Value) -> Result<Value> {
     })
 }
 
-/// Guides are kept on the slide; a file can hold at most this many.
-const MAX_GUIDES: usize = 200;
-
 fn guide_limit(s: &Session, vertical: bool) -> Result<f64> {
     let size = s.doc()?.doc.slide_size;
     Ok(if vertical { size.width } else { size.height })
@@ -379,10 +376,9 @@ fn guide_add(s: &mut Session, p: &Value) -> Result<Value> {
     }
     let vertical = bool_or(p, "vertical", true);
     let limit = guide_limit(s, vertical)?;
-    let pos = p.get("pos").and_then(Value::as_f64).filter(|v| v.is_finite()).unwrap_or(limit / 2.0).clamp(0.0, limit);
-    if s.doc()?.doc.guides.len() >= MAX_GUIDES {
-        return Err(bad("guide.add", "too many guides"));
-    }
+    // (item 76: a position off the slide is refused in words — it was moved onto it; and a deck takes any number of guides: it was 200
+    // here while a .pptx kept 1,000, fault 7)
+    let pos = num_in(p, "pos", "guide.add", 0.0, limit)?.unwrap_or(limit / 2.0);
     s.edit(|doc, _| {
         doc.guides.push(deckcraft_model::DrawGuide { vertical, pos });
         Ok(json!({"index": doc.guides.len() - 1}))
@@ -401,7 +397,7 @@ fn guide_move(s: &mut Session, p: &Value) -> Result<Value> {
     let i = guide_index(s, p, "guide.move")?;
     let vertical = s.doc()?.doc.guides.get(i).is_some_and(|g| g.vertical);
     let limit = guide_limit(s, vertical)?;
-    let pos = p.get("pos").and_then(Value::as_f64).filter(|v| v.is_finite()).ok_or_else(|| bad("guide.move", "missing `pos`"))?.clamp(0.0, limit);
+    let pos = num_in(p, "pos", "guide.move", 0.0, limit)?.ok_or_else(|| bad("guide.move", "missing `pos`"))?;
     s.edit(|doc, _| {
         if let Some(g) = doc.guides.get_mut(i) {
             g.pos = pos;

@@ -26,7 +26,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Timing",
             ["Transitions", "Timing"],
             None,
-            "{duration?: ms, onClick?: bool, after?: ms | null, index?}",
+            "{duration?: ms (0-59000, PowerPoint's), onClick?: bool, after?: whole ms (0-4294967295, the file format's) | null (no auto-advance), index?}",
             has_slide,
             timing
         ),
@@ -99,6 +99,13 @@ fn options(s: &mut Session, p: &Value) -> Result<Value> {
 
 fn timing(s: &mut Session, p: &Value) -> Result<Value> {
     let duration = duration_param(p, "transition.timing")?;
+    // (item 76, fault 5: `after` is whole milliseconds up to the file format's 4,294,967,295 (about 49 days), refused in words otherwise —
+    // a fraction or a string cleared the auto-advance, and past 24 hours it was cut to 24 hours)
+    let after: Option<Option<u32>> = match p.get("after") {
+        None => None,
+        Some(Value::Null) => Some(None),
+        Some(_) => Some(Some(whole_in(p, "after", "transition.timing", 0, u64::from(u32::MAX))?.unwrap_or(0) as u32)),
+    };
     let list = slide_indices(s, p, "transition.timing")?;
     s.edit(|doc, _| {
         for i in list {
@@ -110,10 +117,8 @@ fn timing(s: &mut Session, p: &Value) -> Result<Value> {
                 if let Some(c) = bool_param(p, "onClick") {
                     t.advance_on_click = c;
                 }
-                match p.get("after") {
-                    Some(Value::Null) => t.advance_after_ms = None,
-                    Some(v) => t.advance_after_ms = v.as_u64().map(|x| x.min(86_400_000) as u32),
-                    None => {}
+                if let Some(a) = after {
+                    t.advance_after_ms = a;
                 }
             }
         }

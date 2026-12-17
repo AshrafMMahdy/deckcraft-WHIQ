@@ -10,7 +10,7 @@ use crate::xml::{A, W};
 
 pub fn transition(w: &mut W, x: &mut Exp, o: &mut Out, t: &Transition) {
     let adv_click = (!t.advance_on_click).then_some("0");
-    let adv_tm = t.advance_after_ms.map(|v| v.min(86_400_000));
+    let adv_tm = t.advance_after_ms; // (item 76: written as it is — it was cut to 24 hours)
     let spd = match t.duration_ms {
         0..=600 => "fast",
         601..=900 => "med",
@@ -302,7 +302,8 @@ fn fly_from(option: &str) -> (&'static str, &'static str) {
 
 fn behaviors(w: &mut W, x: &mut Exp, ids: &mut Ids, e: &Eff) {
     let a = e.a;
-    let dur = a.duration_ms.clamp(1, 3_600_000);
+    // (item 76: written as it is — it was cut to one hour; an instant effect is 1 ms, as PowerPoint writes its Appear)
+    let dur = a.duration_ms.max(1);
     match a.class {
         AnimClass::Entrance => {
             set_vis(w, ids, e, 0, true);
@@ -468,7 +469,8 @@ fn effect_par(w: &mut W, x: &mut Exp, ids: &mut Ids, e: &Eff, first_in_click: bo
     let repeat = match a.repeat {
         u32::MAX => Some("indefinite".to_string()),
         0 | 1 => None,
-        n => Some((n.min(10_000) * 1000).to_string()),
+        // (item 76: the count as it is, in the format's thousandths — it was cut to 10,000)
+        n => Some((u64::from(n) * 1000).min(u64::from(u32::MAX)).to_string()),
     };
     let accel = (a.smooth_start > 0.0).then(|| (a.smooth_start.clamp(0.0, 1.0) * 100_000.0).round() as i64);
     let decel = (a.smooth_end > 0.0).then(|| (a.smooth_end.clamp(0.0, 1.0) * 100_000.0).round() as i64);
@@ -493,7 +495,7 @@ fn effect_par(w: &mut W, x: &mut Exp, ids: &mut Ids, e: &Eff, first_in_click: bo
             .a("nodeType", node),
     );
     w.open0("p:stCondLst");
-    w.empty("p:cond", A::new().a("delay", a.delay_ms.min(3_600_000)));
+    w.empty("p:cond", A::new().a("delay", a.delay_ms));
     w.close("p:stCondLst");
     w.open0("p:childTnLst");
     match kept {
@@ -516,12 +518,13 @@ fn effect_par(w: &mut W, x: &mut Exp, ids: &mut Ids, e: &Eff, first_in_click: bo
 }
 
 fn end_time(e: &Eff) -> u32 {
+    // (item 76: every repeat and the whole time — it counted 100 repeats and one hour at most)
     let rep = match e.a.repeat {
         0 | 1 => 1,
         u32::MAX => 1,
-        n => n.min(100),
+        n => n,
     };
-    e.a.delay_ms.saturating_add(e.a.duration_ms.saturating_mul(rep)).min(3_600_000)
+    e.a.delay_ms.saturating_add(e.a.duration_ms.saturating_mul(rep))
 }
 
 /// click groups → after-groups → effects
@@ -594,7 +597,7 @@ pub fn timing(w: &mut W, x: &mut Exp, anims: &[Animation], shapes: &[Shape], idm
     let mut main: Vec<Eff> = vec![];
     let mut triggered: Vec<(u32, Vec<Eff>)> = vec![];
     let mut bld: Vec<(u32, u32, bool)> = vec![];
-    for a in anims.iter().take(10_000) {
+    for a in anims {
         let Some(spid) = idmap.get(a.shape) else {
             log::warn!("pptx: animation on missing shape {} skipped", a.shape);
             continue;

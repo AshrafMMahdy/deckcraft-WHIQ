@@ -1058,6 +1058,7 @@ dependencies = [
  "ctrlc",
  "deckcraft-engine",
  "deckcraft-fonts",
+ "deckcraft-geom",
  "deckcraft-render",
  "log",
  "memory-stats",

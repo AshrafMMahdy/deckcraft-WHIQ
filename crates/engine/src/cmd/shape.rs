@@ -64,7 +64,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Size and Position…",
             ["Shape Format", "Size"],
             None,
-            "{x?, y?: pt, w?, h?: pt, rot?: deg, scaleW?, scaleH?: percent of the current size (100 = unchanged), lockAspect?: bool, ids?} — with none of those keys, opens the dialog",
+            "{x?, y?: pt (-1000000 to 1000000), w?, h?: pt (0.01-15840), rot?: deg, scaleW?, scaleH?: percent of the current size (100 = unchanged; the side made stays within 0.01-15840 pt), lockAspect?: bool, ids?} — with none of those keys, opens the dialog",
             has_selection,
             size_position
         ),
@@ -76,7 +76,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Smooth Corners",
             ["Shape Format", "Insert Shapes", "Edit Shape"],
             None,
-            "{smoothing: 0..100 (%), radius?: pt (default: the rounded rectangle's own), ids?} → rectangle outline with smoothed (squircle) corners",
+            "{smoothing: 0..100 (%), radius?: pt (0-15840; default: the rounded rectangle's own), ids?} → rectangle outline with smoothed (squircle) corners",
             has_selection,
             smooth_corners
         ),
@@ -85,7 +85,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Shape Fill",
             ["Shape Format", "Shape Styles"],
             None,
-            "{color? | none?: true | gradient?: {stops: [[pos, color]], angle?, kind?: linear|radial} | picture?: base64 | pattern?: {preset, fg, bg} | transparency?: 0..1 | reset?: true, pictureProps?: {tile?: bool, offsetX?, offsetY?: pt, scaleX?, scaleY?: 0..10, align?: tl|t|tr|l|ctr|r|bl|b|br, mirror?: none|x|y|xy, stretch?: [l, t, r, b] fractions, rotateWithShape?: bool} (adjusts a picture fill), ids?}",
+            "{color? | none?: true | gradient?: {stops: [[pos 0..1, color]] (two or more), angle?, kind?: linear|radial|rectangular|path, focus?: [l, t, r, b] 0..1} | picture?: base64 | pattern?: {preset, fg, bg} | transparency?: 0..1 | reset?: true, pictureProps?: {tile?: bool, offsetX?, offsetY?: pt (-4000 to 4000), scaleX?, scaleY?: 0.01..10, align?: tl|t|tr|l|ctr|r|bl|b|br, mirror?: none|x|y|xy, stretch?: [l, t, r, b] fractions (-10 to 0.99), rotateWithShape?: bool} (adjusts a picture fill), ids?}",
             has_selection,
             fill
         ),
@@ -94,7 +94,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Shape Outline",
             ["Shape Format", "Shape Styles"],
             None,
-            "{color?, none?, width?: pt, dash?: solid|dot|dash|lgDash|dashDot|sysDot|sysDash, cap?: flat|round|square, join?: round|bevel|miter, compound?: single|double|thickThin|thinThick|triple, head?: none|triangle|stealth|diamond|oval|arrow, tail?, headSize?: sm|med|lg, tailSize?, reset?, ids?}",
+            "{color?, none?, width?: pt (0-1584, PowerPoint's), dash?: solid|dot|dash|lgDash|dashDot|sysDot|sysDash, cap?: flat|round|square, join?: round|bevel|miter, compound?: single|double|thickThin|thinThick|triple, head?: none|triangle|stealth|diamond|oval|arrow, tail?, headSize?: sm|med|lg, tailSize?, reset?, ids?}",
             has_selection,
             line
         ),
@@ -103,7 +103,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Shape Effects",
             ["Shape Format", "Shape Styles"],
             None,
-            "{shadow?: none|outer|inner|perspective|{color, blur, dist, dir}, glow?: none|{color, radius}, softEdges?: pt, reflection?: none|tight|half|full, bevel?: none|circle|…, threeD?: {camera?: preset, rotX?, rotY?, rotZ?: deg, z?: pt, bevelTop?, bevelBottom?: none|circle|…, bevelTopW?, bevelTopH?, bevelBottomW?, bevelBottomH?, depth?, contour?: pt, material?, lighting?, reset?: true}, shadowProps?: {color?, transparency?: 0..1, blur?: pt, dist?: pt, dir?: deg}, glowProps?: {color?, transparency?, radius?: pt}, reflectionProps?: {transparency?, size?: 0..1, dist?: pt, blur?: pt}, reset?, ids?} (the *Props keys adjust the current effect, adding a default one when there is none)",
+            "{shadow?: none|outer|inner|perspective|bottom|center|{color, blur: pt 0-100, dist: pt 0-200, dir}, glow?: none|radius pt|{color, radius: pt 0-150}, softEdges?: pt (0-100; 0 = none), reflection?: none|tight|half|full, bevel?: none|circle|…, threeD?: {camera?: preset, rotX?, rotY?, rotZ?: deg, z?: pt, bevelTop?, bevelBottom?: none|circle|…, bevelTopW?, bevelTopH?, bevelBottomW?, bevelBottomH?, depth?, contour?: pt, material?, lighting?, reset?: true}, shadowProps?: {color?, transparency?: 0..1, blur?: pt 0-100, dist?: pt 0-200, dir?: deg}, glowProps?: {color?, transparency?: 0..1, radius?: pt 0-150}, reflectionProps?: {transparency?: 0..1, size?: 0..1, dist?: pt 0-100, blur?: pt 0-100}, reset?, ids?} (PowerPoint's ranges; the *Props keys adjust the current effect, adding a default one when there is none)",
             has_selection,
             effects
         ),
@@ -134,7 +134,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Crop",
             ["Picture Format", "Size"],
             None,
-            "{left?: fraction 0..1, top?: fraction 0..1, right?: fraction 0..1, bottom?: fraction 0..1, ids?}",
+            "{left?, top?, right?, bottom?: fraction of the picture cut from that side, -10 to 0.95 (negative adds space outside it), ids?}",
             has_selection,
             crop
         ),
@@ -143,7 +143,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Corrections",
             ["Picture Format", "Adjust"],
             None,
-            "{brightness?: -1..1, contrast?: -1..1, saturation?: 0..4, grayscale?: bool, transparency?: 0..1, reset?: bool, ids?}",
+            "{brightness?: -1..1, contrast?: -1..1, saturation?: 0..4 (0-400 %, PowerPoint's), grayscale?: bool, transparency?: 0..1, reset?: bool, ids?}",
             has_selection,
             picture_adjust
         ),
@@ -270,10 +270,12 @@ fn refit_letterbox(sh: &mut deckcraft_model::Shape, aspect: Option<f64>) {
 
 const SIZE_POS: &str = "shape.sizePosition";
 /// Smallest and largest side the dialog will write, in points (220 in).
+// AGREED LIMIT (owner, 2026-11-28): 0.01–15,840 pt (220 in) a shape's side made by Size and Position — refused in words, the side a
+// locked aspect ratio or a scale makes included — why: item 26 rule 6, "Necessary limits - agreed" (classified in item 76) — necessary
+// because a shape's effects are drawn as a picture of its size, at most 16,000 pixels a side (render::MAX_SIDE).
 const MIN_PT: f64 = 0.01;
 const MAX_PT: f64 = 15_840.0;
-const POS_LIMIT: f64 = 100_000.0;
-const MAX_SCALE: f64 = 10_000.0;
+const POS_LIMIT: f64 = deckcraft_model::MAX_COORD_PT;
 
 #[derive(Clone, Copy)]
 struct SizeSpec {
@@ -309,13 +311,9 @@ fn finite_key(p: &Value, key: &str) -> Result<Option<f64>> {
     }
 }
 
-fn in_range(v: Option<f64>, key: &str, lo: f64, hi: f64) -> Result<Option<f64>> {
-    if let Some(n) = v
-        && !(lo..=hi).contains(&n)
-    {
-        return Err(bad(SIZE_POS, format!("`{key}` is out of range")));
-    }
-    Ok(v)
+/// (item 76: the refusal names the range — it said only "out of range")
+fn size_in(v: Option<f64>, key: &str, lo: f64, hi: f64) -> Result<Option<f64>> {
+    v.map(|n| super::in_range(SIZE_POS, key, n, lo, hi)).transpose()
 }
 
 fn size_spec(p: &Value) -> Result<SizeSpec> {
@@ -325,13 +323,14 @@ fn size_spec(p: &Value) -> Result<SizeSpec> {
         Some(_) => return Err(bad(SIZE_POS, "`lockAspect` must be true or false")),
     };
     Ok(SizeSpec {
-        x: in_range(finite_key(p, "x")?, "x", -POS_LIMIT, POS_LIMIT)?,
-        y: in_range(finite_key(p, "y")?, "y", -POS_LIMIT, POS_LIMIT)?,
-        w: in_range(finite_key(p, "w")?, "w", MIN_PT, MAX_PT)?,
-        h: in_range(finite_key(p, "h")?, "h", MIN_PT, MAX_PT)?,
+        x: size_in(finite_key(p, "x")?, "x", -POS_LIMIT, POS_LIMIT)?,
+        y: size_in(finite_key(p, "y")?, "y", -POS_LIMIT, POS_LIMIT)?,
+        w: size_in(finite_key(p, "w")?, "w", MIN_PT, MAX_PT)?,
+        h: size_in(finite_key(p, "h")?, "h", MIN_PT, MAX_PT)?,
         rot: finite_key(p, "rot")?,
-        scale_w: in_range(finite_key(p, "scaleW")?, "scaleW", f64::MIN_POSITIVE, MAX_SCALE)?,
-        scale_h: in_range(finite_key(p, "scaleH")?, "scaleH", f64::MIN_POSITIVE, MAX_SCALE)?,
+        // (item 76: a scale's only bound is the side it makes — 0.01–15,840 pt, checked in apply_size; it was also 10,000 %)
+        scale_w: positive(finite_key(p, "scaleW")?, "scaleW")?,
+        scale_h: positive(finite_key(p, "scaleH")?, "scaleH")?,
         lock,
     })
 }
@@ -341,8 +340,16 @@ fn norm_deg(r: f64) -> f64 {
     if r < 0.0 { r + 360.0 } else { r }
 }
 
-/// Width wins when both sides are set with the aspect locked, matching `shape.resize`.
-fn apply_size(x: &mut deckcraft_geom::Xfrm, spec: SizeSpec) {
+fn positive(v: Option<f64>, key: &str) -> Result<Option<f64>> {
+    match v {
+        Some(n) if n <= 0.0 => Err(bad(SIZE_POS, format!("`{key}` {n} is not a percentage above 0; nothing was changed"))),
+        v => Ok(v),
+    }
+}
+
+/// Width wins when both sides are set with the aspect locked, matching `shape.resize`. A side the scale or the locked aspect ratio makes
+/// outside 0.01–15,840 pt is refused in words (item 76: it was moved into range, which broke the aspect ratio without a word).
+fn apply_size(x: &mut deckcraft_geom::Xfrm, spec: SizeSpec) -> Result<()> {
     let ar = if x.h > 0.0 { x.w / x.h } else { 1.0 };
     let mut nw = x.w;
     let mut nh = x.h;
@@ -365,8 +372,16 @@ fn apply_size(x: &mut deckcraft_geom::Xfrm, spec: SizeSpec) {
             nw = nh * ar;
         }
     }
-    x.w = nw.clamp(MIN_PT, MAX_PT);
-    x.h = nh.clamp(MIN_PT, MAX_PT);
+    for (side, v) in [("width", nw), ("height", nh)] {
+        if !(MIN_PT..=MAX_PT).contains(&v) {
+            return Err(bad(
+                SIZE_POS,
+                format!("the {side} this makes is {v:.2} pt, outside {MIN_PT} to {MAX_PT} pt (with the scale or the locked aspect ratio); nothing was changed"),
+            ));
+        }
+    }
+    x.w = nw;
+    x.h = nh;
     if let Some(px) = spec.x {
         x.x = px;
     }
@@ -376,6 +391,7 @@ fn apply_size(x: &mut deckcraft_geom::Xfrm, spec: SizeSpec) {
     if let Some(r) = spec.rot {
         x.rot = norm_deg(r);
     }
+    Ok(())
 }
 
 fn size_position(s: &mut Session, p: &Value) -> Result<Value> {
@@ -401,14 +417,15 @@ fn size_position(s: &mut Session, p: &Value) -> Result<Value> {
         if !ids.is_empty() && free.is_empty() {
             return Err(bad(SIZE_POS, "the object is locked"));
         }
-        free.iter().any(|id| {
-            st.shape(*id).is_some_and(|sh| {
-                let mut x = xfrm_of(&st.doc, &st.selection, sh);
-                let before = x;
-                apply_size(&mut x, spec);
-                x != before
-            })
-        })
+        // every shape checked first: a side out of range on one leaves them all as they were
+        let mut changed = false;
+        for sh in free.iter().filter_map(|id| st.shape(*id)) {
+            let mut x = xfrm_of(&st.doc, &st.selection, sh);
+            let before = x;
+            apply_size(&mut x, spec)?;
+            changed |= x != before;
+        }
+        changed
     };
     if !changed {
         return Ok(Value::Null);
@@ -436,7 +453,7 @@ fn size_position(s: &mut Session, p: &Value) -> Result<Value> {
                 let mut nx = *x;
                 nx.w = tw;
                 nx.h = th;
-                apply_size(&mut nx, spec);
+                apply_size(&mut nx, spec)?;
                 t.cols.iter_mut().for_each(|c| *c *= nx.w / tw);
                 if th > 1e-6 {
                     t.rows.iter_mut().zip(rows).for_each(|(r, h)| r.height = h.max(0.0) * nx.h / th);
@@ -444,7 +461,7 @@ fn size_position(s: &mut Session, p: &Value) -> Result<Value> {
                 given.borrow_mut().push((id, nx.h));
                 *x = nx;
             }
-            (_, Some(x), _) => apply_size(x, spec),
+            (_, Some(x), _) => apply_size(x, spec)?,
             _ => {}
         }
         refit_letterbox(sh, aspect);
@@ -539,9 +556,8 @@ fn adjust(s: &mut Session, p: &Value) -> Result<Value> {
 /// ([`deckcraft_geom::squircle`]); the radius is the rounded rectangle's own unless `radius` says.
 fn smooth_corners(s: &mut Session, p: &Value) -> Result<Value> {
     const CMD: &str = "shape.smoothCorners";
-    let smoothing =
-        f64_param(p, "smoothing").filter(|v| v.is_finite()).ok_or_else(|| bad(CMD, "missing `smoothing` (0–100)"))?.clamp(0.0, 100.0) / 100.0;
-    let radius = f64_param(p, "radius").filter(|v| v.is_finite()).map(|v| v.max(0.0));
+    let smoothing = num_in(p, "smoothing", CMD, 0.0, 100.0)?.ok_or_else(|| bad(CMD, "missing `smoothing` (0–100)"))? / 100.0;
+    let radius = num_in(p, "radius", CMD, 0.0, MAX_PT)?;
     edit_geometry(s, p, CMD, |sh| {
         let Some(x) = sh.xfrm else { return Err(bad(CMD, "the shape has no size of its own")) };
         let ss = x.w.min(x.h).max(0.0);
@@ -588,27 +604,29 @@ fn change(s: &mut Session, p: &Value) -> Result<Value> {
 /// `{stops: [[pos 0–1, color], …], kind?: linear|radial|rectangular|path, angle?: deg (linear),
 /// focus?: [l, t, r, b] fractions (radial/rectangular/path: where the first stop sits),
 /// rotateWithShape?}`.
-pub(crate) fn gradient_param(v: &Value) -> Option<Gradient> {
-    let stops: Vec<GradientStop> = v
-        .get("stops")?
-        .as_array()?
-        .iter()
-        .filter_map(|s| {
-            let a = s.as_array()?;
-            Some(GradientStop { pos: a.first()?.as_f64()?.clamp(0.0, 1.0), color: color_value(a.get(1)?)? })
-        })
-        .collect();
-    if stops.len() < 2 {
-        return None;
+/// (item 76: a stop that is not `[pos 0..1, color]`, a focus that is not four fractions or an unknown kind is refused in words — they
+/// were dropped, moved into 0..1, or read as linear)
+pub(crate) fn gradient_param(v: &Value, cmd: &str) -> Result<Gradient> {
+    let need = || bad(cmd, "`gradient` needs `stops`: two or more [pos 0..1, color], e.g. [[0, \"#fff\"], [1, \"#000\"]]");
+    let items = v.get("stops").and_then(Value::as_array).ok_or_else(need)?;
+    let mut stops: Vec<GradientStop> = Vec::with_capacity(items.len());
+    for (i, s) in items.iter().enumerate() {
+        let a = s.as_array().filter(|a| a.len() == 2).ok_or_else(|| bad(cmd, format!("gradient stop {i} must be [pos 0..1, color]")))?;
+        let pos = value_in(cmd, &format!("stops[{i}] pos"), &a[0], 0.0, 1.0)?;
+        let color = color_value(&a[1]).ok_or_else(|| bad(cmd, format!("gradient stop {i}: {} is not a colour", a[1])))?;
+        stops.push(GradientStop { pos, color });
     }
-    let focus = v
-        .get("focus")
-        .and_then(Value::as_array)
-        .and_then(|a| {
-            let f = |i: usize| a.get(i).and_then(Value::as_f64).filter(|x| x.is_finite()).map(|x| x.clamp(0.0, 1.0));
-            Some([f(0)?, f(1)?, f(2)?, f(3)?])
-        })
-        .unwrap_or([0.5, 0.5, 0.5, 0.5]);
+    if stops.len() < 2 {
+        return Err(need());
+    }
+    let focus = match v.get("focus") {
+        None | Some(Value::Null) => [0.5, 0.5, 0.5, 0.5],
+        Some(Value::Array(a)) if a.len() == 4 => {
+            let f = |i: usize| value_in(cmd, &format!("focus[{i}]"), &a[i], 0.0, 1.0);
+            [f(0)?, f(1)?, f(2)?, f(3)?]
+        }
+        Some(other) => return Err(bad(cmd, format!("`focus` takes four fractions [l, t, r, b] from 0 to 1, and {other} was sent"))),
+    };
     let mut stops = stops;
     stops.sort_by(|a, b| a.pos.total_cmp(&b.pos));
     let path = |p: &str| GradientShape::Path { path: p.into(), focus };
@@ -616,12 +634,13 @@ pub(crate) fn gradient_param(v: &Value) -> Option<Gradient> {
         Some("radial" | "circle") => path("circle"),
         Some("rectangular" | "rect") => path("rect"),
         Some("path" | "shape") => path("shape"),
+        Some(k) if k != "linear" => return Err(bad(cmd, format!("gradient `kind` `{k}` is not one of linear, radial, rectangular, path"))),
         _ => GradientShape::Linear {
             angle: v.get("angle").and_then(Value::as_f64).filter(|a| a.is_finite()).unwrap_or(90.0).rem_euclid(360.0),
             scaled: false,
         },
     };
-    Some(Gradient { tile: [0.0; 4], stops, shape, rotate_with_shape: v.get("rotateWithShape").and_then(Value::as_bool).unwrap_or(true) })
+    Ok(Gradient { tile: [0.0; 4], stops, shape, rotate_with_shape: v.get("rotateWithShape").and_then(Value::as_bool).unwrap_or(true) })
 }
 
 fn fill(s: &mut Session, p: &Value) -> Result<Value> {
@@ -632,9 +651,7 @@ fn fill(s: &mut Session, p: &Value) -> Result<Value> {
     } else if let Some(c) = color_param(p, "color") {
         Some(Some(Fill::solid(c)))
     } else if let Some(g) = p.get("gradient") {
-        Some(Some(Fill::Gradient(
-            gradient_param(g).ok_or_else(|| bad("shape.fill", "gradient needs at least two `stops`: [[0, \"#fff\"], [1, \"#000\"]]"))?,
-        )))
+        Some(Some(Fill::Gradient(gradient_param(g, "shape.fill")?)))
     } else if let Some(pt) = p.get("pattern") {
         Some(Some(Fill::Pattern(PatternFill {
             preset: pt.get("preset").and_then(Value::as_str).unwrap_or("pct50").to_string(),
@@ -649,8 +666,12 @@ fn fill(s: &mut Session, p: &Value) -> Result<Value> {
     } else {
         None
     };
-    let transparency = f64_param(p, "transparency");
+    let transparency = num_in(p, "transparency", "shape.fill", 0.0, 1.0)?;
     let pic_props = p.get("pictureProps").filter(|v| v.is_object());
+    if let Some(pp) = pic_props {
+        // checked before anything changes, so a bad value leaves every shape as it was
+        picture_props(&mut PictureFill::default(), pp, "shape.fill")?;
+    }
     if new_fill.is_none() && transparency.is_none() && pic_props.is_none() {
         return Err(bad("shape.fill", "give `color`, `none`, `gradient`, `pattern`, `picture`, `pictureProps`, `transparency` or `reset`"));
     }
@@ -681,10 +702,10 @@ fn fill(s: &mut Session, p: &Value) -> Result<Value> {
             sh.fill.clone_from(f);
         }
         if let (Some(pp), Some(Fill::Picture(pf))) = (pic_props, sh.fill.as_mut()) {
-            picture_props(pf, pp);
+            picture_props(pf, pp, "shape.fill")?;
         }
         if let (Some(t), Some(Fill::Picture(pf))) = (transparency, sh.fill.as_mut()) {
-            let a = 1.0 - t.clamp(0.0, 1.0);
+            let a = 1.0 - t;
             pf.alpha = (a < 1.0).then_some(a);
             return Ok(());
         }
@@ -693,7 +714,7 @@ fn fill(s: &mut Session, p: &Value) -> Result<Value> {
             if let Some(Fill::Solid { mut color }) = base {
                 color.mods.retain(|m| !matches!(m, ColorTransform::Alpha(_)));
                 if t > 0.0 {
-                    color.mods.push(ColorTransform::Alpha(((1.0 - t.clamp(0.0, 1.0)) * 100_000.0).round() as i32));
+                    color.mods.push(ColorTransform::Alpha(((1.0 - t) * 100_000.0).round() as i32));
                 }
                 sh.fill = Some(Fill::Solid { color });
             }
@@ -702,9 +723,28 @@ fn fill(s: &mut Session, p: &Value) -> Result<Value> {
     })
 }
 
-/// Applies Format Shape ▸ Picture or texture fill options to a picture fill.
-fn picture_props(pf: &mut PictureFill, pp: &Value) {
-    let f = |k: &str| pp.get(k).and_then(Value::as_f64).filter(|v| v.is_finite());
+/// Applies Format Shape ▸ Picture or texture fill options to a picture fill. (item 76: a value outside its range, or a mirror or
+/// alignment that is not one of the names, is refused in words — they were moved into range or ignored)
+pub(crate) fn picture_props(pf: &mut PictureFill, pp: &Value, cmd: &str) -> Result<()> {
+    let num = |k: &str, lo: f64, hi: f64| num_in(pp, k, cmd, lo, hi);
+    let (offset_x, offset_y, scale_x, scale_y) = (num("offsetX", -4000.0, 4000.0)?, num("offsetY", -4000.0, 4000.0)?, num("scaleX", 0.01, 10.0)?, num("scaleY", 0.01, 10.0)?);
+    let mirror = match pp.get("mirror").filter(|m| !m.is_null()).map(|m| m.as_str().map(str::to_string).ok_or_else(|| m.to_string())) {
+        None => None,
+        Some(Ok(m)) if matches!(m.as_str(), "none" | "x" | "y" | "xy") => Some(m),
+        Some(Ok(m) | Err(m)) => return Err(bad(cmd, format!("`mirror` takes none, x, y or xy, and {m} was sent"))),
+    };
+    let anchor = match pp.get("align").filter(|m| !m.is_null()).map(|m| m.as_str().map(str::to_string).ok_or_else(|| m.to_string())) {
+        None => None,
+        Some(Ok(a)) if matches!(a.as_str(), "tl" | "t" | "tr" | "l" | "ctr" | "r" | "bl" | "b" | "br") => Some(a),
+        Some(Ok(a) | Err(a)) => return Err(bad(cmd, format!("`align` takes tl, t, tr, l, ctr, r, bl, b or br, and {a} was sent"))),
+    };
+    let stretch: Option<Vec<f64>> = match pp.get("stretch") {
+        None | Some(Value::Null) => None,
+        Some(Value::Array(a)) if a.len() == 4 => {
+            Some(a.iter().enumerate().map(|(i, v)| value_in(cmd, &format!("stretch[{i}]"), v, -10.0, 0.99)).collect::<Result<_>>()?)
+        }
+        Some(other) => return Err(bad(cmd, format!("`stretch` takes four fractions [l, t, r, b] from -10 to 0.99, and {other} was sent"))),
+    };
     if let Some(up) = pp.get("rotateWithShape").and_then(Value::as_bool) {
         pf.upright = !up;
     }
@@ -717,37 +757,34 @@ fn picture_props(pf: &mut PictureFill, pp: &Value) {
     }
     match &mut pf.mode {
         PictureMode::Tile { tx, ty, sx, sy, flip, align } => {
-            if let Some(v) = f("offsetX") {
-                *tx = v.clamp(-4000.0, 4000.0);
+            if let Some(v) = offset_x {
+                *tx = v;
             }
-            if let Some(v) = f("offsetY") {
-                *ty = v.clamp(-4000.0, 4000.0);
+            if let Some(v) = offset_y {
+                *ty = v;
             }
-            if let Some(v) = f("scaleX") {
-                *sx = v.clamp(0.01, 10.0);
+            if let Some(v) = scale_x {
+                *sx = v;
             }
-            if let Some(v) = f("scaleY") {
-                *sy = v.clamp(0.01, 10.0);
+            if let Some(v) = scale_y {
+                *sy = v;
             }
-            if let Some(m) = pp.get("mirror").and_then(Value::as_str).filter(|m| matches!(*m, "none" | "x" | "y" | "xy")) {
-                *flip = m.to_string();
+            if let Some(m) = mirror {
+                *flip = m;
             }
-            if let Some(a) =
-                pp.get("align").and_then(Value::as_str).filter(|a| matches!(*a, "tl" | "t" | "tr" | "l" | "ctr" | "r" | "bl" | "b" | "br"))
-            {
-                *align = a.to_string();
+            if let Some(a) = anchor {
+                *align = a;
             }
         }
         PictureMode::Stretch { fill_rect } => {
-            if let Some(arr) = pp.get("stretch").and_then(Value::as_array) {
+            if let Some(arr) = stretch {
                 for (slot, v) in fill_rect.iter_mut().zip(arr) {
-                    if let Some(v) = v.as_f64().filter(|v| v.is_finite()) {
-                        *slot = v.clamp(-10.0, 0.99);
-                    }
+                    *slot = v;
                 }
             }
         }
     }
+    Ok(())
 }
 
 fn line_end(v: &str) -> Option<LineEnd> {
@@ -758,7 +795,7 @@ fn line(s: &mut Session, p: &Value) -> Result<Value> {
     let reset = bool_or(p, "reset", false);
     let none = bool_or(p, "none", false);
     let color = color_param(p, "color");
-    let width = f64_param(p, "width").map(|w| w.clamp(0.0, 1584.0));
+    let width = num_in(p, "width", "shape.line", 0.0, 1584.0)?;
     let dash = str_param(p, "dash").map(|d| Dash::Preset { name: d.to_string() });
     let head = str_param(p, "head").map(line_end);
     let tail = str_param(p, "tail").map(line_end);
@@ -837,7 +874,11 @@ fn line(s: &mut Session, p: &Value) -> Result<Value> {
     })
 }
 
-fn shadow_preset(v: &Value) -> Option<Option<Shadow>> {
+/// `shadow` of shape.effects: a preset name or `{color, blur, dist, dir, inner}`; `None` for a value that is neither (refused by the
+/// caller). (item 76, fault 6: a blur is PowerPoint's 0–100 pt here as in `shadowProps` — it was 0–200 — and a value outside its range,
+/// or an unknown preset, is refused in words: they were moved into range, or drawn as the outer shadow)
+fn shadow_preset(v: &Value) -> Result<Option<Option<Shadow>>> {
+    const CMD: &str = "shape.effects";
     let black = |a: i32| ColorRef::rgb(Rgba::BLACK).with(ColorTransform::Alpha(a));
     let base = |inner: bool| Shadow {
         color: black(40000),
@@ -852,42 +893,59 @@ fn shadow_preset(v: &Value) -> Option<Option<Shadow>> {
         align: "tl".into(),
         rotate_with_shape: false,
     };
-    match v {
+    Ok(match v {
         Value::String(s) => Some(match s.as_str() {
             "none" => None,
+            "outer" => Some(base(false)),
             "inner" => Some(base(true)),
             "perspective" => Some(Shadow { sy: 0.23, kx: -1200000.0 / 60000.0, dir: 90.0, dist: 0.0, blur: 6.0, align: "bl".into(), ..base(false) }),
             "bottom" => Some(Shadow { dir: 90.0, ..base(false) }),
             "center" => Some(Shadow { dist: 0.0, blur: 8.0, ..base(false) }),
-            _ => Some(base(false)),
+            other => return Err(bad(CMD, format!("`shadow` `{other}` is not one of none, outer, inner, perspective, bottom, center, or an object"))),
         }),
-        Value::Object(o) => Some(Some(Shadow {
-            color: o.get("color").and_then(color_value).unwrap_or(black(40000)),
-            blur: o.get("blur").and_then(Value::as_f64).unwrap_or(4.0).clamp(0.0, 200.0),
-            dist: o.get("dist").and_then(Value::as_f64).unwrap_or(3.0).clamp(0.0, 200.0),
-            dir: o.get("dir").and_then(Value::as_f64).unwrap_or(45.0),
-            inner: o.get("inner").and_then(Value::as_bool).unwrap_or(false),
+        Value::Object(_) => Some(Some(Shadow {
+            color: match v.get("color") {
+                None | Some(Value::Null) => black(40000),
+                Some(c) => color_value(c).ok_or_else(|| bad(CMD, format!("`shadow.color` {c} is not a colour")))?,
+            },
+            blur: num_in(v, "blur", CMD, 0.0, 100.0)?.unwrap_or(4.0),
+            dist: num_in(v, "dist", CMD, 0.0, 200.0)?.unwrap_or(3.0),
+            dir: num_in(v, "dir", CMD, -360.0, 360.0)?.unwrap_or(45.0).rem_euclid(360.0),
+            inner: v.get("inner").and_then(Value::as_bool).unwrap_or(false),
             ..base(false)
         })),
         _ => None,
-    }
+    })
 }
 
 fn effects(s: &mut Session, p: &Value) -> Result<Value> {
     let reset = bool_or(p, "reset", false);
-    let shadow = p.get("shadow").and_then(shadow_preset);
-    let glow: Option<Option<Glow>> = p.get("glow").map(|g| match g {
-        Value::Object(o) => Some(Glow {
-            color: o.get("color").and_then(color_value).unwrap_or(ColorRef::scheme(SchemeSlot::Accent1).with(ColorTransform::Alpha(40000))),
-            radius: o.get("radius").and_then(Value::as_f64).unwrap_or(8.0).clamp(0.0, 150.0),
-        }),
-        Value::Number(n) => Some(Glow {
-            color: ColorRef::scheme(SchemeSlot::Accent1).with(ColorTransform::Alpha(40000)),
-            radius: n.as_f64().unwrap_or(8.0).clamp(0.0, 150.0),
-        }),
-        _ => None,
-    });
-    let soft = p.get("softEdges").map(|v| v.as_f64().filter(|x| *x > 0.0).map(|x| x.min(100.0)));
+    const CMD: &str = "shape.effects";
+    let shadow = match p.get("shadow") {
+        None | Some(Value::Null) => None,
+        Some(v) => Some(shadow_preset(v)?.ok_or_else(|| bad(CMD, format!("`shadow` takes a preset name or an object, and {v} was sent")))?),
+    };
+    let glow_color = || ColorRef::scheme(SchemeSlot::Accent1).with(ColorTransform::Alpha(40000));
+    // (item 76: PowerPoint's 0–150 pt glow and 0–100 pt soft edges refused in words outside — they were moved into range, a negative
+    // soft edge read as none; any other glow value was read as none)
+    let glow: Option<Option<Glow>> = match p.get("glow") {
+        None => None,
+        Some(Value::Null) => Some(None),
+        Some(Value::String(n)) if n == "none" => Some(None),
+        Some(g @ Value::Object(o)) => Some(Some(Glow {
+            color: match o.get("color") {
+                None | Some(Value::Null) => glow_color(),
+                Some(c) => color_value(c).ok_or_else(|| bad(CMD, format!("`glow.color` {c} is not a colour")))?,
+            },
+            radius: num_in(g, "radius", CMD, 0.0, 150.0)?.unwrap_or(8.0),
+        })),
+        Some(n @ Value::Number(_)) => Some(Some(Glow { color: glow_color(), radius: value_in(CMD, "glow", n, 0.0, 150.0)? })),
+        Some(other) => return Err(bad(CMD, format!("`glow` takes none, a radius in pt (0–150) or {{color, radius}}, and {other} was sent"))),
+    };
+    let soft = match p.get("softEdges") {
+        Some(Value::Null) => Some(None),
+        _ => num_in(p, "softEdges", CMD, 0.0, 100.0)?.map(|x| (x > 0.0).then_some(x)),
+    };
     let refl = str_param(p, "reflection").map(|r| match r {
         "none" => None,
         "half" => Some(Reflection { blur: 0.5, start_alpha: 0.5, end_alpha: 0.0, end_pos: 0.55, dist: 4.0 }),
@@ -933,31 +991,34 @@ fn effects(s: &mut Session, p: &Value) -> Result<Value> {
         if bevel.is_some() || three_d.is_some() {
             let mut s3 = e.raw3d.as_deref().map(super::three_d::Shape3d::parse).unwrap_or_default();
             if let Some(b) = &bevel {
-                s3.apply(&json!({"bevelTop": b.as_deref().unwrap_or("none")}));
+                s3.apply(&json!({"bevelTop": b.as_deref().unwrap_or("none")}))?;
             }
             if let Some(t) = three_d {
                 if t.get("reset").and_then(Value::as_bool) == Some(true) {
                     s3 = super::three_d::Shape3d::default();
                 }
-                s3.apply(t);
+                s3.apply(t)?;
             }
             super::three_d::store(e, &s3);
         }
         if let Some(v) = &shadow_props {
             let slot = if e.inner_shadow.is_some() { &mut e.inner_shadow } else { &mut e.outer_shadow };
-            let mut x = slot.take().or_else(|| shadow_preset(&json!("outer")).flatten()).ok_or_else(|| bad("shape.effects", "no shadow preset"))?;
+            let mut x = match slot.take() {
+                Some(x) => x,
+                None => shadow_preset(&json!("outer"))?.flatten().ok_or_else(|| bad("shape.effects", "no shadow preset"))?,
+            };
             if let Some(c) = v.get("color").and_then(color_value) {
                 let a = x.color.alpha();
                 x.color = with_alpha(c, a);
             }
-            if let Some(t) = num(v, "transparency") {
-                x.color = with_alpha(x.color.clone(), 1.0 - t.clamp(0.0, 1.0));
+            if let Some(t) = num_in(v, "transparency", CMD, 0.0, 1.0)? {
+                x.color = with_alpha(x.color.clone(), 1.0 - t);
             }
-            if let Some(b) = num(v, "blur") {
-                x.blur = b.clamp(0.0, 100.0);
+            if let Some(b) = num_in(v, "blur", CMD, 0.0, 100.0)? {
+                x.blur = b;
             }
-            if let Some(d) = num(v, "dist") {
-                x.dist = d.clamp(0.0, 200.0);
+            if let Some(d) = num_in(v, "dist", CMD, 0.0, 200.0)? {
+                x.dist = d;
             }
             if let Some(d) = num(v, "dir") {
                 x.dir = d.rem_euclid(360.0);
@@ -971,27 +1032,27 @@ fn effects(s: &mut Session, p: &Value) -> Result<Value> {
                 let a = g.color.alpha();
                 g.color = with_alpha(c, a);
             }
-            if let Some(t) = num(v, "transparency") {
-                g.color = with_alpha(g.color.clone(), 1.0 - t.clamp(0.0, 1.0));
+            if let Some(t) = num_in(v, "transparency", CMD, 0.0, 1.0)? {
+                g.color = with_alpha(g.color.clone(), 1.0 - t);
             }
-            if let Some(r) = num(v, "radius") {
-                g.radius = r.clamp(0.0, 150.0);
+            if let Some(r) = num_in(v, "radius", CMD, 0.0, 150.0)? {
+                g.radius = r;
             }
             e.glow = (g.radius > 0.0).then_some(g);
         }
         if let Some(v) = &refl_props {
             let mut r = e.reflection.take().unwrap_or(Reflection { blur: 0.5, start_alpha: 0.5, end_alpha: 0.0, end_pos: 0.35, dist: 0.0 });
-            if let Some(t) = num(v, "transparency") {
-                r.start_alpha = 1.0 - t.clamp(0.0, 1.0);
+            if let Some(t) = num_in(v, "transparency", CMD, 0.0, 1.0)? {
+                r.start_alpha = 1.0 - t;
             }
-            if let Some(sz) = num(v, "size") {
-                r.end_pos = sz.clamp(0.0, 1.0);
+            if let Some(sz) = num_in(v, "size", CMD, 0.0, 1.0)? {
+                r.end_pos = sz;
             }
-            if let Some(d) = num(v, "dist") {
-                r.dist = d.clamp(0.0, 100.0);
+            if let Some(d) = num_in(v, "dist", CMD, 0.0, 100.0)? {
+                r.dist = d;
             }
-            if let Some(b) = num(v, "blur") {
-                r.blur = b.clamp(0.0, 100.0);
+            if let Some(b) = num_in(v, "blur", CMD, 0.0, 100.0)? {
+                r.blur = b;
             }
             e.reflection = Some(r);
         }
@@ -1163,12 +1224,14 @@ fn set_default(s: &mut Session, _p: &Value) -> Result<Value> {
 }
 
 fn crop(s: &mut Session, p: &Value) -> Result<Value> {
-    let c = [f64_param(p, "left"), f64_param(p, "top"), f64_param(p, "right"), f64_param(p, "bottom")];
+    // (item 76: outside -10 to 0.95 refused in words — it was moved into range)
+    let side = |k: &str| num_in(p, k, "picture.crop", -10.0, 0.95);
+    let c = [side("left")?, side("top")?, side("right")?, side("bottom")?];
     edit_geometry(s, p, "picture.crop", |sh| {
         if let deckcraft_model::ShapeKind::Picture { fill } = &mut sh.kind {
             for (i, v) in c.iter().enumerate() {
                 if let (Some(v), Some(slot)) = (v, fill.crop.get_mut(i)) {
-                    *slot = v.clamp(-10.0, 0.95);
+                    *slot = *v;
                 }
             }
         }
@@ -1177,26 +1240,30 @@ fn crop(s: &mut Session, p: &Value) -> Result<Value> {
 }
 
 fn picture_adjust(s: &mut Session, p: &Value) -> Result<Value> {
-    edit_shapes(s, p, "picture.adjust", |sh| {
+    const CMD: &str = "picture.adjust";
+    // (item 76: outside its range refused in words — it was moved into range)
+    let (brightness, contrast, saturation, transparency) =
+        (num_in(p, "brightness", CMD, -1.0, 1.0)?, num_in(p, "contrast", CMD, -1.0, 1.0)?, num_in(p, "saturation", CMD, 0.0, 4.0)?, num_in(p, "transparency", CMD, 0.0, 1.0)?);
+    edit_shapes(s, p, CMD, |sh| {
         if let deckcraft_model::ShapeKind::Picture { fill } = &mut sh.kind {
             let a = &mut fill.adjust;
             if bool_or(p, "reset", false) {
                 *a = Default::default();
             }
-            if let Some(v) = f64_param(p, "brightness") {
-                a.brightness = v.clamp(-1.0, 1.0);
+            if let Some(v) = brightness {
+                a.brightness = v;
             }
-            if let Some(v) = f64_param(p, "contrast") {
-                a.contrast = v.clamp(-1.0, 1.0);
+            if let Some(v) = contrast {
+                a.contrast = v;
             }
-            if let Some(v) = f64_param(p, "saturation") {
-                a.saturation = Some(v.clamp(0.0, 4.0));
+            if let Some(v) = saturation {
+                a.saturation = Some(v);
             }
             if let Some(v) = bool_param(p, "grayscale") {
                 a.grayscale = v;
             }
-            if let Some(v) = f64_param(p, "transparency") {
-                fill.alpha = Some((1.0 - v).clamp(0.0, 1.0));
+            if let Some(v) = transparency {
+                fill.alpha = Some(1.0 - v);
             }
         }
         Ok(())
@@ -1236,7 +1303,13 @@ fn picture_change(s: &mut Session, p: &Value) -> Result<Value> {
 }
 
 fn media_options(s: &mut Session, p: &Value) -> Result<Value> {
-    edit_shapes(s, p, "media.options", |sh| {
+    const CMD: &str = "media.options";
+    // (item 76: a volume outside 0..1, or a time that is not a whole number of ms, is refused in words — it was moved into range or
+    // read as absent)
+    let volume = num_in(p, "volume", CMD, 0.0, 1.0)?;
+    let ms = |k: &str| whole_in(p, k, CMD, 0, u64::from(u32::MAX)).map(|v| v.map(|v| v as u32));
+    let (trim_start, trim_end, fade_in, fade_out) = (ms("trimStart")?, ms("trimEnd")?, ms("fadeIn")?, ms("fadeOut")?);
+    edit_shapes(s, p, CMD, |sh| {
         if let deckcraft_model::ShapeKind::Media(m) = &mut sh.kind {
             if let Some(v) = bool_param(p, "autoplay") {
                 m.autoplay = v;
@@ -1256,20 +1329,19 @@ fn media_options(s: &mut Session, p: &Value) -> Result<Value> {
             if let Some(v) = bool_param(p, "fullScreen") {
                 m.full_screen = v;
             }
-            if let Some(v) = f64_param(p, "volume") {
-                m.volume = v.clamp(0.0, 1.0);
+            if let Some(v) = volume {
+                m.volume = v;
             }
-            let ms = |k: &str| p.get(k).and_then(Value::as_u64).map(|v| v.min(u32::MAX as u64) as u32);
-            if let Some(v) = ms("trimStart") {
+            if let Some(v) = trim_start {
                 m.trim_start_ms = v;
             }
-            if let Some(v) = ms("trimEnd") {
+            if let Some(v) = trim_end {
                 m.trim_end_ms = v;
             }
-            if let Some(v) = ms("fadeIn") {
+            if let Some(v) = fade_in {
                 m.fade_in_ms = v;
             }
-            if let Some(v) = ms("fadeOut") {
+            if let Some(v) = fade_out {
                 m.fade_out_ms = v;
             }
         }
@@ -1654,7 +1726,8 @@ fn ink_to_shape(s: &mut Session, _p: &Value) -> Result<Value> {
                 xfrm: Some(xfrm),
                 geom: Geom::preset(preset),
                 fill: Some(Fill::None),
-                line: Some(Line::solid(ColorRef::rgb(color), width.clamp(0.25, 100.0))),
+                // (item 76: the stroke's own width, within PowerPoint's 0–1584 pt lines — it was moved into 0.25–100 pt without a word)
+                line: Some(Line::solid(ColorRef::rgb(color), ink_line_width(width))),
                 kind: ShapeKind::Shape,
                 ..Default::default()
             });
@@ -1711,4 +1784,15 @@ mod tests {
         s.execute("shape.rotate", &json!({"gesture": "end", "ids": []})).unwrap();
         assert_eq!(s.active().unwrap().interaction.as_ref().unwrap().label, "Move");
     }
+}
+
+/// An ink stroke's width as a shape's outline: PowerPoint's lines are 0–1584 pt; a stroke outside (only a damaged file has one) is
+/// drawn at the nearest and said.
+fn ink_line_width(w: f64) -> f64 {
+    if w.is_finite() && (0.0..=1584.0).contains(&w) {
+        return w;
+    }
+    let to = if w.is_finite() { w.clamp(0.0, 1584.0) } else { 1.0 };
+    deckcraft_geom::limits::hit("ink-width", || format!("an ink stroke {w} pt wide was outlined at {to} pt: a line is 0–1584 pt (PowerPoint's)"));
+    to
 }

@@ -112,18 +112,18 @@ fn zoom(s: &mut Session, p: &Value) -> Result<Value> {
     }
     let back = bool_or(p, "returnToZoom", kind != "slide");
     let size = doc.slide_size;
-    // Pictures of the targets, about 480 px wide.
-    let scale = (480.0 / size.width.max(1.0)).clamp(0.05, 4.0);
+    // Pictures of the targets, about 480 px wide (a very tall slide's no longer than the largest picture: item 76, it was cropped).
+    let scale = (480.0 / size.width.max(1.0)).clamp(0.05, 4.0).min(super::file::largest_scale(doc));
     let pictures: Vec<(Vec<u8>, String)> = targets
         .iter()
         .map(|t| {
-            let (png, _, _) = super::file::render_png(doc, t.index, scale, false);
+            let (png, _, _) = super::file::render_png(doc, t.index, scale, false, "insert.zoom")?;
             let title = doc.slides.get(t.index).map(|sl| sl.title()).unwrap_or_default();
             let label =
                 if title.trim().is_empty() { format!("Slide {}", t.index + 1) } else { title.lines().next().unwrap_or("").trim().to_string() };
-            (png, label)
+            Ok((png, label))
         })
-        .collect();
+        .collect::<Result<_>>()?;
     let summary = kind == "summary";
     let first_target = targets.iter().map(|t| t.index).min().unwrap_or(0);
     s.edit(|doc, sel| {

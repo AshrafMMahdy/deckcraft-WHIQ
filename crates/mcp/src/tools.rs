@@ -295,7 +295,7 @@ pub fn tool_definitions() -> Vec<Value> {
                     "async": boolean("A copy: run as a job even for a small deck"),
                     "slide": int("png / jpeg: the slide (default: current)"),
                     "all": boolean("png / jpeg: every slide, one file each"),
-                    "scale": num("png / jpeg: pixels per point (default 2)"),
+                    "scale": {"type": "number", "minimum": 0.01, "maximum": 16, "description": "png / jpeg: pixels per point, 0.01–16 (default 2); a picture is at most 16,000 pixels a side, so a scale that passes it on this deck's slides is refused, naming the largest that fits"},
                     "layout": {"type": "string", "enum": ["slides", "notes", "handouts"], "description": "PDF page layout (default slides)"},
                     "perPage": {"type": "integer", "enum": [1, 2, 3, 4, 6, 9], "description": "PDF handouts: slides per page (default 6)"},
                     "dpi": num("PDF: resolution of pictures and effects (and of the whole slide with raster), 36-600 (default 200)"),
@@ -357,7 +357,7 @@ pub fn tool_definitions() -> Vec<Value> {
             "Render slide",
             "Render a slide to a PNG image and return it, to check your work visually.",
             obj(
-                json!({"slide": int("Slide index (default: current)"), "scale": num("Pixels per point (default 1 = 960×540 for 16:9)"), "edit": boolean("Show placeholder prompts like the editor"), "path": string("Write the PNG to this file instead of returning it")}),
+                json!({"slide": int("Slide index (default: current)"), "scale": json!({"type": "number", "minimum": 0.05, "maximum": 8, "description": "Pixels per point, 0.05–8 (default 1 = 960×540 for 16:9); a picture is at most 16,000 pixels a side, so a scale that passes it on this deck's slides is refused, naming the largest that fits"}), "edit": boolean("Show placeholder prompts like the editor"), "path": string("Write the PNG to this file instead of returning it")}),
                 &[],
             ),
             true,

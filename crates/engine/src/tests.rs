@@ -2264,20 +2264,27 @@ fn paste_special_keeps_source_look_picture_or_text() {
     assert!(s.execute("edit.pasteSpecial", &json!({"as": "bogus"})).is_err());
 }
 
-/// Image export keeps the whole slide: the scale is lowered so the picture fits the renderer's
-/// largest side (past it the renderer clips, and big exports came out cropped).
+/// Image export keeps the whole slide: a scale past the renderer's largest side is refused in words naming the largest scale
+/// (item 76, fault 1: `render` cropped the picture, `save` and `file.render` lowered the scale).
 #[test]
-fn image_export_scale_fits_the_largest_picture() {
+fn image_export_scale_past_the_largest_picture_is_refused() {
     let mut s = Session::with_new();
     let doc = s.doc().unwrap().doc.clone();
-    assert_eq!(crate::cmd::file::image_scale(&doc, 2.0), 2.0);
-    assert_eq!(crate::cmd::file::image_scale(&doc, f64::NAN), 1.0);
-    let max = f64::from(deckcraft_render::MAX_SIDE);
-    assert_eq!(crate::cmd::file::image_scale(&doc, 16.0), 16.0, "16× of 960 pt fits");
+    assert_eq!(crate::cmd::file::image_scale(&doc, 2.0, "t").unwrap(), 2.0);
+    assert!(crate::cmd::file::image_scale(&doc, f64::NAN, "t").is_err());
+    assert_eq!(crate::cmd::file::image_scale(&doc, 16.0, "t").unwrap(), 16.0, "16× of 960 pt fits");
     s.execute("design.slideSize", &json!({"w": 4032, "h": 72})).unwrap();
     let doc = s.doc().unwrap().doc.clone();
-    let k = crate::cmd::file::image_scale(&doc, 4.0);
-    assert!(k * 4032.0 <= max + 1e-6 && k * 4032.0 > max - 1.0, "{k}");
+    let e = crate::cmd::file::image_scale(&doc, 4.0, "file.export").unwrap_err().to_string();
+    assert!(e.contains("16000 pixels a side") && e.contains("send `scale` 3.968 or less"), "{e}");
+    let k = crate::cmd::file::largest_scale(&doc);
+    assert!(crate::cmd::file::image_scale(&doc, k, "t").is_ok());
+    let path = std::env::temp_dir().join(format!("deckcraft-big-{}.png", std::process::id())).to_string_lossy().to_string();
+    let e = s.execute("file.export", &json!({"path": path, "scale": 4})).unwrap_err().to_string();
+    assert!(e.contains("send `scale`"), "{e}");
+    assert!(!std::path::Path::new(&path).exists(), "nothing is written");
+    let e = s.execute("file.render", &json!({"scale": 8})).unwrap_err().to_string();
+    assert!(e.contains("send `scale`"), "{e}");
 }
 
 /// Exporting every slide as images: when one file can't be written, the error says which

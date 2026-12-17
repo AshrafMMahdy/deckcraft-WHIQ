@@ -788,6 +788,13 @@ pub fn axis_scale(
         }
     }
     let n = max_intervals.clamp(1, 50) as f64;
+    // AGREED LIMIT (owner, 2026-11-28): 1,000 intervals of a value axis — a major unit that makes more is not used (the automatic one is),
+    // said — why: item 26 rule 5 (classified in item 76) — necessary against runaway work (each interval is a gridline and a label).
+    if let Some(m) = fin(major).filter(|m| *m > 0.0 && (hi - lo) / m > 1000.0) {
+        deckcraft_geom::limits::hit("axis-intervals", || {
+            format!("a major unit of {m} would draw {:.0} intervals on an axis; the automatic unit was used (1,000 at most)", (hi - lo) / m)
+        });
+    }
     let step = match fin(major).filter(|m| *m > 0.0 && (hi - lo) / m <= 1000.0) {
         Some(m) => m,
         None => {
@@ -1100,6 +1107,9 @@ pub struct Bin {
 }
 
 /// Bins a histogram has at most (a hostile bin size cannot make millions).
+// AGREED LIMIT (owner, 2026-11-28): 1,000 histogram bins — chart.options refuses a count or a width that makes more, in words; a chart
+// whose data later makes more is drawn with wider bins, said — why: item 26 rule 5, "Timers, memory, and safety - agreed" (classified in
+// item 76) — necessary against runaway work (a width of 1e-9 over a span of 1 is a billion bars).
 pub const MAX_BINS: usize = 1000;
 
 /// A box and whisker summary of one group: quartiles by Excel's exclusive method, whiskers at
@@ -1141,6 +1151,12 @@ impl Chart {
             let sd = (v.iter().map(|x| (x - mean).powi(2)).sum::<f64>() / (n - 1.0).max(1.0)).sqrt();
             3.49 * sd / n.cbrt()
         };
+        let wanted = if span <= 0.0 || !width.is_finite() || width <= 0.0 { 1.0 } else { (span / width).ceil() };
+        if wanted > MAX_BINS as f64 {
+            deckcraft_geom::limits::hit("histogram-bins", || {
+                format!("a histogram's bins would number {wanted:.0}; it is drawn with 1,000 wider bins (the most a histogram has)")
+            });
+        }
         let count = if span <= 0.0 || !width.is_finite() || width <= 0.0 { 1 } else { ((span / width).ceil() as usize).clamp(1, MAX_BINS) };
         let width = if count == 1 && (span <= 0.0 || !width.is_finite() || width <= 0.0) { span.max(1.0) } else { width.max(span / MAX_BINS as f64) };
         let mut bins: Vec<Bin> = (0..count).map(|i| Bin { lo: lo + width * i as f64, hi: lo + width * (i + 1) as f64, count: 0 }).collect();
@@ -1306,6 +1322,9 @@ pub struct TreeNode {
 }
 
 /// Levels of hierarchy a chart may have (a hostile file cannot nest deeper).
+// AGREED LIMIT (owner, 2026-11-28): 16 category levels of a chart — chart.data refuses more in words; a file's deeper levels are left out
+// and said — why: item 26 rule 5, "Timers, memory, and safety - agreed" (classified in item 76) — necessary against a hostile file (the
+// hierarchy is built level by level).
 pub const MAX_LEVELS: usize = 16;
 
 impl Chart {
@@ -1315,7 +1334,7 @@ impl Chart {
     pub fn category_tree(&self) -> Vec<TreeNode> {
         let Some(s) = self.series.first() else { return vec![] };
         let n = self.categories.len().max(s.values.len());
-        let levels: Vec<&Vec<String>> = self.category_levels.iter().take(MAX_LEVELS).collect();
+        let levels: Vec<&Vec<String>> = self.category_levels.iter().take(MAX_LEVELS).collect(); // (the reader keeps 16 and says the rest)
         // Each leaf's path from the top level down, blanks filled from the row above.
         let mut last: Vec<String> = vec![String::new(); levels.len()];
         let paths: Vec<Vec<String>> = (0..n)
