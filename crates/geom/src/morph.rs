@@ -151,6 +151,9 @@ fn refine(c: &Contour, n: usize) -> Contour {
     Contour { closed: c.closed, pts: out }
 }
 
+// AGREED LIMIT (owner, 2026-11-28): a Morph pairs outlines at a common count of curves up to 60 (past it, the larger outline's own
+// count), and tries 128 start points a closed contour — the matching's own steps; every curve morphs — why: item 26 rule 5 (classified in item 76) —
+// necessary against runaway work (the pairing grows with the product of the counts).
 const MIN_CURVES: usize = 12;
 const MAX_CURVES: usize = 60;
 /// Start points tried per closed contour; longer contours are sampled evenly.

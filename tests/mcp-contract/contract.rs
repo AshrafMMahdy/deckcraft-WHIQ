@@ -326,9 +326,10 @@ fn one_answer_size_reading_tools_page_and_editing_tools_list_25() {
         assert!(r.get(k).is_some(), "server_status has {k}: {r}");
     }
     assert_eq!(r["roots"]["write"], json!(dir.to_str().unwrap()));
-    // item 26, rule 1: a render scale outside 0.05–8 is refused in words (it was clamped)
+    // item 26, rule 1: a render scale outside 0.05–8 is refused in words (it was clamped); item 76: the schema states the range, so the
+    // contract refuses it before the call, in its words
     let e = m.err("render", json!({"slide": 0, "scale": 20}));
-    assert!(e["reason"].as_str().unwrap().contains("outside 0.05–8"), "{e}");
+    assert!(e["reason"].as_str().unwrap().contains("`scale` must be 8 or less (20 was sent)"), "{e}");
     drop(m);
     // the old flag is not one the server takes
     let out = std::process::Command::new(common::bin()).args(["mcp", "--max-result-bytes", "8192"]).output().unwrap();

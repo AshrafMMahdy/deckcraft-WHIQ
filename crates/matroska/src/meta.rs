@@ -242,6 +242,8 @@ pub(crate) fn parse_cues(d: &[u8], out: &mut Vec<CuePoint>) {
 }
 
 /// Deepest nesting of `ChapterAtom` / `SimpleTag` we follow. Deeper children are ignored so a hostile file cannot overflow the stack.
+// AGREED LIMIT (owner, 2026-11-28): 32 levels of chapters and tags read — deeper ones are left out, said — why: item 26 rule 6 (classified in item 76) —
+// necessary against hostile files (the read recurses).
 const MAX_NESTING_DEPTH: usize = 32;
 
 fn parse_chapter(d: &[u8], depth: usize) -> Chapter {
@@ -272,6 +274,7 @@ fn parse_chapter(d: &[u8], depth: usize) -> Chapter {
                 c.displays.push(disp);
             }
             CHAPTER_ATOM if depth + 1 < MAX_NESTING_DEPTH => c.children.push(parse_chapter(e.data, depth + 1)),
+            CHAPTER_ATOM => deckcraft_geom::limits::left_out("mkv-nesting", "a video's chapters or tags nested deeper than 32 levels", MAX_NESTING_DEPTH),
             _ => {}
         }
     }
@@ -305,6 +308,7 @@ fn parse_simple_tag(d: &[u8], depth: usize) -> SimpleTag {
             TAG_STRING => t.string = Some(string(e.data)),
             TAG_BINARY => t.binary = Some(e.data.to_vec()),
             SIMPLE_TAG if depth + 1 < MAX_NESTING_DEPTH => t.children.push(parse_simple_tag(e.data, depth + 1)),
+            SIMPLE_TAG => deckcraft_geom::limits::left_out("mkv-nesting", "a video's chapters or tags nested deeper than 32 levels", MAX_NESTING_DEPTH),
             _ => {}
         }
     }

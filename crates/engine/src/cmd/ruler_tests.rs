@@ -53,12 +53,15 @@ fn tabs_add_move_remove_clear_and_undo() {
     s.ui_requests.clear();
     s.execute("format.tabs", &json!({})).unwrap();
     assert!(matches!(s.ui_requests.last(), Some(crate::UiRequest::Dialog { id, .. }) if id == "tabs"), "no fields opens the Tabs dialog");
-    assert!(s.execute("format.tabs", &json!({"add": {"pos": f64::MAX}})).is_ok(), "clamped, not a crash");
-    for i in 0..100 {
+    // (item 76: refused in words, not clamped; 32 stops a paragraph, PowerPoint's — the 33rd is refused, not cut)
+    assert!(s.execute("format.tabs", &json!({"add": {"pos": f64::MAX}})).unwrap_err().to_string().contains("outside 0 to 1584"));
+    for i in 0..32 {
         s.execute("format.tabs", &json!({"add": {"pos": i as f64 * 3.0}})).unwrap();
     }
-    assert!(tabs(&mut s).len() <= 32);
-    s.execute("format.tabs", &json!({"set": [{"pos": 90, "align": "dec"}, {"pos": 30, "align": "right"}, {"pos": "x"}], "defaultTab": 36})).unwrap();
-    assert_eq!(tabs(&mut s), vec![(30.0, "r".into()), (90.0, "dec".into())], "set replaces all, sorted, bad entries dropped");
+    assert!(s.execute("format.tabs", &json!({"add": {"pos": 500.0}})).unwrap_err().to_string().contains("at most 32 tab stops"));
+    assert_eq!(tabs(&mut s).len(), 32);
+    assert!(s.execute("format.tabs", &json!({"set": [{"pos": 90, "align": "dec"}, {"pos": "x"}]})).unwrap_err().to_string().contains("set[1].pos"));
+    s.execute("format.tabs", &json!({"set": [{"pos": 90, "align": "dec"}, {"pos": 30, "align": "right"}], "defaultTab": 36})).unwrap();
+    assert_eq!(tabs(&mut s), vec![(30.0, "r".into()), (90.0, "dec".into())], "set replaces all, sorted");
     assert_eq!(s.execute("format.ruler", &json!({})).unwrap()["defaultTab"].as_f64(), Some(36.0));
 }

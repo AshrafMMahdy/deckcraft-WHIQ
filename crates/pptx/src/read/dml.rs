@@ -415,6 +415,8 @@ pub fn ppr(imp: &mut Imp, part: &Part, p: &El) -> (Option<u8>, ParaProps, Option
             "spcBef" => pp.space_before = spacing(e),
             "spcAft" => pp.space_after = spacing(e),
             "buNone" => pp.bullet = Some(Bullet::None),
+            // (a bullet is one character: up to 4 code points keeps a flag or a joined emoji whole — the format's one, a damaged file's
+            // longer text is cut there)
             "buChar" => pp.bullet = Some(Bullet::Char { char: e.attr("char").unwrap_or("•").chars().take(4).collect() }),
             "buAutoNum" => {
                 pp.bullet = Some(Bullet::AutoNum {

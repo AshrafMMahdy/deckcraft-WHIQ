@@ -935,9 +935,9 @@ fn trigger_sequences_keep_first_appearance_order_when_interleaved() {
 }
 
 #[test]
-fn many_distinct_triggers_past_the_effect_cap_build_in_order() {
+fn many_distinct_triggers_build_in_order() {
     // One sequence per animation: grouping used to rescan every animation per trigger
-    // (~1.2e10 steps here), now it is one pass, and nothing past the cap is looked at.
+    // (~1.2e10 steps here), now it is one pass. (item 76: every effect plays — there was a cap of 100,000.)
     let n = 110_000u32;
     let anims: Vec<Animation> = (0..n)
         .map(|i| {
@@ -947,9 +947,9 @@ fn many_distinct_triggers_past_the_effect_cap_build_in_order() {
         })
         .collect();
     let tl = Timeline::new(&slide_with(anims), W, H);
-    assert_eq!(tl.effects().len(), 100_000);
+    assert_eq!(tl.effects().len(), n as usize);
     let shapes = tl.trigger_shapes();
-    assert_eq!(shapes.len(), 100_000);
+    assert_eq!(shapes.len(), n as usize);
     assert!(shapes.iter().enumerate().all(|(i, s)| *s == ShapeId(1000 + i as u32)));
 }
 

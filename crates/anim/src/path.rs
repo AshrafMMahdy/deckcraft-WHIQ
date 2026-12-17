@@ -4,6 +4,9 @@
 
 use std::fmt::Write as _;
 
+// AGREED LIMIT (owner, 2026-11-28): a motion path read to 1,000,000 characters and 100,000 commands, played through 20,000 points — a
+// longer one plays its first part, said — why: item 26 rule 8 (the desktop app) and rule 5 (classified in item 76) — necessary against runaway work (the
+// path is followed every frame).
 const MAX_TOKENS: usize = 100_000;
 const MAX_POINTS: usize = 20_000;
 const CURVE_STEPS: usize = 16;
@@ -24,6 +27,9 @@ enum Tok {
 }
 
 fn tokenize(s: &str) -> Vec<Tok> {
+    if s.len() > 1_000_000 {
+        deckcraft_geom::limits::hit("motion-path", || "a motion path past 1,000,000 characters, 100,000 commands or 20,000 points plays its first part".to_string());
+    }
     let cs: Vec<char> = s.chars().take(1_000_000).collect();
     let mut out = Vec::new();
     let mut i = 0;
@@ -82,6 +88,8 @@ impl MotionPath {
         let push = |pts: &mut Vec<(f64, f64)>, p: (f64, f64)| {
             if pts.len() < MAX_POINTS {
                 pts.push(p);
+            } else {
+                deckcraft_geom::limits::hit("motion-path", || "a motion path past 1,000,000 characters, 100,000 commands or 20,000 points plays its first part".to_string());
             }
         };
         let num = |i: usize| match toks.get(i) {

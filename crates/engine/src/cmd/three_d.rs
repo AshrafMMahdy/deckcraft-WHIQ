@@ -333,6 +333,13 @@ impl Shape3d {
     /// in words — they were moved into range or ignored)
     pub fn apply(&mut self, p: &Value) -> crate::Result<()> {
         const CMD: &str = "shape.effects";
+        const KEYS: [&str; 16] = [
+            "camera", "rotX", "rotY", "rotZ", "z", "bevelTop", "bevelBottom", "bevelTopW", "bevelTopH", "bevelBottomW", "bevelBottomH", "depth",
+            "contour", "material", "lighting", "reset",
+        ];
+        if let Some(k) = p.as_object().and_then(|o| o.keys().find(|k| !KEYS.contains(&k.as_str()))) {
+            return Err(super::bad(CMD, format!("`threeD.{k}` is not a 3-D setting (they are: {})", KEYS.join(", "))));
+        }
         let num = |k: &str, lo: f64, hi: f64| super::num_in(p, k, CMD, lo, hi);
         let pick = |k: &str, list: &[&str]| -> crate::Result<Option<String>> {
             match p.get(k) {

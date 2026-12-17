@@ -34,7 +34,8 @@ fn text_transform_sets_and_clears_a_warp() {
     assert!(s.execute("format.textWarp", &json!({})).is_err());
     assert!(s.execute("format.textWarp", &json!({"preset": "notAWarp"})).is_err());
     assert!(s.execute("format.textWarp", &json!({"preset": "textArchUp", "adj": "wide"})).is_err());
-    assert!(s.execute("format.textWarp", &json!({"preset": "textArchUp", "adj": [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0]})).is_err());
+    // (item 76: any number of adjust values — they were refused past 8; a preset reads the ones it has)
+    assert!(s.execute("format.textWarp", &json!({"preset": "textArchUp", "adj": [3.0e9]})).is_err(), "outside the format's ±2,000,000,000");
     assert!(s.execute("format.textWarp", &json!({"preset": "textArchUp", "adj": [null]})).is_err());
     assert!(body(&mut s)["warp"].is_null());
     s.execute("format.textWarp", &json!({"preset": "textArchUp"})).unwrap();
@@ -1932,8 +1933,12 @@ fn shape_effects_props_adjust_shadow_glow_and_reflection() {
     assert!((g.color.alpha() - 0.5).abs() < 1e-6);
     s.execute("shape.effects", &json!({"glowProps": {"radius": 0}})).unwrap();
     assert!(fx(&s).glow.is_none());
-    // Reflection: transparency, size, distance, blur; hostile values are clamped or ignored.
-    s.execute("shape.effects", &json!({"reflectionProps": {"transparency": 0.3, "size": 2.0, "dist": 5, "blur": "x"}})).unwrap();
+    // Reflection: transparency, size, distance, blur; a value outside its range, or not a number, is refused in words and nothing
+    // changes (item 76: they were clamped or ignored).
+    for bad in [json!({"size": 2.0}), json!({"blur": "x"}), json!({"dist": 500})] {
+        assert!(s.execute("shape.effects", &json!({"reflectionProps": bad})).is_err(), "{bad}");
+    }
+    s.execute("shape.effects", &json!({"reflectionProps": {"transparency": 0.3, "size": 1.0, "dist": 5}})).unwrap();
     let r = fx(&s).reflection.unwrap();
     assert!((r.start_alpha - 0.7).abs() < 1e-9);
     assert_eq!((r.end_pos, r.dist, r.blur), (1.0, 5.0, 0.5));
@@ -2208,8 +2213,10 @@ fn numbering_takes_color_and_size() {
     assert!(matches!(&pp.bullet, Some(deckcraft_model::text::Bullet::AutoNum { scheme, start_at: 3 }) if scheme == "romanUcPeriod"));
     assert_eq!(pp.bullet_size, Some(1.5));
     assert_eq!(pp.bullet_color, Some(deckcraft_model::ColorRef::scheme(deckcraft_color::SchemeSlot::Accent2)));
-    s.execute("format.bullets", &json!({"on": true, "char": "★", "size": 9000})).unwrap();
-    assert_eq!(para(&s).bullet_size, Some(4.0));
+    // (item 76: outside PowerPoint's 25–400 % refused in words, nothing changes — it was moved into range)
+    let e = s.execute("format.bullets", &json!({"on": true, "char": "★", "size": 9000})).unwrap_err().to_string();
+    assert!(e.contains("`size` 9000 is outside 25 to 400"), "{e}");
+    assert_eq!(para(&s).bullet_size, Some(1.5));
 }
 
 #[test]
@@ -3464,10 +3471,17 @@ fn shape_picture_fill_options_tile_offset_and_round_trip() {
     // Options without a picture fill are a no-op, not an error.
     s.execute("shape.fill", &json!({"pictureProps": {"tile": true}})).unwrap();
     s.execute("shape.fill", &json!({"picture": cmd::base64_encode(&png)})).unwrap();
-    s.execute("shape.fill", &json!({"pictureProps": {"stretch": [0.1, 0.2, 5, "x"]}})).unwrap();
+    // (item 76: a value outside its range, or not a number, or a name not in the list, is refused in words and nothing changes — they
+    // were moved into range or ignored)
+    assert!(s.execute("shape.fill", &json!({"pictureProps": {"stretch": [0.1, 0.2, 5, "x"]}})).unwrap_err().to_string().contains("`stretch[2]` 5"));
+    s.execute("shape.fill", &json!({"pictureProps": {"stretch": [0.1, 0.2, 0.99, 0.0]}})).unwrap();
     assert_eq!(pf(&s).mode, PictureMode::Stretch { fill_rect: [0.1, 0.2, 0.99, 0.0] });
-    s.execute("shape.fill", &json!({"pictureProps": {"tile": true, "offsetX": 12, "offsetY": -3, "scaleX": 0.5, "scaleY": 50, "align": "ctr", "mirror": "xy", "rotateWithShape": false}})).unwrap();
-    s.execute("shape.fill", &json!({"pictureProps": {"align": "bogus", "offsetX": f64::NAN}, "transparency": 0.4})).unwrap();
+    assert!(s.execute("shape.fill", &json!({"pictureProps": {"tile": true, "scaleY": 50}})).is_err());
+    s.execute("shape.fill", &json!({"pictureProps": {"tile": true, "offsetX": 12, "offsetY": -3, "scaleX": 0.5, "scaleY": 10, "align": "ctr", "mirror": "xy", "rotateWithShape": false}})).unwrap();
+    for bad in [json!({"align": "bogus"}), json!({"offsetX": "x"})] {
+        assert!(s.execute("shape.fill", &json!({"pictureProps": bad, "transparency": 0.4})).is_err(), "{bad}");
+    }
+    s.execute("shape.fill", &json!({"transparency": 0.4})).unwrap();
     let want = PictureMode::Tile { tx: 12.0, ty: -3.0, sx: 0.5, sy: 10.0, flip: "xy".into(), align: "ctr".into() };
     let got = pf(&s);
     assert_eq!(got.mode, want);
@@ -3553,11 +3567,13 @@ fn shape_three_d_format_and_rotation_round_trip() {
     s.execute(
         "shape.effects",
         &json!({"threeD": {"bevelTopW": 9, "bevelBottom": "circle", "depth": 20, "contour": 2, "material": "metal",
-            "lighting": "harsh", "camera": "isometricTopUp", "rotX": 30, "rotY": -20, "z": 5, "bogus": 1}}),
+            "lighting": "harsh", "camera": "isometricTopUp", "rotX": 30, "rotY": -20, "z": 5}}),
     )
     .unwrap();
-    // Unknown names and non-finite numbers are ignored.
-    s.execute("shape.effects", &json!({"threeD": {"material": "gold", "depth": f64::NAN, "camera": 7}})).unwrap();
+    // Unknown names, keys the dialog does not have and values that are not numbers are refused in words (item 76: they were ignored).
+    for bad in [json!({"material": "gold"}), json!({"depth": "deep"}), json!({"camera": 7}), json!({"bogus": 1}), json!({"depth": 2000})] {
+        assert!(s.execute("shape.effects", &json!({"threeD": bad})).is_err(), "{bad}");
+    }
     let want = fx(&s).raw3d.map(|r| Shape3d::parse(&r)).unwrap();
     assert_eq!(want.top.as_ref().map(|b| (b.preset.as_str(), b.w, b.h)), Some(("angle", 9.0, 6.0)));
     assert_eq!(want.bottom.as_ref().map(|b| b.preset.as_str()), Some("circle"));
@@ -3908,4 +3924,103 @@ fn a_table_taller_than_given_is_said_for_every_resize() {
     s.execute("text.set", &json!({"id": id, "cell": [0, 1], "text": "one\ntwo\nthree\nfour"})).unwrap();
     let r = s.execute("table.distributeRows", &json!({"id": id})).unwrap();
     assert!(r["note"].as_str().is_some_and(|n| n.contains("stay taller: their text needs it")), "{r}");
+}
+
+/// Item 76: an agent's value outside its range is refused in words naming the range, and nothing changes — it was moved into range
+/// (R6). The range is PowerPoint's or the file format's, and the command's doc states it.
+#[test]
+fn item76_values_outside_their_range_are_refused_in_words() {
+    let mut s = session();
+    let id = s.execute("shape.insert", &json!({"preset": "rect", "rect": [100, 100, 200, 100], "text": "Hi"})).unwrap()["id"].as_u64().unwrap();
+    let cases = [
+        ("format.size", json!({"size": 5000}), "`size` 5000 is outside 1 to 4000"),
+        ("format.spacing", json!({"pt": 5000}), "outside -4000 to 4000"),
+        ("format.lineSpacing", json!({"lines": 12}), "`lines` 12 is outside 0 to 9.99"),
+        ("format.numbering", json!({"start": 0}), "`start` 0 is outside 1 to 32767"),
+        ("format.columns", json!({"count": 17}), "`count` 17 is outside 1 to 16"),
+        ("shape.line", json!({"width": 2000}), "`width` 2000 is outside 0 to 1584"),
+        ("shape.effects", json!({"glow": {"radius": 200}}), "`radius` 200 is outside 0 to 150"),
+        ("shape.effects", json!({"shadow": {"blur": 150}}), "`blur` 150 is outside 0 to 100"),
+        ("shape.effects", json!({"shadow": "sparkly"}), "is not one of none, outer"),
+        ("shape.effects", json!({"softEdges": -1}), "`softEdges` -1 is outside 0 to 100"),
+        ("shape.sizePosition", json!({"w": 20000}), "`w` 20000 is outside 0.01 to 15840"),
+        ("picture.crop", json!({"left": 1.5}), "`left` 1.5 is outside -10 to 0.95"),
+        ("design.slideSize", json!({"w": 5000, "h": 540}), "`w` 5000 is outside 72 to 4032"),
+        ("file.new", json!({"size": [10, 10]}), "`size[0]` 10 is outside 72 to 4032"),
+        ("guide.add", json!({"vertical": true, "pos": 5000}), "`pos` 5000 is outside 0 to 960"),
+    ];
+    for (cmd, p, want) in cases {
+        let before = s.doc().unwrap().revision;
+        let e = s.execute(cmd, &p).unwrap_err().to_string();
+        assert!(e.contains(want), "{cmd} {p}: {e}");
+        assert_eq!(s.doc().unwrap().revision, before, "{cmd}: nothing changes");
+    }
+    // the locked aspect ratio that would make a side past the range is refused (it was moved into range, breaking the ratio)
+    s.execute("shape.sizePosition", &json!({"id": id, "w": 10, "h": 100})).unwrap();
+    let e = s.execute("shape.sizePosition", &json!({"id": id, "w": 2000, "lockAspect": true})).unwrap_err().to_string();
+    assert!(e.contains("the height this makes is 20000.00 pt"), "{e}");
+}
+
+/// Item 76, fault 5: whole milliseconds up to the format's; a fraction or a string is refused (it cleared the advance or read as the
+/// default); past 24 hours or 600,000 ms is kept (it was cut).
+#[test]
+fn item76_times_are_whole_ms_in_the_formats_range() {
+    let mut s = session();
+    let id = s.execute("shape.insert", &json!({"preset": "rect", "rect": [10, 10, 100, 100]})).unwrap()["id"].as_u64().unwrap();
+    assert!(s.execute("transition.timing", &json!({"after": 2.5})).unwrap_err().to_string().contains("whole number"));
+    assert!(s.execute("transition.timing", &json!({"after": "5"})).is_err());
+    s.execute("transition.timing", &json!({"after": 100_000_000})).unwrap();
+    assert_eq!(s.doc().unwrap().current_slide().unwrap().transition.as_ref().unwrap().advance_after_ms, Some(100_000_000));
+    assert!(s.execute("animation.add", &json!({"effect": "fade", "class": "entrance", "ids": [id], "duration": "500"})).is_err());
+    s.execute("animation.add", &json!({"effect": "fade", "class": "entrance", "ids": [id], "duration": 700_000})).unwrap();
+    assert_eq!(s.doc().unwrap().current_slide().unwrap().animations[0].duration_ms, 700_000);
+}
+
+/// Item 76, fault 4: a paragraph holds PowerPoint's 32 tab stops; 33 are refused, not cut to 32. A stop to move or remove that is not
+/// there is refused (nothing happened without a word).
+#[test]
+fn item76_tab_stops_past_32_are_refused() {
+    let mut s = session();
+    let title = s.doc().unwrap().current_slide().unwrap().shapes[0].id.0;
+    s.execute("text.edit", &json!({"id": title})).unwrap();
+    s.execute("text.insert", &json!({"text": "a"})).unwrap();
+    let set: Vec<_> = (0..33).map(|i| json!({"pos": 10.0 * f64::from(i + 1)})).collect();
+    let e = s.execute("format.tabs", &json!({"set": set})).unwrap_err().to_string();
+    assert!(e.contains("at most 32 tab stops") && e.contains("make 33"), "{e}");
+    let set: Vec<_> = (0..32).map(|i| json!({"pos": 10.0 * f64::from(i + 1)})).collect();
+    s.execute("format.tabs", &json!({"set": set})).unwrap();
+    assert!(s.execute("format.tabs", &json!({"add": {"pos": 500}})).unwrap_err().to_string().contains("make 33"));
+    assert!(s.execute("format.tabs", &json!({"remove": 1000})).unwrap_err().to_string().contains("no tab stop at 1000"));
+    assert!(s.execute("format.tabs", &json!({"set": [{"align": "l"}]})).unwrap_err().to_string().contains("needs `pos`"));
+}
+
+/// Item 76, fault 2: one group depth, 32 levels; grouping a 33rd level is refused, and inspect lists children at every level.
+#[test]
+fn item76_group_nesting_is_one_number() {
+    let mut s = session();
+    let a = s.execute("shape.insert", &json!({"preset": "rect", "rect": [10, 10, 50, 50]})).unwrap()["id"].as_u64().unwrap();
+    let b = s.execute("shape.insert", &json!({"preset": "rect", "rect": [70, 10, 50, 50]})).unwrap()["id"].as_u64().unwrap();
+    let mut g = s.execute("arrange.group", &json!({"ids": [a, b]})).unwrap();
+    let mut last = g.clone();
+    for depth in 2..=deckcraft_model::MAX_GROUP_DEPTH {
+        let c = s.execute("shape.insert", &json!({"preset": "rect", "rect": [10, 200, 20, 20]})).unwrap()["id"].as_u64().unwrap();
+        let gid = last.get("id").and_then(serde_json::Value::as_u64).expect("group id");
+        g = s.execute("arrange.group", &json!({"ids": [gid, c]})).unwrap();
+        last = g.clone();
+        let _ = depth;
+    }
+    let gid = last["id"].as_u64().unwrap();
+    let c = s.execute("shape.insert", &json!({"preset": "rect", "rect": [10, 300, 20, 20]})).unwrap()["id"].as_u64().unwrap();
+    let e = s.execute("arrange.group", &json!({"ids": [gid, c]})).unwrap_err().to_string();
+    assert!(e.contains("33 levels deep; a deck holds 32"), "{e}");
+}
+
+/// Item 76, fault 8: no unread journal; the last command and the count are kept instead.
+#[test]
+fn item76_the_session_keeps_the_last_command_not_a_journal() {
+    let mut s = session();
+    let n = s.commands_run;
+    s.execute("shape.insert", &json!({"preset": "rect", "rect": [10, 10, 50, 50]})).unwrap();
+    assert_eq!(s.commands_run, n + 1);
+    assert_eq!(s.last_command.as_ref().map(|(id, _)| id.as_str()), Some("shape.insert"));
 }

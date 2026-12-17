@@ -1050,6 +1050,9 @@ dependencies = [
 [[package]]
 name = "deckcraft-matroska"
 version = "0.7.0"
+dependencies = [
+ "deckcraft-geom",
+]
 
 [[package]]
 name = "deckcraft-mcp"
@@ -1073,6 +1076,7 @@ name = "deckcraft-media"
 version = "0.7.0"
 dependencies = [
  "deckcraft-av1",
+ "deckcraft-geom",
  "deckcraft-h264",
  "deckcraft-hevc",
  "deckcraft-isobmff",

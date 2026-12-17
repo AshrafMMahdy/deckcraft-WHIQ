@@ -14,7 +14,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Add Guide",
             ["View", "Show", "Guides"],
             None,
-            "{vertical: bool, pos?: pt from the slide's left or top edge, on the slide (default: the slide's centre)} → {index}. `defaults: true` adds the two centre guides when there are none",
+            "{vertical: bool, pos?: pt from the slide's left or top edge (on the slide; default: the slide's centre)} → {index}. `defaults: true` adds the two centre guides when there are none",
             has_doc,
             guide_add
         ),

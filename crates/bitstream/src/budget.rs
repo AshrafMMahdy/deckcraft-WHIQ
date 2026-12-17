@@ -7,6 +7,8 @@
 
 /// Bytes the decoded pictures of one decoder may take: 4 GiB on 64-bit targets, 1 GiB on 32-bit
 /// ones (wasm32 has a 4 GiB address space in all).
+// AGREED LIMIT (owner, 2026-11-28): a video decoder's pictures held to the memory budget, at most 4 GiB (1 GiB on 32-bit) — a stream past
+// it is refused by the decoder's error — why: item 26 rule 6 (classified in item 76) — necessary because the pictures are in memory (the address space).
 pub const DECODE_MEMORY_BUDGET: u64 = if cfg!(target_pointer_width = "64") { 4 << 30 } else { 1 << 30 };
 
 static LIMIT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);

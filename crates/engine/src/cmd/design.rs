@@ -1673,7 +1673,7 @@ mod tests {
 
         s.execute(
             "design.background",
-            &json!({"pictureProps": {"offsetX": 12.0, "offsetY": -3.0, "scaleX": 0.5, "scaleY": 50.0, "align": "ctr", "mirror": "xy", "rotateWithShape": false}}),
+            &json!({"pictureProps": {"offsetX": 12.0, "offsetY": -3.0, "scaleX": 0.5, "scaleY": 10.0, "align": "ctr", "mirror": "xy", "rotateWithShape": false}}),
         )
         .unwrap();
         match picture(&s).mode {
@@ -1685,7 +1685,10 @@ mod tests {
             other => panic!("expected a tile, got {other:?}"),
         }
         assert!(picture(&s).upright);
-        s.execute("design.background", &json!({"pictureProps": {"align": "bogus", "offsetX": "nope"}})).unwrap();
+        // (item 76: refused in words, and nothing changes — they were moved into range or ignored)
+        for bad in [json!({"align": "bogus"}), json!({"offsetX": "nope"}), json!({"scaleY": 50.0})] {
+            assert!(s.execute("design.background", &json!({"pictureProps": bad})).is_err(), "{bad}");
+        }
         match picture(&s).mode {
             PictureMode::Tile { tx, align, .. } => {
                 assert_eq!(tx, 12.0);
@@ -1693,7 +1696,7 @@ mod tests {
             }
             other => panic!("expected the tile to stay, got {other:?}"),
         }
-        assert_eq!(undo_len(&s), n + 1, "ignored options are not an undo step");
+        assert_eq!(undo_len(&s), n + 1, "refused options are not an undo step");
 
         s.execute("design.background", &json!({"pictureProps": {"tile": false, "stretch": [0.1, 0.2, 0.0, 0.0]}})).unwrap();
         match picture(&s).mode {

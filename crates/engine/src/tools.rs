@@ -926,11 +926,13 @@ impl Session {
                 // An inner column border moves between its two columns (the table keeps its
                 // width); the right edge widens the last column and the table. A row's height is
                 // a minimum: rows still grow to fit their text.
+                // (item 76: a drag stops at the commands' 4–4,000 pt, as dragging a border in PowerPoint stops — the commands now refuse
+                // a value outside them rather than moving it in)
                 if column {
-                    let width = (size + d).max(cmd::table::MIN_COLUMN_WIDTH);
+                    let width = (size + d).clamp(cmd::table::MIN_COLUMN_WIDTH.max(4.0), 4000.0);
                     self.execute("table.columnWidth", &json!({"id": id, "col": index, "width": width, "keepTotal": true}))?;
                 } else {
-                    self.execute("table.rowHeight", &json!({"id": id, "row": index, "height": (size + d).max(1.0)}))?;
+                    self.execute("table.rowHeight", &json!({"id": id, "row": index, "height": (size + d).clamp(4.0, 4000.0)}))?;
                 }
                 self.tool.drag = Some(Drag::TableBorder { id, column, index, start, size, frame, moved: true });
             }

@@ -7,6 +7,8 @@ use crate::source::ByteSource;
 use std::collections::HashMap;
 
 /// Hard cap on per-track sample count (after PCM chunk merging).
+// AGREED LIMIT (owner, 2026-11-28): 67,108,864 samples a track and a 1 GiB `moov`/`moof` box — a file past them is refused naming the
+// bound — why: item 26 rule 6, "Necessary limits - agreed" (classified in item 76) — necessary against hostile files (both are read into memory).
 const MAX_SAMPLES: usize = 1 << 26;
 /// Hard cap on the size of an in-memory `moov`/`moof` box.
 const MAX_HEADER_BOX: u64 = 1 << 30;
@@ -247,7 +249,7 @@ pub fn open<S: ByteSource>(src: S) -> Result<Mp4File> {
         let body_len = end.saturating_sub(offset + h.header_len);
         let read_body = |max: u64| -> Result<Vec<u8>> {
             if body_len > max {
-                return Err(Error::TooLarge("header box"));
+                return Err(Error::TooLarge("a header box (larger than 1 GiB)"));
             }
             read_range(&src, offset + h.header_len, body_len)
         };
@@ -710,7 +712,7 @@ fn parse_stbl(stbl: &[u8], t: &mut Track, is_qt: bool, file_len: u64) -> Result<
             }
         };
         if chunks.len() > MAX_SAMPLES {
-            return Err(Error::TooLarge("chunk count"));
+            return Err(Error::TooLarge("a track's chunks (more than 67,108,864)"));
         }
         samples.reserve(chunks.len());
         for (ci, &off) in chunks.iter().enumerate() {
@@ -740,7 +742,7 @@ fn parse_stbl(stbl: &[u8], t: &mut Track, is_qt: bool, file_len: u64) -> Result<
         }
     } else {
         if sample_count > MAX_SAMPLES {
-            return Err(Error::TooLarge("sample count"));
+            return Err(Error::TooLarge("a track's samples (more than 67,108,864)"));
         }
         samples.reserve(sample_count);
         let mut stss_i = 0usize;
@@ -829,10 +831,10 @@ fn parse_moof(moof_off: u64, moof: &[u8], tracks: &mut [Track], trex: &HashMap<u
             if per > 0 {
                 c.check_count(n, per)?;
             } else if (n as u64).saturating_mul(def_size.max(1) as u64) > file_len {
-                return Err(Error::TooLarge("trun sample count"));
+                return Err(Error::TooLarge("a fragment's samples (more than the file holds)"));
             }
             if tracks[ti].samples.len() + n > MAX_SAMPLES {
-                return Err(Error::TooLarge("sample count"));
+                return Err(Error::TooLarge("a track's samples (more than 67,108,864)"));
             }
             if tf & 1 != 0 {
                 data_pos = base.wrapping_add_signed(c.i32()? as i64);

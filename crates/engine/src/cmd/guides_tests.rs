@@ -17,8 +17,10 @@ fn add_move_delete_and_undo() {
     assert_eq!(s.execute("guide.add", &json!({"defaults": true})).unwrap()["added"], 0, "only when there are none");
     let i = s.execute("guide.add", &json!({"vertical": false, "pos": 100})).unwrap()["index"].as_u64().unwrap();
     assert_eq!(i, 2);
-    s.execute("guide.move", &json!({"index": 2, "pos": 5000})).unwrap();
-    assert_eq!(s.doc().unwrap().doc.guides[2].pos, 540.0, "kept on the slide");
+    // (item 76: a position off the slide is refused in words — it was moved onto the slide)
+    let e = s.execute("guide.move", &json!({"index": 2, "pos": 5000})).unwrap_err().to_string();
+    assert!(e.contains("`pos` 5000 is outside 0 to 540"), "{e}");
+    assert_eq!(s.doc().unwrap().doc.guides[2].pos, 100.0, "unchanged");
     assert!(s.execute("guide.move", &json!({"index": 9, "pos": 1})).is_err());
     assert!(s.execute("guide.move", &json!({"index": 0, "pos": null})).is_err());
     s.execute("guide.delete", &json!({"index": 0})).unwrap();

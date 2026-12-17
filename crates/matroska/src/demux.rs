@@ -11,6 +11,8 @@ use crate::track::{Sample, Track, TrackKind, gcd};
 
 const WIN: usize = 64 * 1024;
 /// Upper bound for level-1 metadata elements read into memory (Info, Tracks, Cues, Tags…).
+// AGREED LIMIT (owner, 2026-11-28): 256 MB a Matroska metadata element (Info, Tracks, Cues, Tags) — a larger one is skipped, said — why:
+// item 26 rule 6, "Necessary limits - agreed" (classified in item 76) — necessary because it is read whole into memory (a real one is kilobytes).
 const MAX_META: u64 = 256 << 20;
 
 /// Options for [`open_with`] / [`Demuxer::with_options`].
@@ -713,6 +715,7 @@ impl Walker<'_> {
         let n = end - h.data_start();
         if n > MAX_META {
             file.warnings.push(format!("element 0x{:X} at {} too large ({n} bytes); skipped", h.id, h.pos));
+            deckcraft_geom::limits::hit("mkv-meta", || "a video's metadata element is larger than 256 MB and was skipped (its chapters, tags or cues may be missing)".to_string());
             return Ok(end);
         }
         let data = io.read_vec(h.data_start(), n)?;

@@ -65,9 +65,9 @@ fn points_outside_the_slide_and_bad_parameters_are_errors() {
     ] {
         assert!(s.execute("slide.colorAt", &p).is_err(), "{p}");
     }
-    // Odd scales are clamped, not refused or crashed on.
+    // Odd scales are refused in words, not crashed on (item 76: they were clamped).
     for scale in [0.0, -3.0, 1e9] {
-        let v = s.execute("slide.colorAt", &json!({"x": 150, "y": 150, "scale": scale}));
-        assert!(v.is_ok(), "{scale}: {v:?}");
+        let e = s.execute("slide.colorAt", &json!({"x": 150, "y": 150, "scale": scale})).unwrap_err().to_string();
+        assert!(e.contains("outside 0.01–16"), "{scale}: {e}");
     }
 }

@@ -134,7 +134,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Crop",
             ["Picture Format", "Size"],
             None,
-            "{left?, top?, right?, bottom?: fraction of the picture cut from that side, -10 to 0.95 (negative adds space outside it), ids?}",
+            "{left?, top?, right?, bottom?: fraction cut from that side (-10 to 0.95; negative adds space outside it), ids?}",
             has_selection,
             crop
         ),

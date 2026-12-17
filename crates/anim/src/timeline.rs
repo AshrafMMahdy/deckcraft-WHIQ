@@ -11,8 +11,9 @@ use crate::effects::{EffectSpec, exit_base, motion_path};
 
 /// Delay between paragraphs of a by-paragraph build that isn't on click (seconds).
 pub const PARAGRAPH_STAGGER: f64 = 0.5;
-const MAX_EFFECTS: usize = 100_000;
-const MAX_PARAGRAPHS: usize = 1_000;
+// AGREED LIMIT (owner, 2026-11-28): an effect's repeats played at most 1,000,000 times (a slide show that long is not watched) — why: item
+// 26 rule 8 (the desktop app) (classified in item 76) — arbitrary by agreement (harmless). (item 76: every effect and every paragraph of a build plays —
+// they were 100,000 and 1,000.)
 const MAX_ITERATIONS: f64 = 1.0e6;
 
 /// Which sequence an effect belongs to.
@@ -180,17 +181,11 @@ impl Timeline {
         // Paragraph groups already recorded (the list itself keeps their order).
         let mut grouped: HashSet<(ShapeId, usize, usize)> = HashSet::new();
         for (seq, members) in seqs {
-            if tl.effects.len() >= MAX_EFFECTS {
-                break;
-            }
             let mut steps: Vec<StepInfo> = Vec::new();
             let mut group_begin = 0.0f64;
             let mut max_end = 0.0f64;
             for ai in members {
                 let Some(a) = slide.animations.get(ai) else { continue };
-                if tl.effects.len() >= MAX_EFFECTS {
-                    break;
-                }
                 let shape = slide.shape(a.shape);
                 // Paragraph targets of this animation.
                 let paras: Vec<Option<usize>> = match (a.paragraph, a.text_build) {
@@ -202,7 +197,7 @@ impl Timeline {
                             let top = t.paragraphs.iter().filter(|p| filled(p)).map(|p| p.level).min().unwrap_or(0);
                             let mut owner: Option<usize> = None;
                             for (i, p) in t.paragraphs.iter().enumerate() {
-                                if p.level <= top && filled(p) && v.len() < MAX_PARAGRAPHS {
+                                if p.level <= top && filled(p) {
                                     owner = Some(i);
                                     v.push(Some(i));
                                 } else if let Some(o) = owner

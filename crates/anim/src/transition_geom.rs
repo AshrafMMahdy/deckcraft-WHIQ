@@ -156,6 +156,8 @@ pub(crate) fn soft_rect(source: Source, src: R, dst: R, f: f64, alpha: f64) -> V
 /// grid: each cell is a quad with its corners' opacities. Cells with nothing to show are left out
 /// and runs of fully opaque cells merge, so most frames stay small.
 pub(crate) fn field(source: Source, n: usize, m: usize, f: &dyn Fn(f64, f64) -> f64) -> Vec<Layer> {
+    // AGREED LIMIT (owner, 2026-11-28): 1–256 cells a side of a transition's field, 8–720 wedges of a fan — the transitions' own drawing
+    // steps — why: item 26 rule 8 (the desktop app) (classified in item 76) — arbitrary by agreement (harmless).
     let (n, m) = (n.clamp(1, 256), m.clamp(1, 256));
     let mut vals = vec![0.0; (n + 1) * (m + 1)];
     for j in 0..=m {

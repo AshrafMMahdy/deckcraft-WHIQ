@@ -132,6 +132,8 @@ impl ShowState {
     /// and complete the steps that reached their end. [`Click::Animated`] when the picture changed.
     pub fn tick(&mut self, tl: &Timeline, now: f64) -> Click {
         let dt = match self.last_now {
+            // AGREED LIMIT (owner, 2026-11-28): an hour at most between two show frames (a computer woken from sleep) — why: item 26 rule
+            // 8 (the desktop app) (classified in item 76) — arbitrary by agreement (harmless).
             Some(last) if now.is_finite() => (now - last).clamp(0.0, 3600.0),
             _ => 0.0,
         };

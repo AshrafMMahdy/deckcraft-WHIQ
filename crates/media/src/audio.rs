@@ -150,6 +150,8 @@ fn contained<T>(f: impl FnOnce() -> Result<T>) -> Result<T> {
 }
 
 /// Demux errors in a row after which a file is taken to have no more audio.
+// AGREED LIMIT (owner, 2026-11-28): 64 damaged packets in a row end a sound's decoding (its length is measured to there), said — why: item
+// 26 rule 5 (classified in item 76) — necessary against a damaged file (the demuxer can keep failing without end).
 const MAX_DEMUX_ERRORS: u32 = 64;
 
 fn decode_symphonia(bytes: &Bytes, ext: &str) -> Result<Pcm> {
@@ -195,6 +197,7 @@ fn decode_symphonia(bytes: &Bytes, ext: &str) -> Result<Pcm> {
                 log::debug!("audio demux: {e}");
                 demux_errors += 1;
                 if demux_errors > MAX_DEMUX_ERRORS {
+                    deckcraft_geom::limits::hit("audio-damaged", || "a sound stopped decoding after 64 damaged packets in a row; its length is measured to there".to_string());
                     break;
                 }
                 continue;

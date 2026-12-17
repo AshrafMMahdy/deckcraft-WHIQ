@@ -160,6 +160,7 @@ pub fn transition_layers(kind: &str, option: &str, t: f64) -> Vec<Layer> {
 /// ([`uses_slide_parts`]).
 pub fn transition_frame(kind: &str, option: &str, t: f64, aspect: f64) -> Vec<Layer> {
     let t = clampf(t, 0.0, 1.0, 0.0);
+    // (a slide's aspect is 72/4032 to 4032/72, about 0.018–56: the 0.01–100 here is never reached; it guards a direct call)
     let aspect = if aspect.is_finite() && aspect > 0.01 { aspect.min(100.0) } else { DEFAULT_ASPECT };
     let v = if t >= 1.0 {
         vec![Layer::full(Source::New, 1.0)]
