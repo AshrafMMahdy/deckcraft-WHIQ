@@ -933,7 +933,11 @@ fn column_width_can_keep_the_table_width() {
     let id = table_at(&mut s, &[100.0, 100.0, 100.0], json!([["a", "b", "c"]]));
     s.execute("table.columnWidth", &json!({"id": id, "col": 1, "width": 150.0, "keepTotal": true})).unwrap();
     assert_eq!(table_of(&s, id).cols, vec![100.0, 150.0, 50.0]);
-    s.execute("table.columnWidth", &json!({"id": id, "col": 1, "width": 1000.0, "keepTotal": true})).unwrap();
+    // A width the pair cannot give is refused naming the range (item 76 review: it was moved into it).
+    let e = s.execute("table.columnWidth", &json!({"id": id, "col": 1, "width": 1000.0, "keepTotal": true})).unwrap_err().to_string();
+    assert!(e.contains("share 200.0 pt") && e.contains("nothing was changed"), "{e}");
+    assert_eq!(table_of(&s, id).cols, vec![100.0, 150.0, 50.0]);
+    s.execute("table.columnWidth", &json!({"id": id, "col": 1, "width": 200.0 - cmd::table::MIN_COLUMN_WIDTH, "keepTotal": true})).unwrap();
     assert_eq!(table_of(&s, id).cols, vec![100.0, 200.0 - cmd::table::MIN_COLUMN_WIDTH, cmd::table::MIN_COLUMN_WIDTH]);
     // The last column has no neighbour: the table changes width.
     s.execute("table.columnWidth", &json!({"id": id, "col": 2, "width": 80.0, "keepTotal": true})).unwrap();

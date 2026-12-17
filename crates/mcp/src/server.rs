@@ -576,8 +576,6 @@ impl Server {
             }
         };
         let mut warnings = vec![];
-        // (item 76: what an earlier piece of work hit is not this call's)
-        let _ = deckcraft_geom::limits::take();
         // Arguments that are not an object can't be understood (as in every craft app).
         if !raw_args.is_object() && !raw_args.is_null() {
             let e = ToolError::new(
@@ -1407,7 +1405,16 @@ impl Server {
                         o.insert("document".into(), json!(handle_of(d.uid)));
                         o.insert("documents_touched".into(), json!({"opened": [{"document": handle_of(d.uid), "path": d.path.as_deref().map(absolute)}], "active": handle_of(d.uid)}));
                     }
-                    if let (Some(Value::Object(extra)), Some(o)) = (check, v.as_object_mut()) {
+                    if let (Some(Value::Object(mut extra)), Some(o)) = (check, v.as_object_mut()) {
+                        // (the job's own bounds join any warnings the adoption gave)
+                        if let Some(mine) = extra.remove("warnings") {
+                            match (o.get_mut("warnings"), mine) {
+                                (Some(Value::Array(had)), Value::Array(mine)) => had.extend(mine),
+                                (_, mine) => {
+                                    o.insert("warnings".into(), mine);
+                                }
+                            }
+                        }
                         o.extend(extra);
                     }
                     self.shared.job_done(&jid, v)

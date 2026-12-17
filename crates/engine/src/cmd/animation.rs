@@ -127,8 +127,8 @@ fn resolve_option(allowed: &[&str], given: &str) -> Option<String> {
     cands.into_iter().find(|c| allowed.contains(&c.as_str()))
 }
 
-fn build(p: &Value) -> Result<Animation> {
-    let effect = str_param(p, "effect").ok_or_else(|| bad("animation", "missing `effect`"))?;
+fn build(p: &Value, cmd: &str) -> Result<Animation> {
+    let effect = str_param(p, "effect").ok_or_else(|| bad(cmd, "missing `effect`"))?;
     let class = class_of(str_param(p, "class"));
     let info = match class {
         Some(c) => animation_info(effect, c),
@@ -146,8 +146,8 @@ fn build(p: &Value) -> Result<Animation> {
         },
         // (item 76, fault 5: whole milliseconds up to the file format's 4,294,967,295, refused in words otherwise — a fraction or a string
         // was read as the effect's default, and past 600,000 ms it was cut)
-        duration_ms: anim_ms(p, "duration")?.unwrap_or(info.4),
-        delay_ms: anim_ms(p, "delay")?.unwrap_or(0),
+        duration_ms: anim_ms(p, "duration", cmd)?.unwrap_or(info.4),
+        delay_ms: anim_ms(p, "delay", cmd)?.unwrap_or(0),
         preset_id: Some(info.3),
         ..Default::default()
     };
@@ -185,7 +185,7 @@ pub fn default_path(effect: &str, option: &str) -> String {
 
 fn set(s: &mut Session, p: &Value) -> Result<Value> {
     let ids = targets(s, p)?;
-    let a = build(p)?;
+    let a = build(p, "animation.set")?;
     s.edit(|doc, sel| {
         let sl = doc.slides.get_mut(sel.slide).ok_or_else(|| bad("animation.set", "no slide"))?;
         let sl = Arc::make_mut(sl);
@@ -217,7 +217,7 @@ fn set(s: &mut Session, p: &Value) -> Result<Value> {
 
 fn add(s: &mut Session, p: &Value) -> Result<Value> {
     let ids = targets(s, p)?;
-    let a = build(p)?;
+    let a = build(p, "animation.add")?;
     s.edit(|doc, sel| {
         let sl = Arc::make_mut(doc.slides.get_mut(sel.slide).ok_or_else(|| bad("animation.add", "no slide"))?);
         for (k, id) in ids.iter().enumerate() {
@@ -288,8 +288,8 @@ fn each_target(s: &mut Session, p: &Value, f: impl Fn(&mut Animation)) -> Result
 
 fn timing(s: &mut Session, p: &Value) -> Result<Value> {
     let start = str_param(p, "start").map(start_of);
-    let dur = anim_ms(p, "duration")?;
-    let delay = anim_ms(p, "delay")?;
+    let dur = anim_ms(p, "duration", "animation.timing")?;
+    let delay = anim_ms(p, "delay", "animation.timing")?;
     // (the file format stores a repeat count in thousandths of a 32-bit number: 4,294,967 at most)
     let repeat = whole_in(p, "repeat", "animation.timing", 0, u64::from(u32::MAX / 1000))?.map(|v| v as u32);
     let rewind = bool_param(p, "rewind");
@@ -560,6 +560,6 @@ mod tests {
 }
 
 /// An effect's `duration` or `delay`: whole milliseconds, 0 to the file format's 4,294,967,295 (`ST_TLTime`), refused in words otherwise.
-fn anim_ms(p: &Value, key: &str) -> Result<Option<u32>> {
-    Ok(whole_in(p, key, "animation", 0, u64::from(u32::MAX))?.map(|v| v as u32))
+fn anim_ms(p: &Value, key: &str, cmd: &str) -> Result<Option<u32>> {
+    Ok(whole_in(p, key, cmd, 0, u64::from(u32::MAX))?.map(|v| v as u32))
 }

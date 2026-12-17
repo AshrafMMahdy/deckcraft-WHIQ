@@ -459,6 +459,9 @@ pub struct SlideApp {
     pub opening: Option<opening::Opening>,
     /// A brief notice over the bottom of the window (missing fonts on opening a file).
     pub toast: Option<toast::Toast>,
+    /// The bounds already said for the presentation as it is (its id and revision): a bound hit again while it is only drawn (a show,
+    /// a GIF playing) is not said again every frame; an edit or another presentation says it anew (item 76 review).
+    limits_said: (Option<(u64, u64)>, std::collections::HashSet<String>),
     /// Documents (by uid) whose missing fonts have been mentioned.
     fonts_noted: std::collections::HashSet<u64>,
     pub perf: Perf,
@@ -550,6 +553,7 @@ impl SlideApp {
             status: None,
             opening: None,
             toast: None,
+            limits_said: (None, std::collections::HashSet::new()),
             fonts_noted: Default::default(),
             perf: Perf { frame_ms: 0.0, render_ms: 0.0, fps: 0.0 },
             synthetic: vec![],
@@ -1521,6 +1525,13 @@ impl SlideApp {
         // WHIQ (item 76): a bound the engine hit (a damaged file's guard, a value read at the nearest end) is said where the user is,
         // added to the notice of the work that hit it (it reached only the agent's answer).
         let hits = deckcraft_geom::limits::take();
+        let now = self.session.active().map(|d| (d.uid, d.revision));
+        if self.limits_said.0 != now {
+            self.limits_said = (now, std::collections::HashSet::new());
+        }
+        // (a bound counted again is the same bound: "… (N times)" is not new)
+        let base = |h: &String| h.rsplit_once(" (").filter(|(_, t)| t.ends_with(" times)")).map_or(h.clone(), |(b, _)| b.to_string());
+        let hits: Vec<String> = hits.into_iter().filter(|h| self.limits_said.1.insert(base(h))).collect();
         if !hits.is_empty() {
             let text = hits.join("\n");
             match self.toast.as_mut() {

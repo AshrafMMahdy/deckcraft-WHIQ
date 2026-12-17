@@ -606,7 +606,8 @@ fn ruler_markers(app: &mut SlideApp, ui: &mut Ui, p: &egui::Painter, avail: Rect
     // Commit on release; a click on bare ruler adds a left tab.
     if resp.drag_stopped() {
         if let (Some(d), Some(at)) = (drag, pointer) {
-            let q = to_q(at.x);
+            // (item 76 review: the ruler stops at PowerPoint's 0–1,584 pt, which the paragraph and tab commands refuse past)
+            let q = to_q(at.x).clamp(0.0, 1584.0);
             let r = match d {
                 RulerDrag::First => app.run("format.paragraph", json!({"indentFirst": q - ml})),
                 RulerDrag::Hanging => app.run("format.paragraph", json!({"indentLeft": q, "indentFirst": ml + ind - q})),
@@ -631,7 +632,9 @@ fn ruler_markers(app: &mut SlideApp, ui: &mut Ui, p: &egui::Painter, avail: Rect
                 app.dialog = Some(crate::dialogs::Dialog::new("tabs"));
             }
         } else {
-            let _ = app.run("format.tabs", json!({"add": {"pos": to_q(at.x), "align": kind_align}}));
+            if let Err(e) = app.run("format.tabs", json!({"add": {"pos": to_q(at.x), "align": kind_align}})) {
+                app.set_status(e);
+            }
         }
     }
 }

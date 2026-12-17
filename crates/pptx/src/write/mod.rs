@@ -1225,6 +1225,10 @@ fn modern_comment(w: &mut W, c: &Comment, part: &str, ti: usize, authors: &mut V
     w.empty0("p188:unknownAnchor");
     let emu = |v: f64| if v.is_finite() { (v * 12_700.0).round().clamp(0.0, 1.0e9) as i64 } else { 0 };
     w.empty("p188:pos", A::new().a("x", emu(c.x)).a("y", emu(c.y)));
+    // (the reader's 4 levels of replies, marked there; deeper ones are not saved, said — item 76 review)
+    if depth >= 4 && !c.replies.is_empty() {
+        deckcraft_geom::limits::hit("pptx-reply-depth-write", || "comment replies nested deeper than 4 levels were not saved (PowerPoint's replies are one level)".to_string());
+    }
     if depth < 4 && !c.replies.is_empty() {
         w.open0("p188:replyLst");
         for (ri, r) in c.replies.iter().enumerate() {

@@ -44,12 +44,12 @@ pub fn specs() -> Vec<CommandSpec> {
             "Move",
             [],
             None,
-            "{dx?: pt (relative), dy?: pt (relative), ids?} | {x?: pt (absolute), y?: pt (absolute), ids?}",
+            "{dx?: pt (relative), dy?: pt (relative), ids?} | {x?: pt (absolute -1000000 to 1000000), y?: pt (absolute -1000000 to 1000000), ids?}",
             has_selection,
             move_by
         ),
-        cmd!("shape.resize", "Size", ["Shape Format", "Size"], None, "{w?: pt, h?: pt, lockAspect?: bool, ids?}", has_selection, resize),
-        cmd!("shape.setBounds", "Position and Size", [], None, "{x, y, w, h, ids?}", has_selection, set_bounds),
+        cmd!("shape.resize", "Size", ["Shape Format", "Size"], None, "{w?: pt (0 to 15840), h?: pt (0 to 15840), lockAspect?: bool, ids?}", has_selection, resize),
+        cmd!("shape.setBounds", "Position and Size", [], None, "{x: pt (-1000000 to 1000000), y: pt (-1000000 to 1000000), w: pt (0 to 15840), h: pt (0 to 15840), ids?}", has_selection, set_bounds),
         cmd!(
             "shape.rotate",
             "Rotation",
@@ -103,7 +103,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Shape Effects",
             ["Shape Format", "Shape Styles"],
             None,
-            "{shadow?: none|outer|inner|perspective|bottom|center|{color, blur: pt 0-100, dist: pt 0-200, dir}, glow?: none|radius pt|{color, radius: pt 0-150}, softEdges?: pt (0-100; 0 = none), reflection?: none|tight|half|full, bevel?: none|circle|…, threeD?: {camera?: preset, rotX?, rotY?, rotZ?: deg, z?: pt, bevelTop?, bevelBottom?: none|circle|…, bevelTopW?, bevelTopH?, bevelBottomW?, bevelBottomH?, depth?, contour?: pt, material?, lighting?, reset?: true}, shadowProps?: {color?, transparency?: 0..1, blur?: pt 0-100, dist?: pt 0-200, dir?: deg}, glowProps?: {color?, transparency?: 0..1, radius?: pt 0-150}, reflectionProps?: {transparency?: 0..1, size?: 0..1, dist?: pt 0-100, blur?: pt 0-100}, reset?, ids?} (PowerPoint's ranges; the *Props keys adjust the current effect, adding a default one when there is none)",
+            "{shadow?: none|outer|inner|perspective|bottom|center|{color, blur: pt 0-100, dist: pt 0-200, dir: deg}, glow?: none|radius pt|{color, radius: pt 0-150}, softEdges?: pt (0-100; 0 = none), reflection?: none|tight|half|full, bevel?: none|circle|…, threeD?: {camera?: preset, rotX?, rotY?, rotZ?: deg, z?: pt (-1584 to 1584), bevelTop?, bevelBottom?: none|circle|…, bevelTopW?, bevelTopH?, bevelBottomW?, bevelBottomH?, depth?, contour?: pt (0 to 1584), material?, lighting?, reset?: true}, shadowProps?: {color?, transparency?: 0..1, blur?: pt 0-100, dist?: pt 0-200, dir?: deg}, glowProps?: {color?, transparency?: 0..1, radius?: pt 0-150}, reflectionProps?: {transparency?: 0..1, size?: 0..1, dist?: pt 0-100, blur?: pt 0-100}, reset?, ids?} (PowerPoint's ranges; the *Props keys adjust the current effect, adding a default one when there is none)",
             has_selection,
             effects
         ),
@@ -169,39 +169,51 @@ pub fn specs() -> Vec<CommandSpec> {
     ]
 }
 
+// (item 76 review: the siblings of shape.sizePosition take the same ranges, refused in words — a negative side was made 0, a
+// position had no bound and a value that is not a number was ignored)
 fn move_by(s: &mut Session, p: &Value) -> Result<Value> {
-    let (dx, dy) = (f64_param(p, "dx"), f64_param(p, "dy"));
-    let (ax, ay) = (f64_param(p, "x"), f64_param(p, "y"));
-    edit_geometry(s, p, "shape.move", |sh| {
+    const CMD: &str = "shape.move";
+    let span = 2.0 * POS_LIMIT;
+    let (dx, dy) = (super::num_in(p, "dx", CMD, -span, span)?, super::num_in(p, "dy", CMD, -span, span)?);
+    let (ax, ay) = (super::num_in(p, "x", CMD, -POS_LIMIT, POS_LIMIT)?, super::num_in(p, "y", CMD, -POS_LIMIT, POS_LIMIT)?);
+    edit_geometry(s, p, CMD, |sh| {
         if let Some(x) = sh.xfrm.as_mut() {
-            x.x = ax.unwrap_or(x.x) + dx.unwrap_or(0.0);
-            x.y = ay.unwrap_or(x.y) + dy.unwrap_or(0.0);
+            let nx = ax.unwrap_or(x.x) + dx.unwrap_or(0.0);
+            let ny = ay.unwrap_or(x.y) + dy.unwrap_or(0.0);
+            for (key, v) in [("x", nx), ("y", ny)] {
+                if !(-POS_LIMIT..=POS_LIMIT).contains(&v) {
+                    return Err(bad(CMD, format!("the {key} this makes is {v} pt, outside -{POS_LIMIT} to {POS_LIMIT} pt; nothing was changed")));
+                }
+            }
+            x.x = nx;
+            x.y = ny;
         }
         Ok(())
     })
 }
 
 fn resize(s: &mut Session, p: &Value) -> Result<Value> {
-    let (w, h) = (f64_param(p, "w").map(|v| v.max(0.0)), f64_param(p, "h").map(|v| v.max(0.0)));
+    const CMD: &str = "shape.resize";
+    let (w, h) = (super::num_in(p, "w", CMD, 0.0, MAX_PT)?, super::num_in(p, "h", CMD, 0.0, MAX_PT)?);
     let lock = bool_or(p, "lockAspect", false);
     edit_geometry(s, p, "shape.resize", |sh| {
         if let Some(x) = sh.xfrm.as_mut() {
             let ar = if x.h > 0.0 { x.w / x.h } else { 1.0 };
             let (cx, cy) = (x.x + x.w / 2.0, x.y + x.h / 2.0);
-            match (w, h, lock) {
-                (Some(w), _, true) => {
-                    x.w = w;
-                    x.h = if ar > 0.0 { w / ar } else { x.h };
-                }
-                (None, Some(h), true) => {
-                    x.h = h;
-                    x.w = h * ar;
-                }
-                _ => {
-                    x.w = w.unwrap_or(x.w);
-                    x.h = h.unwrap_or(x.h);
+            let (nw, nh) = match (w, h, lock) {
+                (Some(w), _, true) => (w, if ar > 0.0 { w / ar } else { x.h }),
+                (None, Some(h), true) => (h * ar, h),
+                _ => (w.unwrap_or(x.w), h.unwrap_or(x.h)),
+            };
+            if lock {
+                for (side, v) in [("width", nw), ("height", nh)] {
+                    if !(0.0..=MAX_PT).contains(&v) {
+                        return Err(bad(CMD, format!("the {side} the locked aspect ratio makes is {v:.2} pt, outside 0 to {MAX_PT} pt; nothing was changed")));
+                    }
                 }
             }
+            x.w = nw;
+            x.h = nh;
             // Rotated shapes resize about their centre; others keep the top-left.
             if x.rot != 0.0 {
                 x.x = cx - x.w / 2.0;
@@ -213,13 +225,16 @@ fn resize(s: &mut Session, p: &Value) -> Result<Value> {
 }
 
 fn set_bounds(s: &mut Session, p: &Value) -> Result<Value> {
-    edit_geometry(s, p, "shape.setBounds", |sh| {
+    const CMD: &str = "shape.setBounds";
+    let (bx, by) = (super::num_in(p, "x", CMD, -POS_LIMIT, POS_LIMIT)?, super::num_in(p, "y", CMD, -POS_LIMIT, POS_LIMIT)?);
+    let (bw, bh) = (super::num_in(p, "w", CMD, 0.0, MAX_PT)?, super::num_in(p, "h", CMD, 0.0, MAX_PT)?);
+    edit_geometry(s, p, CMD, |sh| {
         let aspect = letterboxed_aspect(sh);
         if let Some(x) = sh.xfrm.as_mut() {
-            x.x = f64_param(p, "x").unwrap_or(x.x);
-            x.y = f64_param(p, "y").unwrap_or(x.y);
-            x.w = f64_param(p, "w").unwrap_or(x.w).max(0.0);
-            x.h = f64_param(p, "h").unwrap_or(x.h).max(0.0);
+            x.x = bx.unwrap_or(x.x);
+            x.y = by.unwrap_or(x.y);
+            x.w = bw.unwrap_or(x.w);
+            x.h = bh.unwrap_or(x.h);
         }
         refit_letterbox(sh, aspect);
         Ok(())
@@ -269,12 +284,9 @@ fn refit_letterbox(sh: &mut deckcraft_model::Shape, aspect: Option<f64>) {
 }
 
 const SIZE_POS: &str = "shape.sizePosition";
-/// Smallest and largest side the dialog will write, in points (220 in).
-// AGREED LIMIT (owner, 2026-11-28): 0.01–15,840 pt (220 in) a shape's side made by Size and Position — refused in words, the side a
-// locked aspect ratio or a scale makes included — why: item 26 rule 6, "Necessary limits - agreed" (classified in item 76) — necessary
-// because a shape's effects are drawn as a picture of its size, at most 16,000 pixels a side (render::MAX_SIDE).
+/// Smallest and largest side the dialog will write, in points (220 in): the largest is [`super::MAX_SIDE_PT`], where it is marked.
 const MIN_PT: f64 = 0.01;
-const MAX_PT: f64 = 15_840.0;
+const MAX_PT: f64 = super::MAX_SIDE_PT;
 const POS_LIMIT: f64 = deckcraft_model::MAX_COORD_PT;
 
 #[derive(Clone, Copy)]
@@ -372,8 +384,12 @@ fn apply_size(x: &mut deckcraft_geom::Xfrm, spec: SizeSpec) -> Result<()> {
             nw = nh * ar;
         }
     }
-    for (side, v) in [("width", nw), ("height", nh)] {
-        if !(MIN_PT..=MAX_PT).contains(&v) {
+    // Only a side the call sets or derives is checked: a side left as it is stays (a line's height of 0, a shape from a file wider
+    // than the range — item 76 review).
+    let w_made = spec.width_set() || (spec.lock && spec.height_set());
+    let h_made = spec.height_set() || (spec.lock && spec.width_set());
+    for (side, v, made) in [("width", nw, w_made), ("height", nh, h_made)] {
+        if made && !(MIN_PT..=MAX_PT).contains(&v) {
             return Err(bad(
                 SIZE_POS,
                 format!("the {side} this makes is {v:.2} pt, outside {MIN_PT} to {MAX_PT} pt (with the scale or the locked aspect ratio); nothing was changed"),
@@ -909,7 +925,12 @@ fn shadow_preset(v: &Value) -> Result<Option<Option<Shadow>>> {
             },
             blur: num_in(v, "blur", CMD, 0.0, 100.0)?.unwrap_or(4.0),
             dist: num_in(v, "dist", CMD, 0.0, 200.0)?.unwrap_or(3.0),
-            dir: num_in(v, "dir", CMD, -360.0, 360.0)?.unwrap_or(45.0).rem_euclid(360.0),
+            // (an angle in degrees, any number, taken round the circle as shadowProps.dir is — item 76 review)
+            dir: match v.get("dir") {
+                None | Some(Value::Null) => 45.0,
+                Some(d) => d.as_f64().filter(|x| x.is_finite()).ok_or_else(|| bad(CMD, format!("`shadow.dir` takes an angle in degrees, and {d} was sent; nothing was changed")))?,
+            }
+            .rem_euclid(360.0),
             inner: v.get("inner").and_then(Value::as_bool).unwrap_or(false),
             ..base(false)
         })),

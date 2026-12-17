@@ -312,7 +312,9 @@ impl Dictionary {
         // AGREED LIMIT (owner, 2026-11-28): 8 parts of a compound word checked when the dictionary sets no COMPOUNDWORDMAX — a word of more
         // parts is not a compound (it is marked as misspelt, as Hunspell does past its own limit) — why: item 26 rule 5 (classified in
         // item 76) — necessary against runaway work (each part tries every split of the rest).
-        if index >= 8 || (self.compound_max > 0 && index + 1 >= self.compound_max) || w.len() < 2 * min {
+        // (item 76 review: the 8 applied over a dictionary's own COMPOUNDWORDMAX too)
+        let past = if self.compound_max > 0 { index + 1 >= self.compound_max } else { index >= 8 };
+        if past || w.len() < 2 * min {
             return false;
         }
         let role = if index == 0 { self.compound_begin } else { self.compound_middle };

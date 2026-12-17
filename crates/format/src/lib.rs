@@ -347,7 +347,15 @@ fn parse_manifest(json: &[u8]) -> Result<Manifest> {
         Err(f) => f,
     };
     let mut budget = MAX_REPARSE_BYTES;
-    'fixes: for _ in 0..MAX_NULL_FIXES {
+    // (item 76 review: the bounds are named only when one of them stopped the mending — every damaged file was told it "needs more")
+    let mut bounded = false;
+    let mut fixes = 0usize;
+    'fixes: loop {
+        if fixes == MAX_NULL_FIXES {
+            bounded = true;
+            break;
+        }
+        fixes += 1;
         let (msg, pos) = &last;
         let number = msg.starts_with("invalid type: null, expected f") || msg.starts_with("invalid type: null, expected a number");
         if !number {
@@ -355,10 +363,14 @@ fn parse_manifest(json: &[u8]) -> Result<Manifest> {
         }
         let end = offset(&src, pos.0, pos.1).unwrap_or(src.len());
         let mut progressed = false;
-        let candidates: Vec<usize> = value_nulls_before(&src, end + 4).take(MAX_TRIES_PER_FIX).collect();
-        for at in candidates {
+        let candidates: Vec<usize> = value_nulls_before(&src, end + 4).take(MAX_TRIES_PER_FIX + 1).collect();
+        let more = candidates.len() > MAX_TRIES_PER_FIX;
+        for &at in candidates.iter().take(MAX_TRIES_PER_FIX) {
             let (Some(head), Some(tail)) = (src.get(..at), src.get(at.saturating_add(4)..)) else { continue };
-            let Some(left) = budget.checked_sub(src.len()) else { break 'fixes };
+            let Some(left) = budget.checked_sub(src.len()) else {
+                bounded = true;
+                break 'fixes;
+            };
             budget = left;
             let mut next = Vec::with_capacity(src.len());
             next.extend_from_slice(head);
@@ -378,13 +390,12 @@ fn parse_manifest(json: &[u8]) -> Result<Manifest> {
             }
         }
         if !progressed {
+            bounded |= more;
             break;
         }
     }
-    Err(FormatError::Damaged(format!(
-        "{} (DeckCraft mends up to 256 numbers written as null, 32 tries each, 256 MB re-read in all; this file needs more)",
-        last.0
-    )))
+    let why = if bounded { " (DeckCraft mends up to 256 numbers written as null, 32 tries each, 256 MB re-read in all; this file needs more)" } else { "" };
+    Err(FormatError::Damaged(format!("{}{why}", last.0)))
 }
 
 /// Byte offset of a 1-based `line`:`column`.
@@ -440,9 +451,6 @@ fn sane_run(p: &mut deckcraft_model::text::RunProps) {
 }
 
 fn sane_shapes(shapes: &mut [deckcraft_model::Shape], depth: usize) {
-    if depth > 64 {
-        return;
-    }
     for sh in shapes {
         if let Some(x) = sh.xfrm.as_mut() {
             sane_xfrm(x);
@@ -466,7 +474,17 @@ fn sane_shapes(shapes: &mut [deckcraft_model::Shape], depth: usize) {
             }
             deckcraft_model::ShapeKind::Group { children, child } => {
                 sane_xfrm(child);
-                sane_shapes(children, depth + 1);
+                // (item 76 review: the one group depth, MAX_GROUP_DEPTH, as the .pptx reader keeps — this file's own walk went to 64)
+                if depth + 1 > deckcraft_model::MAX_GROUP_DEPTH {
+                    if !children.is_empty() {
+                        children.clear();
+                        deckcraft_geom::limits::hit("deckcraft-group-depth", || {
+                            format!("groups nested deeper than {} levels in this file were left out (the most a slide's groups nest)", deckcraft_model::MAX_GROUP_DEPTH)
+                        });
+                    }
+                } else {
+                    sane_shapes(children, depth + 1);
+                }
             }
             _ => {}
         }

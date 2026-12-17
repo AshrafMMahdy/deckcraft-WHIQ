@@ -169,7 +169,10 @@ fn bez(segs: &[Seg]) -> BezPath {
 fn in_range(b: Rect) -> bool {
     let ok = [b.x0, b.y0, b.x1, b.y1].iter().all(|v| v.is_finite() && v.abs() < MAX_COORD);
     if !ok {
-        crate::cut();
+        // (item 76 review: its own sentence — the list of the picture's bounds did not name this one)
+        deckcraft_geom::limits::hit("metafile-far", || {
+            format!("an EMF/WMF picture's items placed past ±{} units (or at no number) were not drawn", deckcraft_geom::limits::thousands(MAX_COORD as usize))
+        });
     }
     ok
 }

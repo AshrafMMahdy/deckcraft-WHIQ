@@ -10,7 +10,10 @@ use deckcraft_anim::{EffectTiming, Sequence};
 pub const SNAP_MS: u32 = 50;
 /// Shortest duration a drag can produce (milliseconds).
 pub const MIN_DURATION_MS: u32 = 50;
-/// Upper bound for delay and duration, matching `animation.timing`'s clamp.
+/// Upper bound a drag on the timeline reaches for a delay or a duration (`animation.timing` itself takes whole milliseconds to
+/// 4,294,967,295, the format's).
+// AGREED LIMIT (owner, 2026-11-28): 600,000 ms (10 minutes) — the longest delay or duration a timeline drag makes (typed values go further)
+// — why: item 26 rule 8 (the desktop app) (classified in item 76) — arbitrary by agreement (the timeline's scale).
 pub const MAX_MS: u32 = 600_000;
 /// Pixels per second are kept in this range whatever the pane width.
 const MIN_PPS: f32 = 8.0;

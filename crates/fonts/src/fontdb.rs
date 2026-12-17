@@ -443,20 +443,40 @@ fn file_face_names(path: &std::path::Path) -> Vec<(String, String)> {
     } else {
         vec![0]
     };
+    // (item 76 review: a damaged collection can claim a face every 4 bytes, each with a name table as long as the file, and the scan then
+    // read the file thousands of times over. Each face start and each name table is read once, and the scan of one file reads at most
+    // twice its length — the directories and the name tables of a sound file each fit in it once; past that its header is not true,
+    // and the rest is left out, logged.)
+    let mut seen_starts = std::collections::HashSet::new();
+    let mut seen_tables = std::collections::HashSet::new();
+    let mut left = file_len.saturating_mul(2);
+    let mut spend = |n: u64| -> Option<()> {
+        if n > left {
+            log::warn!("{}: a font collection whose header points past what the file holds; its other faces were left out of the font list", path.display());
+            left = 0;
+            return None;
+        }
+        left -= n;
+        Some(())
+    };
     starts
         .into_iter()
+        .filter(|start| seen_starts.insert(*start))
         .filter_map(|start| {
+            spend(12)?;
             let dir = read_at(start.into(), 12)?;
             let tables = u16::from_be_bytes(dir.get(4..6)?.try_into().ok()?) as usize;
+            spend((tables * 16) as u64)?;
             let records = read_at(u64::from(start) + 12, tables * 16)?;
             if !records.as_chunks::<16>().0.iter().any(|r| OUTLINE_TABLES.iter().any(|t| r.starts_with(*t))) {
                 return None;
             }
             let rec = records.as_chunks::<16>().0.iter().find(|r| r.starts_with(b"name"))?;
             let (offset, len) = (be32(rec, 8)?, be32(rec, 12)?);
-            if u64::from(offset) + u64::from(len) > file_len {
+            if u64::from(offset) + u64::from(len) > file_len || !seen_tables.insert((offset, len)) {
                 return None;
             }
+            spend(u64::from(len))?;
             let table = read_at(offset.into(), len as usize)?;
             // A one-table font holding just the `name` table, to read it as the font itself would.
             let mut font = Vec::with_capacity(28 + table.len());

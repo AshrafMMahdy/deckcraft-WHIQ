@@ -208,7 +208,22 @@ fn decode_raster(bytes: &[u8], max: u64) -> Option<image::RgbaImage> {
     {
         return None;
     }
-    let img = image::load_from_memory(bytes).ok()?;
+    // (item 76 review: the decoder's own 512 MiB default refused a picture the budget holds, without a word — its allocations are held
+    // to the same quarter of the budget, and a refusal on them is said)
+    let mut reader = image::ImageReader::new(std::io::Cursor::new(bytes)).with_guessed_format().ok()?;
+    let mut limits = image::Limits::no_limits();
+    limits.max_alloc = Some(max);
+    reader.limits(limits);
+    let img = match reader.decode() {
+        Ok(img) => img,
+        Err(image::ImageError::Limits(_)) => {
+            deckcraft_geom::limits::hit("picture-too-large", || {
+                format!("a picture needs more than a quarter of the memory budget to decode ({} MB, --max-memory-mb); it is drawn as an empty frame", max >> 20)
+            });
+            return None;
+        }
+        Err(_) => return None,
+    };
     if !fits(img.width(), img.height(), max) {
         return None;
     }
@@ -424,9 +439,11 @@ fn pixmap(img: &image::RgbaImage) -> Option<Arc<Pixmap>> {
 fn decode_anim(bytes: &[u8], adj: &PictureAdjust) -> Option<Anim> {
     use image::{AnimationDecoder, ImageDecoder};
     let mut dec = image::codecs::gif::GifDecoder::new(std::io::Cursor::new(bytes)).ok()?;
-    dec.set_limits(image::Limits::default()).ok()?;
-    let (w, h) = dec.dimensions();
     let budget = gif_budget();
+    let mut limits = image::Limits::no_limits();
+    limits.max_alloc = Some(budget as u64);
+    dec.set_limits(limits).ok()?;
+    let (w, h) = dec.dimensions();
     if w == 0 || h == 0 {
         return None;
     }
@@ -470,8 +487,10 @@ fn anim(bytes: &Arc<Vec<u8>>, adj: &PictureAdjust) -> Option<Arc<Anim>> {
     }
     let a = decode_anim(bytes, adj).map(Arc::new);
     with(|c| {
-        let held: usize = c.anims.values().filter_map(|e| e.1.as_ref()).map(|a| a.bytes()).sum();
-        if held + a.as_ref().map_or(0, |a| a.bytes()) > gif_cache_budget() {
+        // (item 76 review: every entry counts its GIF bytes too, so the stills' entries are cleared with the rest — they counted 0 and
+        // kept their bytes after their presentation closed)
+        let held: usize = c.anims.values().map(|e| e.0.len() + e.1.as_ref().map_or(0, |a| a.bytes())).sum();
+        if held + bytes.len() + a.as_ref().map_or(0, |a| a.bytes()) > gif_cache_budget() {
             c.anims.clear();
         }
         c.anims.insert(key, (bytes.clone(), a.clone()));

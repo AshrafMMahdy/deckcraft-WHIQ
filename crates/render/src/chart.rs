@@ -992,6 +992,7 @@ fn draw_trendlines(
     to_axis: &impl Fn(bool, f64) -> f64,
 ) {
     let mut label_n = 0usize;
+    let mut work = 0usize;
     for s in &c.series {
         if s.trendlines.is_empty() {
             continue;
@@ -1028,6 +1029,16 @@ fn draw_trendlines(
             (0.0, 0.0)
         };
         for (ti, t) in s.trendlines.iter().enumerate() {
+            // AGREED LIMIT (owner, 2026-11-28): 100,000,000 points fitted for the trendlines of one chart drawn — the trendlines past it
+            // are not drawn, said — why: item 26 rule 5, "Timers, memory, and safety - agreed" (classified in item 76 review; they were 8
+            // trendlines a series and 10,000 points) — necessary because each trendline is fitted over every point of its series.
+            work = work.saturating_add(xs.len());
+            if work > 100_000_000 {
+                deckcraft_geom::limits::hit("chart-trendline-work", || {
+                    "a chart's trendlines past 100,000,000 points fitted were not drawn (a bound against runaway work)".to_string()
+                });
+                return;
+            }
             let Some(fit) = t.fit(&xs, &ys) else { continue };
             let (x0, x1) = fit.span(t.forward, t.backward);
             let samples = fit.samples(x0, x1);

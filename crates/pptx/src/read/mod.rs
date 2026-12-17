@@ -266,8 +266,9 @@ fn kept_parts(pkg: &Package, pres_path: &str) -> Vec<deckcraft_model::KeptPart> 
             let rp = opc::rels_path(&name);
             if let Some(rels_xml) = text(&rp) {
                 for sub in pkg.rels(&name).items.iter().filter(|s| !s.external && keepable(&s.target)) {
-                    if let Some(x) = text(&sub.target)
-                        && !out.iter().any(|k| k.name.eq_ignore_ascii_case(&sub.target))
+                    // (item 76 review: the names seen are the set above — the list search grew as a square)
+                    if seen.insert(sub.target.to_ascii_lowercase())
+                        && let Some(x) = text(&sub.target)
                     {
                         out.push(KeptPart {
                             content_type: pkg.content_type(&sub.target).unwrap_or_default(),
@@ -350,12 +351,53 @@ pub fn legacy_drawings(pkg: &Package, holder: &str) -> Vec<deckcraft_model::Kept
     foreign_parts_by(pkg, holder, &|kind| kind == "vmlDrawing")
 }
 
+thread_local! {
+    /// Bytes left for the foreign parts the holders of the presentation being read keep ([`KeepPool`]).
+    static KEEP_LEFT: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
+}
+
+/// The bytes the slides, layouts and masters of one read may copy as foreign parts: a quarter of the memory budget for the read (item
+/// 76 review: each holder copies every part it reaches, so 2,000 slides linking one part that links 20,000 made 40 million copies —
+/// the 200 parts and 8 levels a holder that bounded it were gone). Past it a part is not kept for the save, said.
+pub(crate) struct KeepPool(Option<usize>);
+impl KeepPool {
+    pub(crate) fn start() -> Self {
+        KeepPool(KEEP_LEFT.replace(Some(usize::try_from(deckcraft_model::spill::memory_budget() / 4).unwrap_or(usize::MAX))))
+    }
+}
+impl Drop for KeepPool {
+    fn drop(&mut self) {
+        KEEP_LEFT.set(self.0);
+    }
+}
+
+/// Take `n` bytes from the read's pool: `false` (said) when it has run out.
+fn keep_bytes(n: usize) -> bool {
+    match KEEP_LEFT.get() {
+        Some(left) if n > left => {
+            deckcraft_geom::limits::hit("pptx-foreign-parts", || {
+                format!(
+                    "parts the slides link and DeckCraft does not model, past a quarter of the memory budget ({} MB, --max-memory-mb) copied in all, were not kept for the save",
+                    deckcraft_model::spill::memory_budget() >> 22
+                )
+            });
+            false
+        }
+        Some(left) => {
+            KEEP_LEFT.set(Some(left - n));
+            true
+        }
+        None => true,
+    }
+}
+
 /// [`foreign_parts`] for the relationship kinds `keep` takes.
 fn foreign_parts_by(pkg: &Package, holder: &str, keep: &dyn Fn(&str) -> bool) -> Vec<deckcraft_model::KeptPart> {
     use deckcraft_model::KeptPart;
     let mut out: Vec<KeptPart> = Vec::new();
     // (item 76: every part the holder links — past 200 they were not kept; the names seen are a set)
     let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut rels_seen: std::collections::HashSet<String> = std::collections::HashSet::new();
     let mut kept = |name: &str, out: &mut Vec<KeptPart>| -> bool {
         let n = name.to_ascii_lowercase();
         if n.is_empty() || n.contains("..") || n.starts_with("[content_types]") || n == "_rels/.rels" {
@@ -365,6 +407,9 @@ fn foreign_parts_by(pkg: &Package, holder: &str, keep: &dyn Fn(&str) -> bool) ->
             return false;
         }
         let Some(bytes) = pkg.get(name) else { return false };
+        if !keep_bytes(bytes.len()) {
+            return false;
+        }
         let content_type = pkg.content_type(name).unwrap_or_default();
         let (xml, bytes) = match std::str::from_utf8(bytes) {
             Ok(t) if !t.contains('\0') => (t.to_string(), vec![]),
@@ -395,7 +440,8 @@ fn foreign_parts_by(pkg: &Package, holder: &str, keep: &dyn Fn(&str) -> bool) ->
                 }
             }
             if let Some(b) = pkg.get(&rp)
-                && !out.iter().any(|k| k.name == rp)
+                && rels_seen.insert(rp.to_ascii_lowercase())
+                && keep_bytes(b.len())
             {
                 out.push(KeptPart { name: rp.clone(), xml: String::from_utf8_lossy(b).into_owned(), ..Default::default() });
             }
@@ -573,6 +619,9 @@ pub fn import_reader(r: Box<dyn opc::ReadSeek>, on_slide: &mut dyn FnMut(usize, 
 }
 
 fn import_package(pkg: &Package, on_slide: &mut dyn FnMut(usize, usize) -> bool) -> Result<(Presentation, Vec<String>), PptxError> {
+    // (item 76 review: one pool of chart data slots, and one of foreign part bytes, for the whole read)
+    let _pool = chart::ReadPool::start();
+    let _keep = KeepPool::start();
     let root_rels = pkg.rels("");
     let pres_path = root_rels.first_of("officeDocument").map(|r| r.target.clone()).unwrap_or_else(|| "ppt/presentation.xml".into());
     let pres_doc = load(pkg, &pres_path).ok_or_else(|| PptxError::NotPptx(format!("missing or unreadable {pres_path}")))?;
@@ -876,8 +925,9 @@ fn import_package(pkg: &Package, on_slide: &mut dyn FnMut(usize, usize) -> bool)
 
     p.kept_parts = kept_parts(pkg, &pres_path);
     // WHIQ: unmodelled parts linked from the presentation part come along too.
+    let mut have: std::collections::HashSet<String> = p.kept_parts.iter().map(|e| e.name.to_ascii_lowercase()).collect();
     for k in foreign_parts(pkg, &pres_path, PRES_KNOWN_RELS) {
-        if !p.kept_parts.iter().any(|e| e.name.eq_ignore_ascii_case(&k.name)) {
+        if have.insert(k.name.to_ascii_lowercase()) {
             p.kept_parts.push(k);
         }
     }
@@ -1384,10 +1434,16 @@ fn read_comments(pkg: &Package, pres: &Part, root: &El, modern: bool) -> Vec<Com
             String::new()
         };
         let pos = e.child("pos");
+        // AGREED LIMIT (owner, 2026-11-28): replies of a comment read and saved 4 levels deep (PowerPoint's replies are one level) — the
+        // deeper ones are left out, said — why: item 26 rule 5, "Timers, memory, and safety - agreed" (classified in item 76 review) —
+        // necessary against a damaged file's nesting (the reader recurses).
         let replies = if depth < 4 {
             e.child("replyLst").map(|l| l.children_named("reply").map(|r| one(r, authors, depth + 1, scale)).collect()).unwrap_or_default()
         } else {
-            vec![]
+            if e.child("replyLst").is_some_and(|l| l.children_named("reply").next().is_some()) {
+                deckcraft_geom::limits::hit("pptx-reply-depth", || "comment replies nested deeper than 4 levels were left out (PowerPoint's replies are one level)".to_string());
+            }
+            Vec::new()
         };
         Comment {
             author,

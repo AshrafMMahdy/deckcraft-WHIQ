@@ -38,11 +38,43 @@ pub(crate) fn rich_text(t: &El) -> Option<String> {
 /// Bytes a decoded category, value or size slot holds (a `String` and its text, or an `Option<f64>`), for [`chart_slots`].
 const SLOT_BYTES: u64 = 64;
 
-/// Category/value/size slots one chart may decode across all its series and caches: its share of the memory budget, so sparse
-/// `ptCount`/`idx` declarations can't expand far beyond the XML they came from. (item 76, R2: it was a fixed 1,000,000 a chart and
-/// 100,000 a cache, cut without a word; now the memory budget bounds it and a cut is said.)
+/// Category/value/size slots the charts of one read may decode across all their series, caches and levels: a quarter of the memory
+/// budget, so sparse `ptCount`/`idx` declarations can't expand far beyond the XML they came from. (item 76, R2: it was a fixed
+/// 1,000,000 a chart and 100,000 a cache, cut without a word; item 76 review: each chart, and each level of a chartex, had the whole
+/// budget, so three charts could pass it — now one pool for the read, and a cut is said.)
+fn read_slots() -> usize {
+    usize::try_from(deckcraft_model::spill::memory_budget() / 4 / SLOT_BYTES).unwrap_or(usize::MAX)
+}
+
+thread_local! {
+    /// What is left of the slots of the presentation being read on this thread ([`ReadPool`]); outside a read a chart has a pool of
+    /// its own.
+    static LEFT: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
+}
+
+/// The slot pool of one presentation read: made when the read starts, gone when it ends.
+pub(crate) struct ReadPool(Option<usize>);
+impl ReadPool {
+    pub(crate) fn start() -> Self {
+        ReadPool(LEFT.replace(Some(read_slots())))
+    }
+}
+impl Drop for ReadPool {
+    fn drop(&mut self) {
+        LEFT.set(self.0);
+    }
+}
+
+/// The slots left for the chart data being read.
 pub(crate) fn chart_slots() -> usize {
-    usize::try_from(deckcraft_model::spill::memory_budget() / SLOT_BYTES).unwrap_or(usize::MAX)
+    LEFT.get().unwrap_or_else(read_slots)
+}
+
+/// `n` slots decoded: taken from the read's pool.
+pub(crate) fn spend_slots(n: usize) {
+    if let Some(left) = LEFT.get() {
+        LEFT.set(Some(left.saturating_sub(n)));
+    }
 }
 
 /// String values from `c:cat`/`c:tx` (str or num refs, caches or literals). Every slot returned
@@ -120,11 +152,15 @@ pub fn read_chart_xml(bytes: &[u8]) -> Option<Chart> {
 }
 
 pub(crate) fn chart_from(root: &El) -> Option<Chart> {
-    chart_within(root, chart_slots())
+    let start = chart_slots();
+    let mut left = start;
+    let c = chart_within(root, &mut left);
+    spend_slots(start.saturating_sub(left));
+    c
 }
 
-/// [`chart_from`] decoding at most `budget` data slots in all.
-fn chart_within(root: &El, mut budget: usize) -> Option<Chart> {
+/// [`chart_from`] decoding at most `budget` data slots in all, taken from it.
+fn chart_within(root: &El, budget: &mut usize) -> Option<Chart> {
     let ch = root.child("chart")?;
     let pa = ch.child("plotArea")?;
     let mut c = Chart { categories: vec![], series: vec![], title: None, legend: None, gridlines: false, ..Default::default() };
@@ -242,7 +278,7 @@ fn chart_within(root: &El, mut budget: usize) -> Option<Chart> {
         let secondary = val_axis.is_some() && val_axis != primary_val;
         for s in g.children_named("ser") { // (item 76: every series — it was the first 1,000)
             let mut ser = Series {
-                name: s.child("tx").map(|t| strings(t, &mut budget)).and_then(|v| v.into_iter().next()).unwrap_or_default(),
+                name: s.child("tx").map(|t| strings(t, budget)).and_then(|v| v.into_iter().next()).unwrap_or_default(),
                 fill: simple_fill(s.child("spPr")),
                 line: simple_line(s.child("spPr")),
                 smooth: s.child("smooth").and_then(|v| v.bool("val")).unwrap_or(false),
@@ -282,7 +318,7 @@ fn chart_within(root: &El, mut budget: usize) -> Option<Chart> {
                 }
             }
             if let Some(cat) = s.child("cat").or_else(|| s.child("xVal")) {
-                let cats = strings(cat, &mut budget);
+                let cats = strings(cat, budget);
                 if matches!(kind, ChartType::Scatter | ChartType::Bubble) {
                     ser.x_values = cats.iter().map(|v| v.trim().parse::<f64>().ok()).collect();
                 }
@@ -291,7 +327,7 @@ fn chart_within(root: &El, mut budget: usize) -> Option<Chart> {
                 }
             }
             if let Some(v) = s.child("val").or_else(|| s.child("yVal")) {
-                ser.values = numbers(v, &mut budget);
+                ser.values = numbers(v, budget);
             }
             // Error bars on the values: a scatter chart's y bars, any other chart's only ones.
             if let Some(e) = s
@@ -303,13 +339,13 @@ fn chart_within(root: &El, mut budget: usize) -> Option<Chart> {
                     bar_type: e.child_val("errBarType").unwrap_or("both").to_string(),
                     val_type: e.child_val("errValType").unwrap_or("fixedVal").to_string(),
                     value: e.child_val("val").and_then(|v| v.parse().ok()).filter(|v: &f64| v.is_finite()).unwrap_or(d.value),
-                    plus: e.child("plus").map(|p| numbers(p, &mut budget)).unwrap_or_default(),
-                    minus: e.child("minus").map(|p| numbers(p, &mut budget)).unwrap_or_default(),
+                    plus: e.child("plus").map(|p| numbers(p, budget)).unwrap_or_default(),
+                    minus: e.child("minus").map(|p| numbers(p, budget)).unwrap_or_default(),
                     end_cap: e.child("noEndCap").and_then(|v| v.bool("val")) != Some(true),
                 });
             }
             if let Some(b) = s.child("bubbleSize") {
-                ser.sizes = numbers(b, &mut budget);
+                ser.sizes = numbers(b, budget);
             }
             c.series.push(ser);
         }
@@ -477,7 +513,7 @@ fn copy_part(
     // (item 76: every part a chart links, each once (`seen`) — it stopped at 256 parts and 8 links; the walk recurses, so a chain past the
     // XML's own 256 levels is a damaged file: left out and said)
     if depth > crate::xml::MAX_DEPTH {
-        deckcraft_geom::limits::left_out("pptx-chart-parts", "chart parts linked in a chain deeper than 256 (not kept for the save)", crate::xml::MAX_DEPTH);
+        deckcraft_geom::limits::hit("pptx-chart-parts", || format!("chart parts linked in a chain deeper than {} were not kept for the save (a bound against damaged files)", crate::xml::MAX_DEPTH));
         return false;
     }
     let key = crate::opc::norm(part);
@@ -558,7 +594,7 @@ mod tests {
             r#"<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart><c:plotArea><c:barChart><c:barDir val="col"/>{sers}</c:barChart></c:plotArea></c:chart></c:chartSpace>"#
         );
         let doc = crate::xml::parse(xml.as_bytes()).unwrap();
-        let c = chart_within(&doc.root, 250_000).unwrap();
+        let c = chart_within(&doc.root, &mut 250_000).unwrap();
         let total: usize = c.series.iter().map(|s| s.values.len()).sum();
         assert!(total <= 250_000, "{total}");
         assert_eq!(c.series.len(), 5);

@@ -450,6 +450,14 @@ pub(crate) fn ids_param(p: &Value, key: &str, cmd: &str) -> Result<Option<Vec<Sh
 /// `[x, y, w, h]` in points; none when it is not given. A rect that is not four numbers, or has a negative width or height, is refused
 /// naming it (review of item 64: a negative extent was flipped without a word — a flip is arrange.flipHorizontal / flipVertical — and a malformed rect
 /// put the shape at the default place).
+// AGREED LIMIT (owner, 2026-11-28): 0.01–15,840 pt (220 in) a shape's side made by Size and Position, and 0–15,840 pt by shape.resize,
+// shape.setBounds and an insert's `rect` (a line has a side of 0) — refused in words, the side a locked aspect ratio or a scale makes
+// included — why: item 26 rule 6, "Necessary limits - agreed" (classified in item 76) — necessary because a shape's effects are drawn as
+// a picture of its size, at most 16,000 pixels a side (render::MAX_SIDE).
+pub(crate) const MAX_SIDE_PT: f64 = 15_840.0;
+
+/// A `[x, y, w, h]` param in points: the position within ±[`deckcraft_model::MAX_COORD_PT`], the sides 0 to [`MAX_SIDE_PT`], refused in
+/// words outside (item 76 review: there was no bound).
 pub(crate) fn rect_param(p: &Value, key: &str, cmd: &str) -> Result<Option<Xfrm>> {
     let Some(v) = p.get(key).filter(|v| !v.is_null()) else { return Ok(None) };
     let n: Vec<f64> = v.as_array().map(|a| a.iter().filter_map(|x| x.as_f64().filter(|x| x.is_finite())).collect()).unwrap_or_default();
@@ -458,6 +466,13 @@ pub(crate) fn rect_param(p: &Value, key: &str, cmd: &str) -> Result<Option<Xfrm>
     };
     if w < 0.0 || h < 0.0 {
         return Err(bad(cmd, format!("`{key}`'s width and height are from 0 (got {w} × {h}); a mirrored shape is arrange.flipHorizontal / arrange.flipVertical")));
+    }
+    if w > MAX_SIDE_PT || h > MAX_SIDE_PT {
+        return Err(bad(cmd, format!("`{key}`'s width and height are at most {MAX_SIDE_PT} pt (got {w} × {h}); nothing was changed")));
+    }
+    let far = deckcraft_model::MAX_COORD_PT;
+    if x.abs() > far || y.abs() > far {
+        return Err(bad(cmd, format!("`{key}`'s x and y are within -{far} to {far} pt (got {x}, {y}); nothing was changed")));
     }
     Ok(Some(Xfrm::new(x, y, w, h)))
 }

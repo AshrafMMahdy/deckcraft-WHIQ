@@ -58,11 +58,13 @@ pub struct GifOptions {
     pub slides: Option<Vec<usize>>,
     /// Hidden slides are left out unless this is set.
     pub include_hidden: bool,
+    /// The width was sent: one that makes a frame too tall is refused; the default is narrowed to fit instead, said.
+    pub width_given: bool,
 }
 
 impl Default for GifOptions {
     fn default() -> Self {
-        GifOptions { width: DEFAULT_WIDTH, seconds_per_slide: DEFAULT_SECONDS, loop_forever: true, slides: None, include_hidden: false }
+        GifOptions { width: DEFAULT_WIDTH, seconds_per_slide: DEFAULT_SECONDS, loop_forever: true, slides: None, include_hidden: false, width_given: false }
     }
 }
 
@@ -109,6 +111,7 @@ impl GifOptions {
         let mut o = GifOptions::default();
         if let Some(v) = given(p, "width") {
             o.width = width_value(v)?;
+            o.width_given = true;
         }
         if let Some(v) = given(p, "secondsPerSlide") {
             let s = v.as_f64().ok_or_else(|| bad(CMD, "`secondsPerSlide` must be a number"))?;
@@ -214,6 +217,30 @@ pub fn encode(doc: &Presentation, opts: &GifOptions) -> Result<GifOutput> {
     encode_within(doc, opts, max_total_pixels_in_memory())
 }
 
+/// The frame width: a width sent that would make this deck's frames taller than [`MAX_SIDE`] is refused naming the widest that fits;
+/// with no width sent the default is narrowed to that widest, said (item 76 review: the default was refused too, and `file.saveAs` and
+/// `file.save` to a .gif take no width to send).
+fn frame_width(doc: &Presentation, opts: &GifOptions) -> Result<u32> {
+    match check_frame(doc, opts.width) {
+        Err(e) if !opts.width_given => {
+            let (sw, sh) = (doc.slide_size.width, doc.slide_size.height);
+            let most = (f64::from(MAX_SIDE) * sw / sh).floor().max(f64::from(MIN_WIDTH)) as u32;
+            if most >= opts.width {
+                return Err(e);
+            }
+            deckcraft_geom::limits::hit("gif-width", || {
+                format!(
+                    "the GIF's frames are {most} pixels wide, not the default {}: a wider frame of this deck's tall slides would pass {MAX_SIDE} pixels tall, the most a GIF frame is",
+                    opts.width
+                )
+            });
+            Ok(most)
+        }
+        Err(e) => Err(e),
+        Ok(()) => Ok(opts.width),
+    }
+}
+
 /// A width that would make this deck's frames taller than [`MAX_SIDE`], refused in words naming the widest that fits.
 fn check_frame(doc: &Presentation, width: u32) -> Result<()> {
     let (sw, sh) = (doc.slide_size.width, doc.slide_size.height);
@@ -232,9 +259,9 @@ fn check_frame(doc: &Presentation, width: u32) -> Result<()> {
 }
 
 fn encode_within(doc: &Presentation, opts: &GifOptions, cap: u64) -> Result<GifOutput> {
-    check_frame(doc, opts.width)?;
+    let width = frame_width(doc, opts)?;
     let frames = opts.frames(doc)?;
-    let (w, h) = frame_size(doc, opts.width);
+    let (w, h) = frame_size(doc, width);
     let total = (frames.len() as u64).saturating_mul(u64::from(w)).saturating_mul(u64::from(h));
     if total > cap {
         return Err(bad(
@@ -248,7 +275,7 @@ fn encode_within(doc: &Presentation, opts: &GifOptions, cap: u64) -> Result<GifO
         ));
     }
     let mut bytes = Vec::new();
-    let mut out = encode_into(doc, opts, &mut bytes)?;
+    let mut out = encode_into(doc, &GifOptions { width, width_given: true, ..opts.clone() }, &mut bytes)?;
     out.bytes = bytes;
     Ok(out)
 }
@@ -258,10 +285,10 @@ fn encode_within(doc: &Presentation, opts: &GifOptions, cap: u64) -> Result<GifO
 pub fn encode_into(doc: &Presentation, opts: &GifOptions, sink: &mut dyn std::io::Write) -> Result<GifOutput> {
     use image::codecs::gif::{GifEncoder, Repeat};
 
-    check_frame(doc, opts.width)?;
+    let width = frame_width(doc, opts)?;
     let frames = opts.frames(doc)?;
     let delay_cs = opts.delay_cs()?;
-    let (w, h) = frame_size(doc, opts.width);
+    let (w, h) = frame_size(doc, width);
     let scale = f64::from(w) / doc.slide_size.width;
     let scale = if scale.is_finite() && scale > 0.0 { scale } else { 1.0 };
     let enc_err = |e: image::ImageError| EngineError::Other(format!("GIF encoding failed: {e}"));
@@ -383,7 +410,7 @@ mod tests {
         }
         assert_eq!(
             GifOptions::from_params(&json!({"width": "Large", "loop": "once"})).unwrap(),
-            GifOptions { width: 1280, loop_forever: false, ..Default::default() }
+            GifOptions { width: 1280, loop_forever: false, width_given: true, ..Default::default() }
         );
         assert_eq!(GifOptions::from_params(&json!({"width": null, "secondsPerSlide": null})).unwrap(), GifOptions::default());
     }
@@ -453,6 +480,11 @@ mod tests {
         let e = check_frame(doc, 640).unwrap_err().to_string();
         assert!(e.contains("send width 96 or less"), "{e}");
         assert!(check_frame(doc, 96).is_ok());
+        // With no width sent the default is narrowed to fit, and said (item 76 review: `file.saveAs` to a .gif takes no width).
+        let _ = deckcraft_geom::limits::take();
+        assert_eq!(frame_width(doc, &GifOptions::default()).unwrap(), 96);
+        assert!(deckcraft_geom::limits::take().iter().any(|m| m.contains("96 pixels wide")));
+        assert!(frame_width(doc, &GifOptions::from_params(&json!({"width": 640})).unwrap()).is_err());
         // The total pixel budget stops huge requests before anything is rendered.
         let mut big = Presentation::clone(doc);
         big.slide_size = deckcraft_geom::Size::new(960.0, 540.0);

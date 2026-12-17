@@ -100,7 +100,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Width",
             ["Table Layout", "Cell Size"],
             None,
-            "{col, width: pt (4-4000), keepTotal?: bool (the next column absorbs the change), id?}",
+            "{col, width: pt (4-4000), keepTotal?: bool (the next column absorbs the change and the width stays within what the two share), id?}",
             has_selection,
             column_width
         ),
@@ -663,8 +663,17 @@ fn column_width(s: &mut Session, p: &Value) -> Result<Value> {
         let pair = t.cols.get(c).zip(t.cols.get(c + 1)).map(|(a, b)| a.max(0.0) + b.max(0.0)).filter(|x| x.is_finite());
         match pair {
             Some(pair) if keep_total => {
+                // (item 76 review: a width the pair cannot give is refused naming the range; it was moved into it)
                 let min = MIN_COLUMN_WIDTH.min(pair / 2.0);
-                let w = w.max(min).min(pair - min);
+                if w < min || w > pair - min {
+                    return Err(bad(
+                        "table.columnWidth",
+                        format!(
+                            "with keepTotal, column {c} and the next share {pair:.1} pt: `width` is from {min:.1} to {:.1} pt ({w} was sent); nothing was changed",
+                            pair - min
+                        ),
+                    ));
+                }
                 if let Some(x) = t.cols.get_mut(c) {
                     *x = w;
                 }

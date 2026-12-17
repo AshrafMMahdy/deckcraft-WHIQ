@@ -118,7 +118,7 @@ mod tests {
         assert_eq!(prefs.duplicate_offset, 1000.0);
         assert_eq!(prefs.undo_limit, deckcraft_engine::MAX_UNDO_LIMIT);
         assert_eq!(prefs.recovery_minutes, 0.1);
-        assert_eq!(prefs.author.chars().count(), 256);
+        assert_eq!(prefs.author.chars().count(), 100_000); // kept whole (item 76)
         // A zero or negative zoom means "fit".
         std::fs::write(d.join(UI_FILE), r#"{"zoom": 0}"#).unwrap();
         assert_eq!(load(&d).0.unwrap().zoom, None);

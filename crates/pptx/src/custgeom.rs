@@ -146,17 +146,41 @@ fn pt(g: &Guides, e: &El) -> (f64, f64) {
 
 /// Convert `a:custGeom` to custom paths. `w`/`h` is the shape size in EMU (used for guides and for
 /// paths that don't give their own coordinate space).
+// AGREED LIMIT (owner, 2026-11-28): 10,000,000 guide formulas evaluated for one custom shape — the guides are evaluated once for each path
+// space (width × height) its paths use; the paths past the bound are left out, said — why: item 26 rule 5, "Timers, memory, and safety -
+// agreed" (classified in item 76 review; the shape had 1,000 paths and 5,000 guides) — necessary because a damaged file's paths × guides
+// grow as a square.
+const MAX_GUIDE_EVALS: usize = 10_000_000;
+
 pub fn read_cust_geom(cg: &El, w_emu: f64, h_emu: f64) -> Vec<CustomPath> {
     let mut out = vec![];
     let Some(pl) = cg.child("pathLst") else { return out };
+    let per_space = cg.child("avLst").map_or(0, |l| l.children_named("gd").count()) + cg.child("gdLst").map_or(0, |l| l.children_named("gd").count());
+    let mut spaces: HashMap<(u64, u64), Guides> = HashMap::new();
+    let mut evals = 0usize;
     for p in pl.children_named("path") { // (item 76: every path and command — they were 1,000 and 100,000)
         let pw = p.f64("w").unwrap_or(0.0);
         let ph = p.f64("h").unwrap_or(0.0);
-        // Guides are evaluated in the path's own space when it has one.
+        // Guides are evaluated in the path's own space when it has one, once for each space.
         let (gw, gh) = if pw > 0.0 || ph > 0.0 { (pw, ph) } else { (w_emu, h_emu) };
-        let mut g = Guides::new(gw, gh);
-        g.eval_list(cg.child("avLst"));
-        g.eval_list(cg.child("gdLst"));
+        let key = (gw.to_bits(), gh.to_bits());
+        if let std::collections::hash_map::Entry::Vacant(slot) = spaces.entry(key) {
+            if evals.saturating_add(per_space) > MAX_GUIDE_EVALS {
+                deckcraft_geom::limits::hit("pptx-guide-evals", || {
+                    format!(
+                        "a custom shape's paths past {} guide formulas evaluated were left out (its paths use many sizes, each with every guide: a bound against damaged files and runaway work)",
+                        deckcraft_geom::limits::thousands(MAX_GUIDE_EVALS)
+                    )
+                });
+                break;
+            }
+            evals += per_space;
+            let mut g = Guides::new(gw, gh);
+            g.eval_list(cg.child("avLst"));
+            g.eval_list(cg.child("gdLst"));
+            slot.insert(g);
+        }
+        let Some(g) = spaces.get(&key) else { break };
         let mut d = String::new();
         let mut cur = (0.0, 0.0);
         let mut start = (0.0, 0.0);
@@ -164,7 +188,7 @@ pub fn read_cust_geom(cg: &El, w_emu: f64, h_emu: f64) -> Vec<CustomPath> {
             match c.local() {
                 "moveTo" => {
                     if let Some(q) = c.child("pt") {
-                        cur = pt(&g, q);
+                        cur = pt(g, q);
                         start = cur;
                         d.push_str("M ");
                         num(&mut d, cur.0);
@@ -175,7 +199,7 @@ pub fn read_cust_geom(cg: &El, w_emu: f64, h_emu: f64) -> Vec<CustomPath> {
                 }
                 "lnTo" => {
                     if let Some(q) = c.child("pt") {
-                        cur = pt(&g, q);
+                        cur = pt(g, q);
                         d.push_str("L ");
                         num(&mut d, cur.0);
                         d.push(' ');
@@ -184,7 +208,7 @@ pub fn read_cust_geom(cg: &El, w_emu: f64, h_emu: f64) -> Vec<CustomPath> {
                     }
                 }
                 "cubicBezTo" => {
-                    let pts: Vec<(f64, f64)> = c.children_named("pt").map(|q| pt(&g, q)).collect();
+                    let pts: Vec<(f64, f64)> = c.children_named("pt").map(|q| pt(g, q)).collect();
                     if let [a, b, e] = pts.as_slice() {
                         d.push_str("C ");
                         for (x, y) in [a, b, e] {
@@ -197,7 +221,7 @@ pub fn read_cust_geom(cg: &El, w_emu: f64, h_emu: f64) -> Vec<CustomPath> {
                     }
                 }
                 "quadBezTo" => {
-                    let pts: Vec<(f64, f64)> = c.children_named("pt").map(|q| pt(&g, q)).collect();
+                    let pts: Vec<(f64, f64)> = c.children_named("pt").map(|q| pt(g, q)).collect();
                     if let [a, e] = pts.as_slice() {
                         d.push_str("Q ");
                         for (x, y) in [a, e] {

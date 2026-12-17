@@ -274,7 +274,7 @@ fn parse_chapter(d: &[u8], depth: usize) -> Chapter {
                 c.displays.push(disp);
             }
             CHAPTER_ATOM if depth + 1 < MAX_NESTING_DEPTH => c.children.push(parse_chapter(e.data, depth + 1)),
-            CHAPTER_ATOM => deckcraft_geom::limits::left_out("mkv-nesting", "a video's chapters or tags nested deeper than 32 levels", MAX_NESTING_DEPTH),
+            CHAPTER_ATOM => deckcraft_geom::limits::hit("mkv-nesting", || format!("a video's chapters or tags nested deeper than {MAX_NESTING_DEPTH} levels were left out (a bound against damaged files)")),
             _ => {}
         }
     }
@@ -308,7 +308,7 @@ fn parse_simple_tag(d: &[u8], depth: usize) -> SimpleTag {
             TAG_STRING => t.string = Some(string(e.data)),
             TAG_BINARY => t.binary = Some(e.data.to_vec()),
             SIMPLE_TAG if depth + 1 < MAX_NESTING_DEPTH => t.children.push(parse_simple_tag(e.data, depth + 1)),
-            SIMPLE_TAG => deckcraft_geom::limits::left_out("mkv-nesting", "a video's chapters or tags nested deeper than 32 levels", MAX_NESTING_DEPTH),
+            SIMPLE_TAG => deckcraft_geom::limits::hit("mkv-nesting", || format!("a video's chapters or tags nested deeper than {MAX_NESTING_DEPTH} levels were left out (a bound against damaged files)")),
             _ => {}
         }
     }

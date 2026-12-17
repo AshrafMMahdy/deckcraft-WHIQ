@@ -17,7 +17,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Preview Page",
             [],
             None,
-            "{path?: a PowerPoint file (.pptx, .potx, .ppsx, .pptm, .potm, .ppsm) or .deckcraft to read (not opened; else the active presentation), slideStart?: 0-based (0), slideCount?: slides (all, or as many as maxBytes holds), out?: .html file to write the page to, notes?: bool (true), maxBytes?: largest page as JSON string bytes when it is returned} → {html | out, bytes, slide_count, slide_size, slide_start, slides_rendered, next_slide_start, complete, slides, pictures, warnings}: one self-contained HTML page, each slide drawn as vector SVG",
+            "{path?: a PowerPoint file (.pptx, .potx, .ppsx, .pptm, .potm, .ppsm) or .deckcraft to read (not opened; else the active presentation), slideStart?: 0-based (0), slideCount?: slides (all, or as many as maxBytes holds), out?: .html file to write the page to, notes?: bool (true), maxBytes?: largest page as JSON string bytes when it is returned (at least 16384)} → {html | out, bytes, slide_count, slide_size, slide_start, slides_rendered, next_slide_start, complete, slides, pictures, warnings}: one self-contained HTML page, each slide drawn as vector SVG",
             always,
             render_preview
         ),
@@ -26,7 +26,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Export Markdown",
             [],
             None,
-            "{path?: a presentation file to read (not opened; else the active presentation), slideStart?: 0-based (0), slideCount?: slides (all, or as many as maxBytes holds), out?: .md file to write, maxBytes?: largest text as JSON string bytes when it is returned} → {markdown | out, bytes, slide_count, slide_size, slide_start, slides_exported, next_slide_start, complete}: per slide its title, text, tables, chart data, pictures and notes",
+            "{path?: a presentation file to read (not opened; else the active presentation), slideStart?: 0-based (0), slideCount?: slides (all, or as many as maxBytes holds), out?: .md file to write, maxBytes?: largest text as JSON string bytes when it is returned (at least 16384)} → {markdown | out, bytes, slide_count, slide_size, slide_start, slides_exported, next_slide_start, complete}: per slide its title, text, tables, chart data, pictures and notes",
             always,
             export_markdown
         ),
@@ -76,11 +76,21 @@ fn write_out(path: &str, bytes: &[u8]) -> Result<String> {
     Ok(std::path::absolute(path).map(|a| a.to_string_lossy().to_string()).unwrap_or_else(|_| path.to_string()))
 }
 
+// AGREED LIMIT (owner, 2026-11-28): a preview page holds at least 16 KiB — why: item 26 rule 5 — necessary because one slide must fit a page.
+// (item 76 review: a smaller `maxBytes` is refused in words, the doc says the least; it was raised to 16 KiB without a word)
+const LEAST_PAGE: usize = 16 << 10;
+
+fn page_bytes(p: &Value, cmd: &str) -> Result<Option<usize>> {
+    match count_param(p, "max_bytes", "maxBytes")? {
+        Some(m) if m < LEAST_PAGE => Err(bad(cmd, format!("`maxBytes` {m} is below {LEAST_PAGE}, the least a page holds (one slide must fit it); nothing was made"))),
+        m => Ok(m),
+    }
+}
+
 fn render_preview(s: &mut Session, p: &Value) -> Result<Value> {
     let (doc, name, mut warnings, src) = source(s, p)?;
     let out = str_param(p, "out").filter(|x| !x.trim().is_empty()).map(String::from);
-    // AGREED LIMIT (owner, 2026-11-28): a preview page holds at least 16 KiB — why: item 26 rule 5 — necessary because one slide must fit a page.
-    let max_bytes = if out.is_some() { None } else { count_param(p, "max_bytes", "maxBytes")?.map(|m| m.max(16 << 10)) };
+    let max_bytes = if out.is_some() { None } else { page_bytes(p, "file.renderPreview")? };
     let o = PreviewOptions { window: window(p)?, name, notes: bool_or(p, "notes", true), max_bytes, ..Default::default() };
     let page = preview::preview(&doc, &o)?;
     warnings.extend(page.warnings.iter().cloned());
@@ -132,8 +142,7 @@ fn render_preview(s: &mut Session, p: &Value) -> Result<Value> {
 fn export_markdown(s: &mut Session, p: &Value) -> Result<Value> {
     let (doc, name, mut warnings, src) = source(s, p)?;
     let out = str_param(p, "out").filter(|x| !x.trim().is_empty()).map(String::from);
-    // AGREED LIMIT (owner, 2026-11-28): a preview page holds at least 16 KiB — why: item 26 rule 5 — necessary because one slide must fit a page.
-    let max_bytes = if out.is_some() { None } else { count_param(p, "max_bytes", "maxBytes")?.map(|m| m.max(16 << 10)) };
+    let max_bytes = if out.is_some() { None } else { page_bytes(p, "file.exportMarkdown")? };
     let md = preview::markdown(&doc, window(p)?, &name, max_bytes)?;
     warnings.extend(md.warnings.iter().cloned());
     let next = md.next();

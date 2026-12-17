@@ -490,9 +490,10 @@ fn font_edits(p: &Value) -> Result<FontEdits> {
     let family = match font_str(p, "family")? {
         None => None,
         Some(s) => {
+            // (item 76 review: any length, as format.font takes it; the 200 had no mark)
             let t = s.trim();
-            if t.is_empty() || t.chars().count() > 200 {
-                return Err(bad("format.fontDialog", "`family` must be 1–200 characters"));
+            if t.is_empty() {
+                return Err(bad("format.fontDialog", "`family` is empty: send a font name"));
             }
             Some(t.to_string())
         }
@@ -743,14 +744,7 @@ fn align_to(s: &mut Session, a: Align) -> Result<Value> {
     format_para(s, &move |p| p.props.align = Some(a))
 }
 fn align(s: &mut Session, p: &Value) -> Result<Value> {
-    let a = match str_param(p, "align").unwrap_or("left") {
-        "center" | "centre" | "ctr" => Align::Center,
-        "right" | "r" => Align::Right,
-        "justify" | "just" => Align::Justify,
-        "justifyLow" | "justLow" => Align::JustLow,
-        "distributed" | "dist" => Align::Distributed,
-        _ => Align::Left,
-    };
+    let a = parse_align("format.align", str_param(p, "align").unwrap_or("left"))?;
     align_to(s, a)
 }
 
@@ -855,13 +849,7 @@ fn line_spacing(s: &mut Session, p: &Value) -> Result<Value> {
 }
 
 fn paragraph(s: &mut Session, p: &Value) -> Result<Value> {
-    let a = str_param(p, "align").map(|a| match a {
-        "center" => Align::Center,
-        "right" => Align::Right,
-        "justify" => Align::Justify,
-        "distributed" => Align::Distributed,
-        _ => Align::Left,
-    });
+    let a = str_param(p, "align").map(|a| parse_align("format.paragraph", a)).transpose()?;
     // (item 76: outside PowerPoint's ranges refused in words — they were moved into range, a negative one to 0)
     const CMD: &str = "format.paragraph";
     let ml = num_in(p, "indentLeft", CMD, 0.0, 1584.0)?;
@@ -917,15 +905,16 @@ fn pt_in(cmd: &str, key: &str, v: f64) -> Result<f64> {
     in_range(cmd, key, v, 0.0, 1584.0)
 }
 
+/// An alignment by name in any case (item 76 review: `format.align` and `format.paragraph` read an unknown or other-case name as left).
 fn parse_align(cmd: &str, s: &str) -> Result<Align> {
-    Ok(match s {
+    Ok(match s.to_ascii_lowercase().as_str() {
         "left" | "l" => Align::Left,
-        "center" | "ctr" => Align::Center,
+        "center" | "centre" | "ctr" => Align::Center,
         "right" | "r" => Align::Right,
         "justify" | "just" => Align::Justify,
-        "justLow" => Align::JustLow,
+        "justlow" | "justifylow" => Align::JustLow,
         "distributed" | "dist" => Align::Distributed,
-        _ => return Err(bad(cmd, "`align` must be left, center, right, justify, justLow or distributed")),
+        _ => return Err(bad(cmd, format!("`align` {s:?} is not one of left, center, right, justify, justLow or distributed; nothing was changed"))),
     })
 }
 
@@ -1056,7 +1045,7 @@ fn paragraph_dialog(s: &mut Session, p: &Value) -> Result<Value> {
 }
 
 fn tab_align(s: &str) -> Option<&'static str> {
-    Some(match s {
+    Some(match s.to_ascii_lowercase().as_str() {
         "l" | "left" => "l",
         "ctr" | "center" => "ctr",
         "r" | "right" => "r",
@@ -1276,15 +1265,14 @@ fn tabs(s: &mut Session, p: &Value) -> Result<Value> {
     // (item 76: a position outside PowerPoint's 0–1584 pt, or one that is not a number, is refused in words — it was moved into
     // 0–4000 pt here and 0–1584 in `set`, or the edit was skipped)
     let pos_of = |v: Option<&Value>, key: &str| -> Result<Option<f64>> { v.map(|v| value_in(CMD, key, v, 0.0, 1584.0)).transpose() };
-    let align_of = |v: &Value| match v.get("align").and_then(Value::as_str).unwrap_or("l") {
-        "ctr" | "center" => "ctr",
-        "r" | "right" => "r",
-        "dec" | "decimal" => "dec",
-        _ => "l",
+    // (item 76 review: an unknown `add.align` was a left stop; it is refused as `set` refuses it)
+    let align_of = |v: &Value| -> Result<&'static str> {
+        let a = v.get("align").and_then(Value::as_str).unwrap_or("l");
+        tab_align(a).ok_or_else(|| bad(CMD, format!("`add.align` {a:?} must be l, ctr, r or dec; nothing was changed")))
     };
     let add = match p.get("add") {
         None | Some(Value::Null) => None,
-        Some(a) => Some((pos_of(a.get("pos"), "add.pos")?.ok_or_else(|| bad(CMD, "`add` needs `pos`"))?, align_of(a).to_string())),
+        Some(a) => Some((pos_of(a.get("pos"), "add.pos")?.ok_or_else(|| bad(CMD, "`add` needs `pos`"))?, align_of(a)?.to_string())),
     };
     let mv = match p.get("move") {
         None | Some(Value::Null) => None,

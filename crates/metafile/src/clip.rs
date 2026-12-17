@@ -118,7 +118,6 @@ pub(crate) fn combine(current: Option<Vec<[f64; 4]>>, incoming: Vec<[f64; 4]>, m
                 for a in &rects {
                     for b in &incoming {
                         if out.len() >= MAX_CLIP_RECTS {
-                    crate::cut();
                             crate::cut();
                             return Some(out);
                         }
@@ -147,6 +146,7 @@ pub(crate) fn combine(current: Option<Vec<[f64; 4]>>, incoming: Vec<[f64; 4]>, m
             let rest = subtract_all(incoming, &base);
             for r in rest {
                 if out.len() >= MAX_CLIP_RECTS {
+                    crate::cut();
                     break;
                 }
                 out.push(r);

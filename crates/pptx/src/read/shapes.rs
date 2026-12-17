@@ -55,7 +55,7 @@ impl IdCtx {
 pub fn sp_tree(imp: &mut Imp, part: &Part, ctx: &mut IdCtx, tree: &El, depth: usize) -> Vec<Shape> {
     let mut out = vec![];
     if depth > MAX_TREE_DEPTH {
-        deckcraft_geom::limits::left_out("pptx-group-depth", "groups nested deeper than 32 levels in a slide (left out)", MAX_TREE_DEPTH);
+        deckcraft_geom::limits::hit("pptx-group-depth", || format!("groups nested deeper than {MAX_TREE_DEPTH} levels in a slide were left out (the most a slide's groups nest; a bound against damaged files)"));
         return out;
     }
     // (item 76: every shape of the slide — past 20,000 the rest were left out, said only in the log)
@@ -824,7 +824,25 @@ fn table(imp: &mut Imp, part: &Part, tbl: &El) -> Table {
         .child("tblGrid")
         .map(|g| g.children_named("gridCol").map(|c| table_len(dml::pt(c, "w").unwrap_or(72.0))).collect())
         .unwrap_or_default();
-    // (item 76: every row, column and cell of the file — they were the first 1,000 each)
+    // (item 76: every row, column and cell of the file — they were the first 1,000 each — within the memory budget: a cell costs about
+    // 12 KB in memory however little it holds, and every row is made as wide as the grid, so a table of more cells than a quarter of
+    // the budget holds is left out, said — item 76 review: 1,000 × 1,000 empty cells took 11 GB)
+    let rows_n = tbl.children_named("tr").count();
+    let wide = tbl.children_named("tr").map(|tr| tr.children_named("tc").count()).max().unwrap_or(0).max(t.cols.len());
+    let cell_bytes = (std::mem::size_of::<Cell>() + std::mem::size_of::<deckcraft_model::Paragraph>()) as u64;
+    let room = deckcraft_model::spill::memory_budget() / 4;
+    let need = (rows_n as u64).saturating_mul(wide as u64).saturating_mul(cell_bytes);
+    if need > room {
+        deckcraft_geom::limits::hit("pptx-table-memory", || {
+            format!(
+                "a table of {rows_n} rows × {wide} columns was left out: its cells need about {} MB in memory, more than a quarter of the {} MB memory budget (--max-memory-mb)",
+                need >> 20,
+                deckcraft_model::spill::memory_budget() >> 20
+            )
+        });
+        t.cols.clear();
+        return t;
+    }
     for tr in tbl.children_named("tr") {
         let mut row = Row { height: table_len(dml::pt(tr, "h").unwrap_or(0.0)), cells: vec![] };
         for tc in tr.children_named("tc") {

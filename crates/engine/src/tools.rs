@@ -929,7 +929,17 @@ impl Session {
                 // (item 76: a drag stops at the commands' 4–4,000 pt, as dragging a border in PowerPoint stops — the commands now refuse
                 // a value outside them rather than moving it in)
                 if column {
-                    let width = (size + d).clamp(cmd::table::MIN_COLUMN_WIDTH.max(4.0), 4000.0);
+                    // An inner border stops where one of its two columns would pass the narrowest (the pair keeps its width).
+                    let pair = self.doc().ok().and_then(|st| st.shape(id).and_then(|sh| cmd::table::table_frame(st, sh))).and_then(|f| {
+                        f.cols.get(index).zip(f.cols.get(index + 1)).map(|(a, b)| a.max(0.0) + b.max(0.0)).filter(|x| x.is_finite())
+                    });
+                    let width = match pair {
+                        Some(pair) => {
+                            let min = cmd::table::MIN_COLUMN_WIDTH.min(pair / 2.0);
+                            (size + d).clamp(min, pair - min)
+                        }
+                        None => (size + d).clamp(cmd::table::MIN_COLUMN_WIDTH.max(4.0), 4000.0),
+                    };
                     self.execute("table.columnWidth", &json!({"id": id, "col": index, "width": width, "keepTotal": true}))?;
                 } else {
                     self.execute("table.rowHeight", &json!({"id": id, "row": index, "height": (size + d).clamp(4.0, 4000.0)}))?;

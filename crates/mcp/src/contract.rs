@@ -522,6 +522,11 @@ pub fn trim_list(v: &mut Value, cap: usize, prefer: Option<&str>) -> Option<Trim
         }
         let preferred = prefer.and_then(|p| v.pointer(p).filter(|a| a.as_array().is_some_and(|a| !a.is_empty())).map(|a| (p.to_string(), len(a))));
         let Some((path, arr_len)) = preferred.or_else(|| largest_array(v, "")) else { break };
+        // One list is paged (`continue_from` names one): when another would have to be cut too, the answer rule's cut takes the answer
+        // as it is, the whole answer saved to a file and said (item 76 review: a second list was cut and never said).
+        if first.as_ref().is_some_and(|f| f.path != path) {
+            break;
+        }
         let Some(arr) = v.pointer_mut(&path).and_then(Value::as_array_mut) else { break };
         let total = arr.len();
         // Bytes the rest of the document takes, then keep as many items as fit.
@@ -550,8 +555,9 @@ pub fn trim_list(v: &mut Value, cap: usize, prefer: Option<&str>) -> Option<Trim
             break;
         }
         arr.truncate(kept);
-        if first.is_none() {
-            first = Some(Trimmed { path: path.clone(), kept, total });
+        match first.as_mut() {
+            Some(f) => f.kept = kept,
+            None => first = Some(Trimmed { path: path.clone(), kept, total }),
         }
     }
     first

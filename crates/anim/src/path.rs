@@ -73,6 +73,10 @@ fn tokenize(s: &str) -> Vec<Tok> {
         out.push(Tok::Cmd(c));
         i += 1;
     }
+    // (item 76 review: a path cut at its commands is said, as one cut at its characters is)
+    if i < cs.len() && out.len() >= MAX_TOKENS {
+        deckcraft_geom::limits::hit("motion-path", || "a motion path past 1,000,000 characters, 100,000 commands or 20,000 points plays its first part".to_string());
+    }
     out
 }
 

@@ -69,7 +69,7 @@ const TIMING_DEPTH: usize = 64;
 fn collect<'a>(e: &'a El, trigger: Option<u32>, out: &mut Vec<Found<'a>>, depth: usize) {
     // (item 76: every effect is read — it was the first 10,000)
     if depth > TIMING_DEPTH {
-        deckcraft_geom::limits::left_out("pptx-timing-depth", "animation effects nested deeper than 64 levels in a slide's timing", TIMING_DEPTH);
+        deckcraft_geom::limits::hit("pptx-timing-depth", || format!("animation effects nested deeper than {TIMING_DEPTH} levels in a slide's timing were left out (a bound against damaged files)"));
         return;
     }
     for c in e.elements() {
@@ -197,7 +197,15 @@ pub fn animations(imp: &mut Imp, part: &Part, ctx: &IdCtx, timing: &El, _shapes:
         a.repeat = match c.attr("repeatCount") {
             Some("indefinite") => u32::MAX,
             // (item 76: the file's own count, at least 1 — it was cut to 10,000; the format stores it in thousandths of a 32-bit number)
-            Some(v) => v.parse::<f64>().ok().filter(|v| v.is_finite()).map(|v| (v / 1000.0).round().clamp(1.0, f64::from(u32::MAX / 1000)) as u32).unwrap_or(1),
+            // (item 76 review: a count outside it, or not a number, is read at the nearest end, said)
+            Some(v) => {
+                let n = v.parse::<f64>().ok().filter(|v| v.is_finite()).map_or(f64::NAN, |v| (v / 1000.0).round());
+                let k = if n.is_nan() { 1.0 } else { n.clamp(1.0, f64::from(u32::MAX / 1000)) };
+                if k != n {
+                    deckcraft_geom::limits::hit("pptx-repeat", || format!("an animation's repeat count {v:?} in the file was read as {k}"));
+                }
+                k as u32
+            }
             None => 1,
         };
         if let Some(m) = c.find("animMotion") {

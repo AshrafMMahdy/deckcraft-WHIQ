@@ -18,8 +18,8 @@ struct Data {
 }
 
 /// A level's points, by `idx`.
-/// (item 76, R2: a level's slots are held to the chart's share of the memory budget, as `c:chart`'s are, and a cut is said — it was
-/// 100,000 a level, cut without a word)
+/// (item 76, R2: a level's slots are taken from the read's one pool, as `c:chart`'s are, and a cut is said — it was 100,000 a level,
+/// cut without a word)
 fn points(lvl: &El) -> Vec<String> {
     let cap = super::chart::chart_slots();
     let cut = || deckcraft_geom::limits::hit("chart-slots", || "a chart's data declares more points than the memory budget holds (--max-memory-mb); the rest were left out".to_string());
@@ -41,6 +41,7 @@ fn points(lvl: &El) -> Vec<String> {
             *s = pt.text();
         }
     }
+    super::chart::spend_slots(out.len());
     out
 }
 

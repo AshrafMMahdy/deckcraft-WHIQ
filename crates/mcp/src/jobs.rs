@@ -37,15 +37,18 @@ pub fn spawn_open(shared: &Arc<Shared>, roots: Option<Arc<AutomationRoots>>, pat
     let task = shared.job_task(&id).unwrap_or_default();
     let spawned = std::thread::Builder::new().name(format!("deckcraft-{jid}")).spawn(move || {
         let t = task.clone();
-        let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            deckcraft_engine::task::scope(t, || {
-                file_access::confine(roots.as_ref(), || {
-                    deckcraft_engine::task::phase("reading the file", 0.0, 0.15);
-                    test_delay(&sh, &args);
-                    deckcraft_engine::cmd::file::read_presentation_file(&path).map_err(|e| e.to_string())
+        // (item 76 review: the bounds the read hits are this job's, said in its result)
+        let (r, mut hits) = deckcraft_geom::limits::scoped(|| {
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                deckcraft_engine::task::scope(t, || {
+                    file_access::confine(roots.as_ref(), || {
+                        deckcraft_engine::task::phase("reading the file", 0.0, 0.15);
+                        test_delay(&sh, &args);
+                        deckcraft_engine::cmd::file::read_presentation_file(&path).map_err(|e| e.to_string())
+                    })
                 })
-            })
-        }));
+            }))
+        });
         if task.is_cancelled() {
             sh.job_cancelled(&jid, json!({"opened": false}));
             return;
@@ -55,11 +58,17 @@ pub fn spawn_open(shared: &Arc<Shared>, roots: Option<Arc<AutomationRoots>>, pat
                 // (item 29.8, owner D2 A) what a save would drop, checked here so the worker is not held
                 task.set_phase("checking what a save would keep", 0.8, 0.9);
                 let mut check = json!({});
-                let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    deckcraft_engine::task::scope(task.clone(), || {
-                        file_access::confine(roots.as_ref(), || crate::server::add_save_check(&mut check, &path, &loaded.doc))
-                    })
-                }));
+                let ((), more) = deckcraft_geom::limits::scoped(|| {
+                    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                        deckcraft_engine::task::scope(task.clone(), || {
+                            file_access::confine(roots.as_ref(), || crate::server::add_save_check(&mut check, &path, &loaded.doc))
+                        })
+                    }));
+                });
+                hits.extend(more);
+                if !hits.is_empty() {
+                    check["warnings"] = json!(hits);
+                }
                 if task.is_cancelled() {
                     sh.job_cancelled(&jid, json!({"opened": false}));
                     return;
@@ -93,15 +102,18 @@ pub fn spawn_export(
     let task = shared.job_task(&id).unwrap_or_default();
     let spawned = std::thread::Builder::new().name(format!("deckcraft-{jid}")).spawn(move || {
         let t = task.clone();
-        let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            deckcraft_engine::task::scope(t, || {
-                file_access::confine(roots.as_ref(), || {
-                    test_delay(&sh, &args);
-                    let run = || export(&doc, current, &args);
-                    if overwrite { (run(), vec![]) } else { deckcraft_engine::io::keep_previous(run) }
+        // (item 76 review: the bounds the export hits are this job's, said in its result)
+        let (r, hits) = deckcraft_geom::limits::scoped(|| {
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                deckcraft_engine::task::scope(t, || {
+                    file_access::confine(roots.as_ref(), || {
+                        test_delay(&sh, &args);
+                        let run = || export(&doc, current, &args);
+                        if overwrite { (run(), vec![]) } else { deckcraft_engine::io::keep_previous(run) }
+                    })
                 })
-            })
-        }));
+            }))
+        });
         if task.is_cancelled() {
             let note = match &r {
                 Ok((Err(e), _)) => e.clone(),
@@ -112,6 +124,11 @@ pub fn spawn_export(
         }
         match r {
             Ok((Ok(mut v), renamed)) => {
+                if !hits.is_empty() && v.is_object() {
+                    let mut all: Vec<Value> = v.get("warnings").and_then(Value::as_array).cloned().unwrap_or_default();
+                    all.extend(hits.into_iter().map(Value::from));
+                    v["warnings"] = Value::Array(all);
+                }
                 if !renamed.is_empty() {
                     let abs = |p: &str| std::path::absolute(p).map(|p| p.to_string_lossy().to_string()).unwrap_or_else(|_| p.to_string());
                     v["previous_files_renamed"] =

@@ -311,7 +311,7 @@ fn sp_pr_ext(w: &mut W, s: &Shape) {
 pub fn shapes(w: &mut W, x: &mut Exp, o: &mut Out, cx: &mut Ctx, list: &[Shape], depth: usize) {
     if depth > deckcraft_model::MAX_GROUP_DEPTH {
         // (a deck holds no deeper groups: the reader and arrange.group keep to it; said should one ever be here)
-        deckcraft_geom::limits::left_out("pptx-write-depth", "groups nested deeper than 32 levels (not saved)", deckcraft_model::MAX_GROUP_DEPTH);
+        deckcraft_geom::limits::hit("pptx-write-depth", || format!("groups nested deeper than {} levels were not saved (the most a slide's groups nest)", deckcraft_model::MAX_GROUP_DEPTH));
         return;
     }
     for s in list {
