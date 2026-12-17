@@ -355,8 +355,13 @@ fn spelling(s: &mut Session, p: &Value) -> Result<Value> {
                 None => COMMON.contains(&w.text.to_lowercase().as_str()),
             };
             if bad {
+                // AGREED LIMIT (owner, 2026-12-15): 5 suggestions a word, ranked — why: item 84 F2, "a ranked suggestion keeps its default and
+                // says the rest" (classified in item 76, as the closest-name lists) — arbitrary by agreement.
                 let sug = dict.as_ref().map(|d| d.suggest(&w.text, 5)).unwrap_or_default();
                 let mut v = json!({"start": w.start, "end": w.end, "word": w.text, "lang": w.lang, "suggestions": sug});
+                if w.text.chars().count() > crate::spell::MAX_SUGGEST_CHARS {
+                    v["note"] = json!("no suggestions are made for a word over 64 characters");
+                }
                 if let (Some(o), Some(a)) = (v.as_object_mut(), at.as_object()) {
                     o.extend(a.clone());
                 }
@@ -529,7 +534,7 @@ fn replace_chars(p: &mut deckcraft_model::Paragraph, start: usize, end: usize, t
 }
 
 fn walk_text_mut(shapes: &mut [deckcraft_model::Shape], depth: usize, f: &mut dyn FnMut(&mut deckcraft_model::Shape)) {
-    if depth > 64 {
+    if depth > deckcraft_model::MAX_GROUP_DEPTH {
         return;
     }
     for sh in shapes.iter_mut() {
@@ -668,9 +673,7 @@ fn thesaurus(s: &mut Session, p: &Value) -> Result<Value> {
 
 fn insert_synonym(s: &mut Session, p: &Value) -> Result<Value> {
     let with = str_param(p, "with").filter(|w| !w.trim().is_empty()).ok_or_else(|| bad("review.replaceWord", "missing `with`"))?.to_string();
-    if with.chars().count() > 200 {
-        return Err(bad("review.replaceWord", "too long"));
-    }
+    // (item 76: any length — it was refused past 200 characters as "too long")
     let collapsed = s.doc()?.selection.text.as_ref().is_some_and(|t| t.anchor == t.caret);
     if collapsed {
         s.execute("text.selectWord", &json!({}))?;

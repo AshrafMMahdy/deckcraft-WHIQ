@@ -23,7 +23,8 @@ fn senses_of(head: &str) -> Vec<Sense> {
 /// ("goals" → "goal", "improved" → "improve", "growing" → "grow"). Synonyms take the word's
 /// capitalisation ("Goal" → "Aim", "GOAL" → "AIM").
 pub fn lookup(word: &str) -> Vec<Sense> {
-    let w: String = word.trim().trim_matches(|c: char| !c.is_alphanumeric() && c != '-').chars().take(64).collect();
+    // (item 76: the whole word — it was its first 64 characters)
+    let w: String = word.trim().trim_matches(|c: char| !c.is_alphanumeric() && c != '-').to_string();
     let lower = w.to_lowercase();
     if lower.is_empty() {
         return vec![];

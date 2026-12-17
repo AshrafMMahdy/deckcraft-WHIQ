@@ -309,7 +309,9 @@ fn sp_pr_ext(w: &mut W, s: &Shape) {
 
 /// Write the children of a shape tree.
 pub fn shapes(w: &mut W, x: &mut Exp, o: &mut Out, cx: &mut Ctx, list: &[Shape], depth: usize) {
-    if depth > 32 {
+    if depth > deckcraft_model::MAX_GROUP_DEPTH {
+        // (a deck holds no deeper groups: the reader and arrange.group keep to it; said should one ever be here)
+        deckcraft_geom::limits::left_out("pptx-write-depth", "groups nested deeper than 32 levels (not saved)", deckcraft_model::MAX_GROUP_DEPTH);
         return;
     }
     for s in list {
@@ -1105,7 +1107,7 @@ fn set_rel_ids(e: &mut crate::xml::El, ids: &std::collections::HashMap<String, S
 
 fn set_cnvpr_id(el: &mut crate::xml::El, id: u32) {
     fn rec(e: &mut crate::xml::El, id: u32, depth: usize) -> bool {
-        if depth > 8 {
+        if depth > crate::xml::MAX_DEPTH {
             return false;
         }
         if e.is("cNvPr") {

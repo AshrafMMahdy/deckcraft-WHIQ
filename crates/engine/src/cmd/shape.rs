@@ -1198,7 +1198,7 @@ fn set_locked(sh: &mut deckcraft_model::Shape, to: bool, depth: usize) {
         "noCrop",
     ];
     sh.locks.retain(|k| !LOCK.contains(&k.as_str()));
-    if depth > 64 {
+    if depth > deckcraft_model::MAX_GROUP_DEPTH {
         return;
     }
     if let Some(children) = sh.children_mut() {

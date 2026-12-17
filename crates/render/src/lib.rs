@@ -864,7 +864,7 @@ impl Renderer {
     }
 
     fn shape_at(&mut self, ctx: &mut dyn Canvas, f: &Frame, rctx: &Ctx, s: &Shape, parent: Affine, depth: usize) {
-        if depth > 32 || (s.hidden && !f.opts.show_hidden) || f.opts.skip.contains(&s.id) {
+        if depth > deckcraft_model::MAX_GROUP_DEPTH || (s.hidden && !f.opts.show_hidden) || f.opts.skip.contains(&s.id) {
             return;
         }
         // Footer placeholders on layouts/masters show only on slides that include them.

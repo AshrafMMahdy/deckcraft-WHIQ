@@ -1518,6 +1518,19 @@ impl SlideApp {
 
     /// Per-frame logic before layout: styles, control requests, screenshots, shortcuts.
     pub fn logic(&mut self, ctx: &egui::Context) {
+        // WHIQ (item 76): a bound the engine hit (a damaged file's guard, a value read at the nearest end) is said where the user is,
+        // added to the notice of the work that hit it (it reached only the agent's answer).
+        let hits = deckcraft_geom::limits::take();
+        if !hits.is_empty() {
+            let text = hits.join("\n");
+            match self.toast.as_mut() {
+                Some(t) => {
+                    t.text.push('\n');
+                    t.text.push_str(&text);
+                }
+                None => self.notify(text),
+            }
+        }
         let scale = self.ui.ui_scale.clamp(0.5, 3.0);
         if (ctx.zoom_factor() - scale).abs() > 1e-3 {
             ctx.set_zoom_factor(scale);

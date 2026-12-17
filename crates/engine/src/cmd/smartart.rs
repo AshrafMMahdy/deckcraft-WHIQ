@@ -19,8 +19,6 @@ use crate::{EngineError, Result, Session};
 
 /// Deepest outline level the Text Pane allows.
 pub const MAX_LEVEL: u8 = 8;
-/// Most top-level shapes a layout draws.
-const MAX_SHAPES: usize = 40;
 
 /// DeckCraft's layouts, with the names PowerPoint's gallery gives them.
 pub const LAYOUTS: [(&str, &str); 45] = [
@@ -385,8 +383,7 @@ fn groups(d: &Diagram) -> Vec<Vec<usize>> {
             _ => out.push(vec![i]),
         }
     }
-    out.truncate(MAX_SHAPES);
-    out
+    out // (item 76: every top-level node is drawn — past 40 the rest were left off the slide without a word)
 }
 
 /// Read text typed into the diagram's shapes back into its nodes.
@@ -1421,7 +1418,7 @@ fn layout_raw(d: &Diagram, area: Xfrm) -> Vec<Item> {
 fn org_chart(d: &Diagram, area: Xfrm) -> Vec<Item> {
     let half_circle = d.kind == "halfCircleOrgChart";
     let name_title = d.kind == "nameTitleOrgChart";
-    let nodes = &d.nodes[..d.nodes.len().min(MAX_SHAPES)];
+    let nodes = &d.nodes[..];
     if nodes.is_empty() {
         return vec![];
     }
@@ -1578,7 +1575,7 @@ fn org_chart(d: &Diagram, area: Xfrm) -> Vec<Item> {
 
 /// An organisation chart: one box per node, rows by level, each subtree as wide as its leaves.
 fn hierarchy(d: &Diagram, area: Xfrm, horizontal: bool) -> Vec<Item> {
-    let nodes = &d.nodes[..d.nodes.len().min(MAX_SHAPES)];
+    let nodes = &d.nodes[..];
     if nodes.is_empty() {
         return vec![];
     }

@@ -91,8 +91,7 @@ fn palette_items(session: &deckcraft_engine::Session, q: &str) -> Vec<(String, S
         .filter(|(id, label, _)| q.is_empty() || label.to_lowercase().contains(q) || id.to_lowercase().contains(q))
         .collect();
     items.sort_by_key(|(_, l, _)| !l.to_lowercase().starts_with(q));
-    items.truncate(60);
-    items
+    items // (item 76: every match, in the scrolling list — it was the first 60)
 }
 
 /// ⇧⌘P: search every command by name and run it.
@@ -134,6 +133,10 @@ pub fn palette(app: &mut SlideApp, ctx: &egui::Context) {
                 for (k, (id, label, sc)) in items.iter().enumerate() {
                     let r = ui.horizontal(|ui| {
                         let resp = ui.selectable_label(k == sel, label);
+                        // (item 76: the list holds every match, so the arrow keys' choice is scrolled into view)
+                        if k == sel && (down || up) {
+                            resp.scroll_to_me(None);
+                        }
                         if let Some(s) = sc {
                             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                 ui.label(egui::RichText::new(crate::ribbon::pretty_shortcut(s)).color(t.text_faint));

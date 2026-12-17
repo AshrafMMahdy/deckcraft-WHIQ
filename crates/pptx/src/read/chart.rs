@@ -35,30 +35,43 @@ pub(crate) fn rich_text(t: &El) -> Option<String> {
     tx.find("v").map(|v| v.text())
 }
 
-/// Most category/value/size slots one chart may decode across all its series and caches, so
-/// sparse `ptCount`/`idx` declarations can't expand far beyond the XML they came from.
-pub(crate) const MAX_CHART_POINTS: usize = 1_000_000;
+/// Bytes a decoded category, value or size slot holds (a `String` and its text, or an `Option<f64>`), for [`chart_slots`].
+const SLOT_BYTES: u64 = 64;
 
-/// Most slots one cache may hold.
-const MAX_CACHE_POINTS: usize = 100_000;
+/// Category/value/size slots one chart may decode across all its series and caches: its share of the memory budget, so sparse
+/// `ptCount`/`idx` declarations can't expand far beyond the XML they came from. (item 76, R2: it was a fixed 1,000,000 a chart and
+/// 100,000 a cache, cut without a word; now the memory budget bounds it and a cut is said.)
+pub(crate) fn chart_slots() -> usize {
+    usize::try_from(deckcraft_model::spill::memory_budget() / SLOT_BYTES).unwrap_or(usize::MAX)
+}
 
 /// String values from `c:cat`/`c:tx` (str or num refs, caches or literals). Every slot returned
-/// is taken from `budget`; once it runs out the values are cut short.
+/// is taken from `budget`; once it runs out the values are cut short, and said.
 fn strings(e: &El, budget: &mut usize) -> Vec<String> {
-    let cap = MAX_CACHE_POINTS.min(*budget);
+    let cap = *budget;
     let out = strings_capped(e, cap);
     *budget = budget.saturating_sub(out.len());
     out
 }
 
+fn chart_cut() {
+    deckcraft_geom::limits::hit("chart-slots", || {
+        "a chart's data declares more points than the memory budget holds (--max-memory-mb); the rest were left out".to_string()
+    });
+}
+
 fn strings_capped(e: &El, cap: usize) -> Vec<String> {
     let cache = e.find("strCache").or_else(|| e.find("numCache")).or_else(|| e.find("strLit")).or_else(|| e.find("numLit"));
     if let Some(c) = cache {
-        let n = (c.child("ptCount").and_then(|p| p.u32("val")).unwrap_or(0) as usize).min(cap);
-        let mut out = vec![String::new(); n];
-        for pt in c.children_named("pt").take(MAX_CACHE_POINTS) {
+        let declared = c.child("ptCount").and_then(|p| p.u32("val")).unwrap_or(0) as usize;
+        if declared > cap {
+            chart_cut();
+        }
+        let mut out = vec![String::new(); declared.min(cap)];
+        for pt in c.children_named("pt") {
             let i = pt.u32("idx").unwrap_or(0) as usize;
             if i >= cap {
+                chart_cut();
                 continue;
             }
             let v = pt.child("v").map(|v| v.text()).unwrap_or_default();
@@ -74,7 +87,11 @@ fn strings_capped(e: &El, cap: usize) -> Vec<String> {
     if let Some(ml) = e.find("multiLvlStrCache") {
         // Use the innermost level.
         if let Some(l) = ml.child("lvl") {
-            return l.children_named("pt").take(cap).map(|p| p.child("v").map(|v| v.text()).unwrap_or_default()).collect();
+            let all: Vec<&El> = l.children_named("pt").collect();
+            if all.len() > cap {
+                chart_cut();
+            }
+            return all.into_iter().take(cap).map(|p| p.child("v").map(|v| v.text()).unwrap_or_default()).collect();
         }
     }
     if cap > 0
@@ -103,7 +120,7 @@ pub fn read_chart_xml(bytes: &[u8]) -> Option<Chart> {
 }
 
 pub(crate) fn chart_from(root: &El) -> Option<Chart> {
-    chart_within(root, MAX_CHART_POINTS)
+    chart_within(root, chart_slots())
 }
 
 /// [`chart_from`] decoding at most `budget` data slots in all.
@@ -223,7 +240,7 @@ fn chart_within(root: &El, mut budget: usize) -> Option<Chart> {
         kinds.push(kind);
         let val_axis = group_val_axis(g);
         let secondary = val_axis.is_some() && val_axis != primary_val;
-        for s in g.children_named("ser").take(1000) {
+        for s in g.children_named("ser") { // (item 76: every series — it was the first 1,000)
             let mut ser = Series {
                 name: s.child("tx").map(|t| strings(t, &mut budget)).and_then(|v| v.into_iter().next()).unwrap_or_default(),
                 fill: simple_fill(s.child("spPr")),
@@ -244,7 +261,7 @@ fn chart_within(root: &El, mut budget: usize) -> Option<Chart> {
                 // The group asks for no labels and the series does not say otherwise.
                 ser.data_labels = Some(false);
             }
-            for t in s.children_named("trendline").take(16) {
+            for t in s.children_named("trendline") { // (item 76: every trendline — it was the first 16)
                 if let Some(t) = trendline(t) {
                     ser.trendlines.push(t);
                 }

@@ -114,6 +114,9 @@ fn claim_folder(base: &Path, pid: u32, waits: &[std::time::Duration]) -> Option<
         }
     }
     static SALT: AtomicU64 = AtomicU64::new(0);
+    // AGREED LIMIT (owner, 2026-11-28): 16 random spill folder names tried, then the process's own `pid-<pid>` folder — why: item 26 rule 5,
+    // "Timers, memory, and safety - agreed" (classified in item 76) — arbitrary by agreement (each name is random; a 17th would not fare
+    // better).
     for _ in 0..16 {
         let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos() as u64);
         let r = nanos ^ SALT.fetch_add(0x9E37_79B9_7F4A_7C15, Ordering::Relaxed).rotate_left(17);

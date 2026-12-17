@@ -95,7 +95,8 @@ pub fn shape_summary(ctx: Option<&Ctx>, sh: &Shape, depth: usize) -> Value {
             ShapeKind::Chart(c) => {
                 o.insert("chart".into(), json!({"type": c.kind.label(), "title": c.title, "categories": c.categories, "series": c.series.iter().map(|s| json!({"name": s.name, "values": s.values})).collect::<Vec<_>>()}));
             }
-            ShapeKind::Group { children, .. } if depth < 8 => {
+            // (item 76, fault 2: every level the deck holds — deeper than 8 showed no children)
+            ShapeKind::Group { children, .. } if depth < deckcraft_model::MAX_GROUP_DEPTH => {
                 o.insert("children".into(), Value::Array(children.iter().map(|c| shape_summary(None, c, depth + 1)).collect()));
             }
             // WHIQ: a picture's file (its name, type and size).

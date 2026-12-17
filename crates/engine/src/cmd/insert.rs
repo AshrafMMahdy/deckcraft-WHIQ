@@ -562,7 +562,7 @@ fn picture(s: &mut Session, p: &Value) -> Result<Value> {
 
 /// WHIQ: an album's pictures are held in memory with the deck, so what one album may add is a
 /// share of the memory budget (a quarter; one picture an eighth), never less than upstream's
-/// 64 MB and 32 MB; the item count follows (one item per 256 KB of that share, at least 48).
+/// 64 MB and 32 MB.
 fn album_max_total() -> usize {
     usize::try_from(deckcraft_model::spill::memory_budget() / 4).unwrap_or(usize::MAX).max(64 * 1024 * 1024)
 }
@@ -570,10 +570,6 @@ fn album_max_total() -> usize {
 fn album_max_bytes() -> usize {
     (album_max_total() / 2).max(32 * 1024 * 1024)
 }
-fn album_max_items() -> usize {
-    (album_max_total() / (256 * 1024)).max(48)
-}
-const ALBUM_MAX_TEXT: usize = 400;
 
 #[derive(Clone, Copy)]
 struct AlbumLayout {
@@ -818,15 +814,8 @@ fn album_items(p: &Value) -> Result<Vec<AlbumItem>> {
     if arr.is_empty() {
         return Err(bad("insert.photoAlbum", "add at least one picture or text box"));
     }
-    if arr.len() > album_max_items() {
-        return Err(bad(
-            "insert.photoAlbum",
-            format!(
-                "one call adds at most {} pictures or text boxes (this process's memory budget); insert the rest with another call",
-                album_max_items()
-            ),
-        ));
-    }
+    // (item 76: any number of pictures and text boxes — the pictures' bytes are what the memory budget bounds; a count of them was
+    // also refused, and a text box was refused past 400 characters)
     let mut items = Vec::with_capacity(arr.len());
     let mut total = 0usize;
     for item in arr {
@@ -841,9 +830,6 @@ fn album_items(p: &Value) -> Result<Vec<AlbumItem>> {
             let text = text.trim();
             if text.is_empty() {
                 return Err(bad("insert.photoAlbum", "a text box needs some text"));
-            }
-            if text.chars().count() > ALBUM_MAX_TEXT {
-                return Err(bad("insert.photoAlbum", "text is longer than 400 characters"));
             }
             items.push(AlbumItem::Text(text.to_string()));
             continue;
@@ -2527,11 +2513,6 @@ mod icon_and_picture_tests {
         assert!(s.execute("insert.photoAlbum", &json!({"pictures": [pic("a.png")], "captions": "yes"})).is_err());
         assert!(s.execute("insert.photoAlbum", &json!({"pictures": [{"name": "notes.txt", "data": base64_encode(b"hello")}]} )).is_err());
         assert!(s.execute("insert.photoAlbum", &json!({"pictures": [{"text": "  "}]})).is_err());
-        let mut many = Vec::new();
-        for i in 0..=album_max_items() {
-            many.push(json!({"text": format!("box {i}")}));
-        }
-        assert!(s.execute("insert.photoAlbum", &json!({"pictures": many})).is_err());
         assert_eq!(n_slides(&s), before);
         assert!(s.active().unwrap().history.undo.is_empty());
     }

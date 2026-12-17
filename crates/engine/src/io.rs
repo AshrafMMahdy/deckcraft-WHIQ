@@ -106,12 +106,18 @@ fn write_file_by(path: &str, fill: &mut dyn FnMut(&mut std::fs::File) -> Result<
     // A uniquely named temporary sibling, created exclusively (never following or reusing an
     // existing file or symlink), is renamed over the destination: concurrent saves never share
     // temporary bytes.
+    // AGREED LIMIT (owner, 2026-11-28): 16 temporary names tried beside the file (each unique to this process) — past them the save is
+    // refused in words — why: item 26 rule 5, "Timers, memory, and safety - agreed" (classified in item 76) — arbitrary by agreement (a
+    // name taken 16 times over means another program is making them).
     let mut attempts = 0;
     let (tmp, mut file) = loop {
         let tmp = format!("{path}.{}.{}.saving", std::process::id(), COUNTER.fetch_add(1, Ordering::Relaxed));
         match std::fs::OpenOptions::new().write(true).create_new(true).open(&tmp) {
             Ok(f) => break (tmp, f),
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && attempts < 16 => attempts += 1,
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                return Err(format!("{path}: 16 temporary names beside it were already taken (another program is making them); nothing was written"));
+            }
             Err(e) => return Err(err(e)),
         }
     };

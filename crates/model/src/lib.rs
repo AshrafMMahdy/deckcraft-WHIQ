@@ -9,6 +9,21 @@
 
 pub mod anim;
 
+/// Levels of nested groups a deck holds.
+// AGREED LIMIT (owner, 2026-11-28): 32 levels of nested groups — read from a file (deeper groups are left out and said), written, drawn,
+// previewed, listed by inspect, searched and edited; arrange.group refuses a 33rd level in words — why: item 26 rule 6, "Necessary limits
+// - agreed" (the preview's agreed 32; item 76 fault 2 made it the one number: reading, writing and drawing had 32, editing 64, inspect 8)
+// — necessary against hostile files (a deeper file is not a real deck; the walks recurse).
+pub const MAX_GROUP_DEPTH: usize = 32;
+
+/// How many levels of groups `s` is: 0 for a shape, 1 for a group of shapes.
+pub fn group_depth(s: &Shape) -> usize {
+    match &s.kind {
+        ShapeKind::Group { children, .. } => 1 + children.iter().map(group_depth).max().unwrap_or(0),
+        _ => 0,
+    }
+}
+
 /// The largest coordinate or size a deck keeps, in points (about 350 m).
 // AGREED LIMIT (owner, 2026-11-28): ±1,000,000 pt — a shape's position or point, and the largest number kept for a position or size
 // read from a .deckcraft file; an agent's value past it is refused in words — why: item 26 rule 6, "Necessary limits - agreed"
@@ -523,7 +538,7 @@ impl Shape {
 /// Walk shapes depth-first (groups included).
 pub fn walk<'a>(shapes: &'a [Shape], f: &mut dyn FnMut(&'a Shape, usize)) {
     fn rec<'a>(shapes: &'a [Shape], depth: usize, f: &mut dyn FnMut(&'a Shape, usize)) {
-        if depth > 64 {
+        if depth > MAX_GROUP_DEPTH {
             return;
         }
         for s in shapes {
@@ -536,7 +551,7 @@ pub fn walk<'a>(shapes: &'a [Shape], f: &mut dyn FnMut(&'a Shape, usize)) {
 
 pub fn find_shape(shapes: &[Shape], id: ShapeId) -> Option<&Shape> {
     fn rec(shapes: &[Shape], id: ShapeId, depth: usize) -> Option<&Shape> {
-        if depth > 64 {
+        if depth > MAX_GROUP_DEPTH {
             return None;
         }
         for s in shapes {
@@ -554,7 +569,7 @@ pub fn find_shape(shapes: &[Shape], id: ShapeId) -> Option<&Shape> {
 
 pub fn find_shape_mut(shapes: &mut [Shape], id: ShapeId) -> Option<&mut Shape> {
     fn rec(shapes: &mut [Shape], id: ShapeId, depth: usize) -> Option<&mut Shape> {
-        if depth > 64 {
+        if depth > MAX_GROUP_DEPTH {
             return None;
         }
         for s in shapes.iter_mut() {
@@ -575,7 +590,7 @@ pub fn find_shape_mut(shapes: &mut [Shape], id: ShapeId) -> Option<&mut Shape> {
 /// The list holding `id` among its siblings: the tree's top level, or a group's children.
 pub fn sibling_list_mut(shapes: &mut Vec<Shape>, id: ShapeId) -> Option<&mut Vec<Shape>> {
     fn rec(shapes: &mut Vec<Shape>, id: ShapeId, depth: usize) -> Option<&mut Vec<Shape>> {
-        if depth > 64 {
+        if depth > MAX_GROUP_DEPTH {
             return None;
         }
         if shapes.iter().any(|s| s.id == id) {
@@ -596,7 +611,7 @@ pub fn sibling_list_mut(shapes: &mut Vec<Shape>, id: ShapeId) -> Option<&mut Vec
 /// The group directly holding `id`: `Some(None)` for a top-level shape, `None` when absent.
 pub fn parent_of(shapes: &[Shape], id: ShapeId) -> Option<Option<ShapeId>> {
     fn rec(shapes: &[Shape], parent: Option<ShapeId>, id: ShapeId, depth: usize) -> Option<Option<ShapeId>> {
-        if depth > 64 {
+        if depth > MAX_GROUP_DEPTH {
             return None;
         }
         for s in shapes {

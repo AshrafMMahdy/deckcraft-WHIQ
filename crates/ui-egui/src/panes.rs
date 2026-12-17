@@ -1211,7 +1211,8 @@ fn revisions(app: &mut SlideApp, ui: &mut Ui) {
                     }
                 });
             });
-            for d in c["details"].as_array().into_iter().flatten().filter_map(Value::as_str).take(8) {
+            // (item 76: every difference — the first 8 were shown without a word)
+            for d in c["details"].as_array().into_iter().flatten().filter_map(Value::as_str) {
                 ui.label(egui::RichText::new(format!("• {d}")).size(11.5).color(t.text_dim));
             }
         });

@@ -9,8 +9,6 @@ use deckcraft_model::table::{Cell, Table};
 
 /// A line closer than this to an existing grid line reuses it rather than adding a sliver.
 const SNAP: f64 = 4.0;
-/// Cap on the grid so a runaway pencil can't build an enormous table.
-const MAX_GRID: usize = 200;
 
 #[derive(Clone, Debug)]
 struct Anchor {
@@ -115,9 +113,6 @@ fn split_rows(t: &mut Table, y: f64, x0: f64, x1: f64) -> bool {
     let b = match ys.iter().position(|e| (e - y).abs() <= SNAP) {
         Some(b) => b,
         None => {
-            if t.rows.len() >= MAX_GRID {
-                return false;
-            }
             let Some(k) = ys.windows(2).position(|w| w[0] < y && y < w[1]) else { return false };
             let top = ys[k];
             let (h0, h1) = (y - top, ys[k + 1] - y);
@@ -263,7 +258,7 @@ mod tests {
     }
 
     #[test]
-    fn grid_is_capped() {
+    fn every_line_drawn_adds_its_row() {
         let mut t = Table::new(1, 1, 300.0, 4000.0);
         let mut n = 0;
         for i in 1..400 {
@@ -271,6 +266,7 @@ mod tests {
                 n += 1;
             }
         }
-        assert!(t.rows.len() <= MAX_GRID && n > 100, "{} rows", t.rows.len());
+        // (item 76, fault 3: a table of 200 rows refused every further line as "doesn't divide any cell")
+        assert_eq!((n, t.rows.len()), (399, 400));
     }
 }

@@ -21,8 +21,8 @@ macro_rules! walkers {
         use deckcraft_model::theme::Theme;
         use deckcraft_model::{Background, EmbeddedFont, Layout, Master, MediaId, Shape, ShapeKind, Slide};
 
-        /// Deepest group nesting walked (the model's other walkers stop at 64 too).
-        const MAX_DEPTH: usize = 64;
+        /// Deepest group nesting walked: the deck's own ([`deckcraft_model::MAX_GROUP_DEPTH`]).
+        const MAX_DEPTH: usize = deckcraft_model::MAX_GROUP_DEPTH;
 
         pub type F<'a> = dyn FnMut(&$($m)? MediaId) + 'a;
 

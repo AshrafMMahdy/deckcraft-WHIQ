@@ -33,6 +33,8 @@ pub const LOG_FILE: &str = "deckcraft.log";
 /// The log directory inside the settings directory.
 pub const LOG_DIR: &str = "logs";
 /// How many previous logs are kept (`deckcraft.1.log` … `deckcraft.<KEEP>.log`).
+// AGREED LIMIT (owner, 2026-11-28): 2 previous log files kept, older ones deleted — why: item 26 rule 8 (the desktop app) and rule 5
+// (classified in item 76, with the log's 16 MB) — arbitrary by agreement (harmless).
 pub const KEEP: usize = 2;
 /// The log file stops growing past this size (a runaway warning can't fill the disk).
 // AGREED LIMIT (owner, 2026-11-28): a 16 MB log file, 512 records held before it opens — later records go to standard error, said in the log — why: item 26 rule 8 (the desktop app) and rule 5 — arbitrary by agreement (harmless).

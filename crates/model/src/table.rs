@@ -83,8 +83,10 @@ impl Default for Table {
 
 impl Table {
     pub fn new(rows: usize, cols: usize, width: f64, row_height: f64) -> Self {
-        let rows = rows.clamp(1, 1000);
-        let cols = cols.clamp(1, 1000);
+        // (item 76: at least one row and one column, a table's own shape; it was also cut to 1,000 — no caller asks for more:
+        // insert.table and a paste refuse past PowerPoint's 75)
+        let rows = rows.max(1);
+        let cols = cols.max(1);
         let cw = if cols > 0 { width / cols as f64 } else { width };
         Table {
             cols: vec![cw; cols],
@@ -300,13 +302,20 @@ impl Table {
         true
     }
     /// Make every row have exactly `cols.len()` cells (repair after loading).
+    /// A span past the grid (only a damaged file has one) ends at the grid's edge, said (item 76: the reader cut spans to 1,000
+    /// instead, which still left the grid).
     pub fn normalize(&mut self) {
         let n = self.cols.len();
-        for r in &mut self.rows {
+        let rows = self.rows.len();
+        for (ri, r) in self.rows.iter_mut().enumerate() {
             r.cells.resize_with(n, || Cell::new(""));
-            for c in &mut r.cells {
-                c.grid_span = c.grid_span.max(1);
-                c.row_span = c.row_span.max(1);
+            for (ci, c) in r.cells.iter_mut().enumerate() {
+                let (gs, rs) = (c.grid_span.max(1).min(u32::try_from(n - ci).unwrap_or(u32::MAX)), c.row_span.max(1).min(u32::try_from(rows - ri).unwrap_or(u32::MAX)));
+                if (gs, rs) != (c.grid_span.max(1), c.row_span.max(1)) {
+                    deckcraft_geom::limits::hit("table-span", || "a table cell merged past the table's edge was merged to the edge".to_string());
+                }
+                c.grid_span = gs;
+                c.row_span = rs;
             }
         }
     }

@@ -3584,7 +3584,7 @@ fn three_d_reset_and_flat_shapes_drop_the_xml() {
     // Keeps colours it doesn't model.
     let raw = "<a:scene3d><a:camera prst=\"orthographicFront\"/><a:lightRig rig=\"threePt\" dir=\"t\"/></a:scene3d><a:sp3d extrusionH=\"12700\"><a:extrusionClr><a:srgbClr val=\"FF0000\"/></a:extrusionClr></a:sp3d>";
     let mut s3 = cmd::three_d::Shape3d::parse(raw);
-    s3.apply(&json!({"depth": 3}));
+    s3.apply(&json!({"depth": 3})).unwrap();
     assert!(s3.to_xml().unwrap().contains("<a:extrusionClr><a:srgbClr val=\"FF0000\"/></a:extrusionClr>"));
 }
 
@@ -3606,7 +3606,7 @@ fn background_loads_are_adopted_through_a_command() {
     assert_eq!(r["slides"], 2, "{r}");
     assert_eq!(s.documents().len(), 1);
     assert_eq!(s.doc().unwrap().path.as_deref(), Some(path.as_str()));
-    let (id, params) = s.journal.last().cloned().unwrap();
+    let (id, params) = s.last_command.clone().unwrap();
     assert_eq!(id, "file.adopt");
     // The token was used up; replaying the entry reads the file again.
     let mut replay = Session::new();

@@ -182,7 +182,7 @@ fn browse_theme(s: &mut Session, p: &Value) -> Result<Value> {
 /// `theme` with every `media` id field rewritten through `map` (format-scheme picture fills).
 fn remap_media_ids(theme: &deckcraft_model::theme::Theme, map: &std::collections::HashMap<u32, u32>) -> Result<deckcraft_model::theme::Theme> {
     fn rec(v: &mut Value, map: &std::collections::HashMap<u32, u32>, depth: usize) {
-        if depth > 64 {
+        if depth > deckcraft_model::MAX_GROUP_DEPTH {
             return;
         }
         match v {

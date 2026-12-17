@@ -187,6 +187,9 @@ pub fn preview(doc: &Presentation, o: &PreviewOptions) -> Result<PreviewPage> {
     let mut warnings = vec![];
     // The page without cards, and the shared definitions so far, as JSON string bytes.
     let shell = json_len(&page(&o.name, total, start, end.saturating_sub(start), "", ""));
+    // AGREED LIMIT (owner, 2026-11-28): 512 bytes beside the page's shell, 160 beside each card (1,024 and 256 for the Markdown page) — the
+    // room a page keeps for what is added after it is measured, so it stops before the answer size and names `next_slide_start` — why:
+    // item 26 rule 2, "Answer Size - Agreed, unify it", and item 64.3's one way to page (classified in item 76) — arbitrary by agreement.
     let mut used = shell + 512;
     let mut rendered = 0usize;
     crate::task::phase("drawing slides", 0.0, 1.0);
@@ -383,7 +386,7 @@ fn cell(s: &str) -> String {
 
 fn shape_markdown(ctx: Option<&deckcraft_model::resolve::Ctx>, sh: &Shape, out: &mut String, depth: usize) {
     // AGREED LIMIT (owner, 2026-11-28): 32 levels of nested groups read for the preview — why: item 26 rule 6, "Necessary limits - agreed" — necessary against hostile files (a deeper file is not a real deck).
-    if depth > 32 || sh.ph_type().is_some_and(|k| matches!(k, PhType::Date | PhType::Footer | PhType::SlideNum | PhType::Header)) {
+    if depth > deckcraft_model::MAX_GROUP_DEPTH || sh.ph_type().is_some_and(|k| matches!(k, PhType::Date | PhType::Footer | PhType::SlideNum | PhType::Header)) {
         return;
     }
     match &sh.kind {
@@ -436,7 +439,7 @@ fn shape_markdown(ctx: Option<&deckcraft_model::resolve::Ctx>, sh: &Shape, out: 
                 out.push_str(&" --- |".repeat(c.series.len() + 1));
                 out.push('\n');
                 let num = |v: Option<f64>| v.filter(|v| v.is_finite()).map(|v| format!("{v}")).unwrap_or_default();
-                for k in 0..n.min(10_000) {
+                for k in 0..n { // (item 76: every row of the chart's data — it was the first 10,000, unsaid)
                     let label = if scatter {
                         num(c.series.first().and_then(|s| s.x_values.get(k).copied().flatten()))
                     } else {

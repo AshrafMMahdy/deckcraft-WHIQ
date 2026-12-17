@@ -7,8 +7,6 @@ use crate::xml::El;
 use deckcraft_model::chart::{Chart, ChartType, Series};
 use std::collections::HashMap;
 
-/// Points per level and levels per dimension we keep (guards against hostile parts).
-const MAX_POINTS: usize = 100_000;
 
 /// One `cx:data`: its categories (the innermost level) and named numeric dimensions.
 #[derive(Default)]
@@ -20,12 +18,20 @@ struct Data {
 }
 
 /// A level's points, by `idx`.
+/// (item 76, R2: a level's slots are held to the chart's share of the memory budget, as `c:chart`'s are, and a cut is said — it was
+/// 100,000 a level, cut without a word)
 fn points(lvl: &El) -> Vec<String> {
-    let n = lvl.u32("ptCount").unwrap_or(0).min(MAX_POINTS as u32) as usize;
-    let mut out = vec![String::new(); n];
-    for pt in lvl.children_named("pt").take(MAX_POINTS) {
+    let cap = super::chart::chart_slots();
+    let cut = || deckcraft_geom::limits::hit("chart-slots", || "a chart's data declares more points than the memory budget holds (--max-memory-mb); the rest were left out".to_string());
+    let declared = lvl.u32("ptCount").unwrap_or(0) as usize;
+    if declared > cap {
+        cut();
+    }
+    let mut out = vec![String::new(); declared.min(cap)];
+    for pt in lvl.children_named("pt") {
         let i = pt.u32("idx").unwrap_or(0) as usize;
-        if i >= MAX_POINTS {
+        if i >= cap {
+            cut();
             continue;
         }
         if i >= out.len() {
@@ -127,7 +133,7 @@ pub(crate) fn chartex_from(root: &El) -> Option<Chart> {
             c.bin_size = b.child("binSize").and_then(|n| n.attr("val")).and_then(|v| v.parse::<f64>().ok()).filter(|v| v.is_finite() && *v > 0.0);
         }
         if let Some(st) = s.child("layoutPr").and_then(|l| l.child("subtotals")) {
-            c.subtotals = st.children_named("idx").filter_map(|i| i.u32("val")).map(|i| i as usize).take(MAX_POINTS).collect();
+            c.subtotals = st.children_named("idx").filter_map(|i| i.u32("val")).map(|i| i as usize).collect();
         }
         let name = s.child("tx").and_then(|t| t.find("v")).map(|v| v.text()).unwrap_or_default();
         c.series.push(Series {

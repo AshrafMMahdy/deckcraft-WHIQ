@@ -378,16 +378,34 @@ impl Prefs {
     /// on disk, and a hand-edited or damaged one (a zero grid, a huge paste offset or undo
     /// limit) must not break editing or exhaust memory. Out-of-range numbers take their
     /// defaults or the nearest usable value.
+    // AGREED LIMIT (owner, 2026-11-28): the Options dialog's ranges — grid 0.5–1,000 pt, paste offset ±1,000 pt, AutoRecover every
+    // 0.1–1,440 minutes — a prefs file's value outside is read at the nearest end (or the default when it is not a number), said — why:
+    // item 26 rule 8 (the desktop app) (classified in item 76) — arbitrary by agreement (harmless); the author's name is kept whole (it
+    // was cut to 256 characters).
     pub fn sanitized(mut self) -> Prefs {
         let d = Prefs::default();
-        let within = |v: f64, lo: f64, hi: f64, default: f64| if v.is_finite() { v.clamp(lo, hi) } else { default };
-        self.grid_spacing =
-            if self.grid_spacing.is_finite() && self.grid_spacing > 0.0 { self.grid_spacing.clamp(0.5, 1000.0) } else { d.grid_spacing };
-        self.duplicate_offset = within(self.duplicate_offset, -1000.0, 1000.0, d.duplicate_offset);
-        self.undo_limit = self.undo_limit.min(MAX_UNDO_LIMIT);
-        self.recovery_minutes = within(self.recovery_minutes, 0.1, 24.0 * 60.0, d.recovery_minutes);
-        if self.author.chars().count() > 256 {
-            self.author = self.author.chars().take(256).collect();
+        let mut repaired: Vec<&str> = vec![];
+        let mut within = |v: f64, lo: f64, hi: f64, default: f64, name: &'static str| {
+            let to = if v.is_finite() { v.clamp(lo, hi) } else { default };
+            if to != v {
+                repaired.push(name);
+            }
+            to
+        };
+        self.grid_spacing = if self.grid_spacing > 0.0 {
+            within(self.grid_spacing, 0.5, 1000.0, d.grid_spacing, "grid spacing")
+        } else {
+            within(f64::NAN, 0.5, 1000.0, d.grid_spacing, "grid spacing")
+        };
+        self.duplicate_offset = within(self.duplicate_offset, -1000.0, 1000.0, d.duplicate_offset, "paste offset");
+        self.recovery_minutes = within(self.recovery_minutes, 0.1, 24.0 * 60.0, d.recovery_minutes, "AutoRecover minutes");
+        if self.undo_limit > MAX_UNDO_LIMIT {
+            repaired.push("undo levels");
+            self.undo_limit = MAX_UNDO_LIMIT;
+        }
+        if !repaired.is_empty() {
+            let list = repaired.join(", ");
+            deckcraft_geom::limits::hit("prefs-range", || format!("the settings file's {list} were outside the Options dialog's ranges and were set to the nearest allowed value"));
         }
         self
     }
@@ -458,7 +476,10 @@ pub struct Session {
     docs: Vec<DocState>,
     active: Option<usize>,
     pub prefs: Prefs,
-    pub journal: Vec<(String, Value)>,
+    /// The last journaled command and its params, and how many have run (item 76, fault 8: a journal of the last 10,000 commands,
+    /// its oldest 1,000 dropped at a time, had no reader but tests; these two are what the tests read, at no growing cost).
+    pub last_command: Option<(String, Value)>,
+    pub commands_run: u64,
     pub clipboard: Clipboard,
     pub ui_requests: Vec<UiRequest>,
     pub tool: tools::ToolState,
@@ -502,7 +523,8 @@ impl Session {
             docs: vec![],
             active: None,
             prefs: Prefs::default(),
-            journal: vec![],
+            last_command: None,
+            commands_run: 0,
             clipboard: Clipboard::default(),
             ui_requests: vec![],
             tool: tools::ToolState::default(),
@@ -524,6 +546,9 @@ impl Session {
     /// `file.adopt` with the returned token adds it as a document, through the command path like
     /// `file.open` (journaled, panic-guarded). Only the latest few wait; older ones are dropped.
     pub fn stage_loaded(&mut self, f: cmd::file::LoadedFile) -> u64 {
+        // AGREED LIMIT (owner, 2026-11-28): 4 presentations read in the background and not yet adopted are kept — an older one is let go,
+        // and file.adopt reads its file again when it comes — why: item 26 rule 5, "Timers, memory, and safety - agreed" (classified in
+        // item 76) — necessary because each holds a whole presentation in memory (nothing is lost: the file is read again).
         const KEEP: usize = 4;
         self.next_loaded = self.next_loaded.wrapping_add(1);
         if self.loaded.len() >= KEEP {
@@ -638,10 +663,8 @@ impl Session {
             push_undo(st, HistoryEntry { label: spec.label.to_string(), doc: old, selection: sel });
         }
         if spec.journal && outer {
-            self.journal.push((id.to_string(), params.clone()));
-            if self.journal.len() > 10_000 {
-                self.journal.drain(..1000);
-            }
+            self.last_command = Some((id.to_string(), params.clone()));
+            self.commands_run += 1;
         }
         Ok(r)
     }
@@ -730,7 +753,7 @@ pub const UNDO_BYTE_BUDGET: usize = 256 << 20;
 fn shape_cost(sh: &deckcraft_model::Shape, depth: usize) -> usize {
     let text: usize =
         sh.text.as_ref().map_or(0, |t| t.paragraphs.iter().map(|p| 96 + p.runs.iter().map(|r| 128 + r.text.len()).sum::<usize>()).sum());
-    let kids: usize = if depth < 64 { sh.children().iter().map(|c| shape_cost(c, depth + 1)).sum() } else { 0 };
+    let kids: usize = if depth < deckcraft_model::MAX_GROUP_DEPTH { sh.children().iter().map(|c| shape_cost(c, depth + 1)).sum() } else { 0 };
     768 + text + sh.raw_ext.as_ref().map_or(0, String::len) + kids
 }
 

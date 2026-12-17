@@ -105,7 +105,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Text Transform",
             ["Shape Format", "WordArt Styles"],
             None,
-            "{preset: a prstTxWarp name or none, adj?: [finite raw guide values, at most 8]} — none clears the transform; omitted adj uses the preset's defaults",
+            "{preset: a prstTxWarp name or none, adj?: [finite raw guide values, -2000000000 to 2000000000]} — none clears the transform; omitted adj uses the preset's defaults",
             has_text_or_shapes,
             text_warp
         ),
@@ -649,9 +649,7 @@ fn text_warp(s: &mut Session, p: &Value) -> Result<Value> {
     let adj = match p.get("adj") {
         None => Vec::new(),
         Some(Value::Array(arr)) => {
-            if arr.len() > 8 {
-                return Err(bad("format.textWarp", "at most 8 adjust values"));
-            }
+            // (item 76: as many as are sent — they were refused past 8; a preset reads the ones it has)
             let mut v = Vec::with_capacity(arr.len());
             for a in arr {
                 let Some(n) = a.as_f64().filter(|n| n.is_finite()) else {
@@ -1219,9 +1217,7 @@ fn state(s: &mut Session, _p: &Value) -> Result<Value> {
 /// Add a font from its bytes for this session (it then shows in the font menu and draws).
 fn font_add(_s: &mut Session, p: &Value) -> Result<Value> {
     let data = str_param(p, "data").and_then(base64_decode).ok_or_else(|| bad("font.add", "missing or invalid base64 `data`"))?;
-    if data.len() > 64 << 20 {
-        return Err(bad("font.add", "font file larger than 64 MB"));
-    }
+    // (item 76: a font of any size — it was refused past 64 MB; its bytes are already in memory once sent)
     let faces = deckcraft_fonts::FontDb::global().add_font(data);
     if faces == 0 {
         return Err(bad("font.add", "not a font DeckCraft can read (or already added)"));

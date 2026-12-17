@@ -40,14 +40,23 @@ struct Cache {
     anims: HashMap<(usize, u64), (Arc<Vec<u8>>, Option<Arc<Anim>>)>,
 }
 
-/// Longest side, total decoded size and frame count kept for one animated GIF; the largest canvas
-/// decoded at all; and the decoded size of all cached GIFs together. Hostile GIFs (millions of
-/// tiny frames, a huge canvas) stop at these instead of exhausting memory.
+/// Longest side an animated GIF's frames are played at (a larger one is played smaller; its still picture is drawn whole).
+// AGREED LIMIT (owner, 2026-11-28): 1,024 px a side of an animated GIF's played frames — why: item 26 rule 8 (the desktop app) and rule 5
+// (classified in item 76) — arbitrary by agreement (a frame is held decoded for every step of the loop).
 const GIF_SIDE: u32 = 1024;
-const GIF_BUDGET: usize = 64 << 20;
-const GIF_MAX_FRAMES: usize = 1000;
-const GIF_MAX_CANVAS: u64 = 4096 * 4096;
-const GIF_CACHE_BUDGET: usize = 192 << 20;
+
+/// (item 76, R2: the decoded frames of one animated GIF may take an eighth of the memory budget, and all those held together a quarter —
+/// they were fixed 64 MB and 192 MB, with 1,000 frames, a 4,096² canvas and 64 GIFs as counts; past its share a GIF plays as its still
+/// picture and that is said — it played only its first frames, without a word.)
+fn gif_budget() -> usize {
+    usize::try_from(deckcraft_model::spill::memory_budget() / 8).unwrap_or(usize::MAX)
+}
+fn gif_cache_budget() -> usize {
+    usize::try_from(deckcraft_model::spill::memory_budget() / 4).unwrap_or(usize::MAX)
+}
+fn gif_still(why: String) {
+    deckcraft_geom::limits::hit("gif-still", || format!("an animated GIF plays as a still picture: {why}"));
+}
 
 /// The frames of an animated GIF and when each one ends, in seconds from the start of a loop.
 struct Anim {
@@ -408,7 +417,12 @@ fn decode_anim(bytes: &[u8], adj: &PictureAdjust) -> Option<Anim> {
     let mut dec = image::codecs::gif::GifDecoder::new(std::io::Cursor::new(bytes)).ok()?;
     dec.set_limits(image::Limits::default()).ok()?;
     let (w, h) = dec.dimensions();
-    if w == 0 || h == 0 || (w as u64) * (h as u64) > GIF_MAX_CANVAS {
+    let budget = gif_budget();
+    if w == 0 || h == 0 {
+        return None;
+    }
+    if (w as u64) * (h as u64) * 4 > budget as u64 {
+        gif_still(format!("its {w}×{h} canvas passes its share of the memory budget ({} MB)", budget >> 20));
         return None;
     }
     let k = (GIF_SIDE as f64 / w.max(h) as f64).min(1.0);
@@ -417,9 +431,9 @@ fn decode_anim(bytes: &[u8], adj: &PictureAdjust) -> Option<Anim> {
     let (mut frames, mut ends, mut t) = (Vec::new(), Vec::new(), 0.0);
     for f in dec.into_frames() {
         let Ok(f) = f else { break };
-        if frames.len() >= GIF_MAX_FRAMES || (frames.len() + 1) * size > GIF_BUDGET {
-            log::info!("animated GIF: keeping its first {} frames", frames.len());
-            break;
+        if (frames.len() + 1) * size > budget {
+            gif_still(format!("its frames pass its share of the memory budget ({} MB) after {}", budget >> 20, frames.len()));
+            return None;
         }
         let (n, d) = f.delay().numer_denom_ms();
         let ms = if d == 0 { 0.0 } else { n as f64 / d as f64 };
@@ -448,7 +462,7 @@ fn anim(bytes: &Arc<Vec<u8>>, adj: &PictureAdjust) -> Option<Arc<Anim>> {
     let a = decode_anim(bytes, adj).map(Arc::new);
     with(|c| {
         let held: usize = c.anims.values().filter_map(|e| e.1.as_ref()).map(|a| a.bytes()).sum();
-        if held + a.as_ref().map_or(0, |a| a.bytes()) > GIF_CACHE_BUDGET || c.anims.len() >= 64 {
+        if held + a.as_ref().map_or(0, |a| a.bytes()) > gif_cache_budget() {
             c.anims.clear();
         }
         c.anims.insert(key, (bytes.clone(), a.clone()));
@@ -670,16 +684,17 @@ mod tests {
     }
 
     #[test]
-    fn a_gif_of_many_tiny_frames_keeps_only_the_frame_cap() {
+    fn a_gif_of_many_tiny_frames_plays_every_frame() {
+        // (item 76: every frame within the memory budget — the first 1,000 were kept and the rest dropped without a word)
         use image::{Delay, Frame, Rgba, RgbaImage};
-        let frames = (0..GIF_MAX_FRAMES + 200).map(|i| {
+        let frames = (0..1200).map(|i| {
             let c = if i % 2 == 0 { [255, 0, 0, 255] } else { [0, 0, 255, 255] };
             Frame::from_parts(RgbaImage::from_pixel(1, 1, Rgba(c)), 0, 0, Delay::from_numer_denom_ms(20, 1))
         });
         let mut out = Vec::new();
         image::codecs::gif::GifEncoder::new(&mut out).encode_frames(frames).expect("gif");
         let a = decode_anim(&out, &PictureAdjust::default()).expect("animated");
-        assert_eq!(a.frames.len(), GIF_MAX_FRAMES);
-        assert_eq!(a.ends.len(), GIF_MAX_FRAMES);
+        assert_eq!(a.frames.len(), 1200);
+        assert_eq!(a.ends.len(), 1200);
     }
 }

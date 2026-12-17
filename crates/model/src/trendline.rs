@@ -33,7 +33,7 @@ impl Trendline {
     /// points than it was given, or the normal equations have no solution.
     pub fn fit(&self, xs: &[f64], ys: &[f64]) -> Option<TrendFit> {
         let mut pairs: Vec<(f64, f64)> =
-            xs.iter().zip(ys).map(|(x, y)| (*x, *y)).filter(|(x, y)| x.is_finite() && y.is_finite()).take(10_000).collect();
+            xs.iter().zip(ys).map(|(x, y)| (*x, *y)).filter(|(x, y)| x.is_finite() && y.is_finite()).collect(); // (item 76: every point; it was 10,000)
         if pairs.len() < 2 {
             return None;
         }
@@ -187,7 +187,7 @@ impl TrendFit {
             return Vec::new();
         }
         if let Model::Moving(pts) = &self.model {
-            return pts.iter().copied().filter(|(x, y)| x.is_finite() && y.is_finite()).take(10_000).collect();
+            return pts.iter().copied().filter(|(x, y)| x.is_finite() && y.is_finite()).collect();
         }
         if matches!(self.kind, TrendlineType::Linear) {
             return [x0, x1].into_iter().filter_map(|x| self.y(x).map(|y| (x, y))).collect();
@@ -234,7 +234,7 @@ impl Series {
     /// them so a forecast is not clipped off the plot. A value many times the series' own range
     /// is left out, so a wild polynomial cannot flatten the chart.
     pub fn trendline_ys(&self, scatter: bool) -> Vec<f64> {
-        let n = self.values.len().min(10_000);
+        let n = self.values.len();
         let mut xs = Vec::new();
         let mut ys = Vec::new();
         for i in 0..n {
@@ -255,7 +255,7 @@ impl Series {
         let span = (data_hi - data_lo).abs().max(1.0);
         let mid = (data_lo + data_hi) / 2.0;
         let mut out = Vec::new();
-        for t in self.trendlines.iter().take(8) {
+        for t in &self.trendlines {
             let Some(fit) = t.fit(&xs, &ys) else { continue };
             let (x0, x1) = fit.span(t.forward, t.backward);
             for (_, y) in fit.samples(x0, x1) {

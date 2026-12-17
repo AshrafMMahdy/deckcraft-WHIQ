@@ -309,6 +309,9 @@ impl Dictionary {
             return false;
         }
         let min = self.compound_min.max(1);
+        // AGREED LIMIT (owner, 2026-11-28): 8 parts of a compound word checked when the dictionary sets no COMPOUNDWORDMAX — a word of more
+        // parts is not a compound (it is marked as misspelt, as Hunspell does past its own limit) — why: item 26 rule 5 (classified in
+        // item 76) — necessary against runaway work (each part tries every split of the rest).
         if index >= 8 || (self.compound_max > 0 && index + 1 >= self.compound_max) || w.len() < 2 * min {
             return false;
         }
@@ -548,7 +551,10 @@ pub fn find_in(dirs: &[PathBuf], lang: &str) -> Option<(PathBuf, PathBuf)> {
 }
 
 /// Longest word `Dictionary::suggest` generates corrections for.
-const MAX_SUGGEST_CHARS: usize = 64;
+// AGREED LIMIT (owner, 2026-11-28): 64 characters — a longer "word" (a URL, a code) gets no suggestions, and review.spelling says so —
+// why: item 26 rule 5, "Timers, memory, and safety - agreed" (classified in item 76) — necessary against runaway work (the edits tried
+// grow with the square of the length).
+pub const MAX_SUGGEST_CHARS: usize = 64;
 
 type Cache = Mutex<HashMap<String, Option<Arc<Dictionary>>>>;
 

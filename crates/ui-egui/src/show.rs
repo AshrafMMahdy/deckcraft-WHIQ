@@ -1438,8 +1438,12 @@ impl Show {
 }
 
 const GOTO_HOLD: f64 = 3.0;
-const GOTO_DIGITS: usize = 4;
+// (item 76: as many digits as a slide number can have — it was 4, so a deck past 9,999 slides could not be reached by number; 19 is the
+// most a 64-bit count has, the machine's own)
+const GOTO_DIGITS: usize = 19;
 const ZOOM_SCALE: f32 = 2.0;
+// AGREED LIMIT (owner, 2026-11-28): 48 slides in the slide show's "All slides" grid, the screen saying "First 48 slides" — why: item 26
+// rule 3, a screen's list (classified in item 76) — arbitrary by agreement (every slide stays reachable by number or the arrows).
 const GRID_CAP: usize = 48;
 const TOOL_BAR_W: f32 = 520.0;
 const NOTES_DEFAULT: f32 = 18.0;
@@ -2222,7 +2226,7 @@ mod tests {
         show.push_slide_number('9', 0.0);
         assert!(show.clear_goto());
         assert!(!show.clear_goto());
-        for _ in 0..6 {
+        for _ in 0..25 {
             show.push_slide_number('9', 1.0);
         }
         assert_eq!(show.goto.len(), GOTO_DIGITS);

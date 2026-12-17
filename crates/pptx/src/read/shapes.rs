@@ -15,8 +15,7 @@ use crate::xml::{El, Node};
 
 /// File shape ids at or above this are reassigned.
 pub const MAX_KEPT_ID: u32 = 1 << 30;
-const MAX_TREE_DEPTH: usize = 32;
-const MAX_SHAPES: usize = 20_000;
+const MAX_TREE_DEPTH: usize = deckcraft_model::MAX_GROUP_DEPTH;
 
 /// Shape id bookkeeping for one part.
 #[derive(Default)]
@@ -56,14 +55,11 @@ impl IdCtx {
 pub fn sp_tree(imp: &mut Imp, part: &Part, ctx: &mut IdCtx, tree: &El, depth: usize) -> Vec<Shape> {
     let mut out = vec![];
     if depth > MAX_TREE_DEPTH {
-        log::warn!("pptx: group nesting too deep in {}", part.name);
+        deckcraft_geom::limits::left_out("pptx-group-depth", "groups nested deeper than 32 levels in a slide (left out)", MAX_TREE_DEPTH);
         return out;
     }
+    // (item 76: every shape of the slide — past 20,000 the rest were left out, said only in the log)
     for e in tree.elements() {
-        if ctx.count >= MAX_SHAPES {
-            log::warn!("pptx: too many shapes in {}", part.name);
-            break;
-        }
         let s = match e.local() {
             "sp" => Some(sp(imp, part, ctx, e)),
             "pic" => Some(pic(imp, part, ctx, e)),
@@ -98,9 +94,7 @@ pub fn controls(imp: &mut Imp, part: &Part, ctx: &mut IdCtx, controls: &El) -> (
         let mut bare = c.clone();
         bare.children.retain(|n| !matches!(n, Node::El(e) if e.is("pic")));
         let mut shape = None;
-        if let Some(p) = c.child("pic")
-            && ctx.count < MAX_SHAPES
-        {
+        if let Some(p) = c.child("pic") {
             ctx.count += 1;
             let s = pic(imp, part, ctx, p);
             shape = Some(s.id);
@@ -729,9 +723,6 @@ fn text_on_rect(imp: &mut Imp, ctx: &mut IdCtx, s: &mut Shape, t: Xfrm) -> Optio
             return None;
         }
     }
-    if ctx.count >= MAX_SHAPES {
-        return None;
-    }
     ctx.count += 1;
     let text = s.text.take();
     // No fill, outline or effects; the style keeps only the text colour and font.
@@ -833,11 +824,12 @@ fn table(imp: &mut Imp, part: &Part, tbl: &El) -> Table {
     }
     t.cols = tbl
         .child("tblGrid")
-        .map(|g| g.children_named("gridCol").take(1000).map(|c| dml::pt(c, "w").unwrap_or(72.0).clamp(0.0, 20_000.0)).collect())
+        .map(|g| g.children_named("gridCol").map(|c| table_len(dml::pt(c, "w").unwrap_or(72.0))).collect())
         .unwrap_or_default();
-    for tr in tbl.children_named("tr").take(1000) {
-        let mut row = Row { height: dml::pt(tr, "h").unwrap_or(0.0).clamp(0.0, 20_000.0), cells: vec![] };
-        for tc in tr.children_named("tc").take(1000) {
+    // (item 76: every row, column and cell of the file — they were the first 1,000 each)
+    for tr in tbl.children_named("tr") {
+        let mut row = Row { height: table_len(dml::pt(tr, "h").unwrap_or(0.0)), cells: vec![] };
+        for tc in tr.children_named("tc") {
             row.cells.push(cell(imp, part, tc));
         }
         t.rows.push(row);
@@ -850,10 +842,21 @@ fn table(imp: &mut Imp, part: &Part, tbl: &El) -> Table {
     t
 }
 
+/// A column's width or a row's height from the file, within 0 to [`deckcraft_model::MAX_COORD_PT`] (a damaged file's other value is
+/// read at the nearest end, said; item 76: it was cut to 20,000 pt without a word).
+fn table_len(v: f64) -> f64 {
+    let m = deckcraft_model::MAX_COORD_PT;
+    if v.is_finite() && (0.0..=m).contains(&v) {
+        return v;
+    }
+    deckcraft_geom::limits::hit("pptx-table-size", || format!("a table row or column of {v} pt in the file was read as {} pt", if v.is_finite() { v.clamp(0.0, m) } else { 0.0 }));
+    if v.is_finite() { v.clamp(0.0, m) } else { 0.0 }
+}
+
 fn cell(imp: &mut Imp, part: &Part, tc: &El) -> Cell {
     let mut c = Cell {
-        grid_span: tc.u32("gridSpan").unwrap_or(1).clamp(1, 1000),
-        row_span: tc.u32("rowSpan").unwrap_or(1).clamp(1, 1000),
+        grid_span: tc.u32("gridSpan").unwrap_or(1).max(1),
+        row_span: tc.u32("rowSpan").unwrap_or(1).max(1),
         h_merge: tc.bool("hMerge").unwrap_or(false),
         v_merge: tc.bool("vMerge").unwrap_or(false),
         ..Default::default()

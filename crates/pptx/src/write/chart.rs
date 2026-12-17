@@ -221,7 +221,7 @@ fn series(w: &mut W, c: &Chart, s: &Series, i: usize, kind: ChartType, g: Group)
     }
     // After labels, before the category and value caches (ECMA-376 series content order).
     if matches!(g, Group::Bar | Group::Line | Group::Area | Group::Scatter) {
-        for t in s.trendlines.iter().take(16) {
+        for t in &s.trendlines {
             trendline(w, t);
         }
     }

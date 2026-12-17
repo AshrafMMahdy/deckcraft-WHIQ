@@ -192,7 +192,7 @@ pub(crate) fn reid(cmd: &str, doc: &mut deckcraft_model::Presentation, shapes: &
         map: &mut HashMap<ShapeId, ShapeId>,
         depth: usize,
     ) -> Result<()> {
-        if depth > 64 {
+        if depth > deckcraft_model::MAX_GROUP_DEPTH {
             return Ok(());
         }
         for s in shapes {
@@ -238,7 +238,7 @@ pub(crate) fn remap_animations(anims: &mut Vec<deckcraft_model::Animation>, map:
 /// Visit every shape mutably, depth-first (groups included, depth-bounded like `walk`).
 fn walk_mut(shapes: &mut [Shape], f: &mut dyn FnMut(&mut Shape)) {
     fn rec(shapes: &mut [Shape], f: &mut dyn FnMut(&mut Shape), depth: usize) {
-        if depth > 64 {
+        if depth > deckcraft_model::MAX_GROUP_DEPTH {
             return;
         }
         for s in shapes {
@@ -630,6 +630,8 @@ fn paste_special(s: &mut Session, p: &Value) -> Result<Value> {
 /// shapes keep their look under another theme.
 pub(crate) fn bake_theme(shapes: &mut [Shape], scheme: &deckcraft_color::ColorScheme, fonts: &deckcraft_model::theme::FontScheme) {
     fn rec(v: &mut Value, scheme: &deckcraft_color::ColorScheme, fonts: &deckcraft_model::theme::FontScheme, depth: usize) {
+        // (the JSON of shapes nested 32 groups deep, a deck's most, is far shallower: this guards the recursion only — the XML reader's
+        // own 256, item 76)
         if depth > 256 {
             return;
         }
@@ -777,7 +779,7 @@ pub(crate) fn remove_shapes(shapes: &mut Vec<Shape>, ids: &[ShapeId]) -> usize {
     let before = count(shapes);
     fn rec(v: &mut Vec<Shape>, ids: &[ShapeId], depth: usize) {
         v.retain(|s| !ids.contains(&s.id));
-        if depth > 64 {
+        if depth > deckcraft_model::MAX_GROUP_DEPTH {
             return;
         }
         for s in v.iter_mut() {

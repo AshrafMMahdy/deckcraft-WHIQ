@@ -43,7 +43,7 @@ fn shape_ids(shapes: &[deckcraft_model::Shape]) -> Vec<ShapeId> {
 
 /// Point connector ends at the renumbered shapes.
 fn remap_connectors(shapes: &mut [deckcraft_model::Shape], map: &HashMap<ShapeId, ShapeId>, depth: usize) {
-    if depth > 64 {
+    if depth > deckcraft_model::MAX_GROUP_DEPTH {
         return;
     }
     for sh in shapes {

@@ -35,8 +35,10 @@ pub fn specs() -> Vec<CommandSpec> {
     )]
 }
 
-/// Largest side processed; bigger pictures are scaled down first.
-const MAX_SIDE: u32 = 3000;
+/// Bytes an effect holds a pixel: the decoded picture and its RGBA copy (4 + 4), a grey copy (1), the result (4) and the effect's
+/// working planes (8 at most). A picture whose bytes pass the memory budget is refused in words (item 76, R2: pictures over 3,000 px a
+/// side were made smaller first and stayed smaller, without a word).
+const BYTES_A_PIXEL: u64 = 24;
 
 fn luma(p: &Rgba<u8>) -> f32 {
     0.299 * p[0] as f32 + 0.587 * p[1] as f32 + 0.114 * p[2] as f32
@@ -129,8 +131,21 @@ pub fn apply(effect: &str, img: &RgbaImage) -> Option<RgbaImage> {
 
 /// Decodes `data`, applies `effect` and encodes a PNG.
 fn process(effect: &str, data: &[u8]) -> Result<Vec<u8>> {
+    if let Ok(Ok((w, h))) = image::ImageReader::new(std::io::Cursor::new(data)).with_guessed_format().map(|r| r.into_dimensions()) {
+        let need = u64::from(w).saturating_mul(u64::from(h)).saturating_mul(BYTES_A_PIXEL);
+        let budget = deckcraft_model::spill::memory_budget();
+        if need > budget {
+            return Err(bad(
+                "picture.artisticEffect",
+                format!(
+                    "a {w}×{h} picture needs {} MB for the effect, past the memory budget of {} MB (--max-memory-mb); compress the picture first (picture.compress), or give the engine more memory",
+                    need >> 20,
+                    budget >> 20
+                ),
+            ));
+        }
+    }
     let img = image::load_from_memory(data).map_err(|_| bad("picture.artisticEffect", "this picture's format can't be processed"))?;
-    let img = if img.width().max(img.height()) > MAX_SIDE { img.thumbnail(MAX_SIDE, MAX_SIDE) } else { img };
     let out = apply(effect, &img.to_rgba8()).ok_or_else(|| bad("picture.artisticEffect", "unknown effect"))?;
     let mut png = Vec::new();
     image::DynamicImage::ImageRgba8(out)

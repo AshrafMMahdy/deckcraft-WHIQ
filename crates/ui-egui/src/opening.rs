@@ -150,7 +150,7 @@ mod tests {
         assert_eq!(app.session.active().unwrap().doc.slides.len(), 3);
         assert_eq!(app.ui.recent.first(), Some(&path));
         // It went in through the command path (journaled like file.open).
-        assert_eq!(app.session.journal.last().map(|(id, _)| id.as_str()), Some("file.adopt"));
+        assert_eq!(app.session.last_command.as_ref().map(|(id, _)| id.as_str()), Some("file.adopt"));
         std::fs::remove_file(&path).ok();
     }
 

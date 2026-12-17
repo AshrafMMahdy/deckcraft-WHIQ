@@ -50,8 +50,6 @@ pub struct Change {
     pub details: Vec<String>,
 }
 
-const MAX_DETAILS: usize = 50;
-
 /// Slide pairs (open index, revised index).
 fn pairs(cur: &Presentation, rev: &Presentation, by_position: bool) -> Vec<(usize, usize)> {
     if by_position {
@@ -98,7 +96,7 @@ fn slide_title(s: &Slide) -> String {
         .map(|b| b.text())
         .unwrap_or_default();
     let t = t.trim();
-    if t.is_empty() { "Untitled slide".into() } else { t.chars().take(60).collect() }
+    if t.is_empty() { "Untitled slide".into() } else { t.to_string() } // (item 76: the whole title — it was cut to 60 characters)
 }
 
 fn shape_label(s: &Shape) -> String {
@@ -214,8 +212,7 @@ fn slide_details(cp: &Presentation, a: &Slide, rp: &Presentation, b: &Slide) -> 
     if a.hidden != b.hidden {
         out.push(if b.hidden { "hidden" } else { "shown" }.into());
     }
-    out.truncate(MAX_DETAILS);
-    out
+    out // (item 76: every difference — the first 50 were kept without a word; the answer rule and its file carry a long list)
 }
 
 fn max_shape_id(shapes: &[Shape], m: &mut u32) {
@@ -259,7 +256,7 @@ pub fn adopt(doc: &mut Presentation, rev: &Presentation, slide: &Slide, replacin
         media: &HashMap<MediaId, MediaId>,
         depth: usize,
     ) -> crate::Result<()> {
-        if depth > 64 {
+        if depth > deckcraft_model::MAX_GROUP_DEPTH {
             return Ok(());
         }
         for s in shapes {

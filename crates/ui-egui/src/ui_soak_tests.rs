@@ -1,6 +1,6 @@
 //! UI soak: the whole window driven by seeded random input (clicks, drags, keys with and without
 //! Ctrl/Shift, typing, scrolling) over the sample deck, with invariants every few actions: no
-//! panic, every document valid, undo/journal/texture caches bounded, and frame time bounded.
+//! panic, every document valid, undo and texture caches bounded, and frame time bounded.
 //!
 //! `DECKCRAFT_UI_SOAK_STEPS=5000 cargo test -p deckcraft-ui-egui ui_soak_long -- --ignored`
 //! runs a long one; `DECKCRAFT_UI_SOAK_SEED` picks the seed.
@@ -19,7 +19,6 @@ const H: f32 = 900.0;
 /// Bounds that a long session must stay under.
 const MAX_TEXTURES: usize = 1_500;
 const MAX_THUMBS: usize = 600;
-const MAX_JOURNAL: usize = 10_000;
 /// Mean wall time per frame, generous for slow CI machines (the test profile is optimized).
 const MAX_MEAN_FRAME: Duration = Duration::from_millis(250);
 
@@ -149,7 +148,6 @@ fn check(h: &Harness<'_, SlideApp>, seed: u64, step: usize, log: &VecDeque<Strin
         assert!(d.history.undo.len() <= d.history.limit.max(1), "undo over limit; {}", ctx());
         assert!(d.selection.slide < d.doc.slides.len().max(1), "selection slide out of range; {}", ctx());
     }
-    assert!(app.session.journal.len() <= MAX_JOURNAL, "journal {}; {}", app.session.journal.len(), ctx());
     assert!(app.textures.thumb_count() <= MAX_THUMBS, "thumbnails {}; {}", app.textures.thumb_count(), ctx());
     assert_eq!(app.session.panics_caught, 0, "a command panicked (rolled back by the guard); {}", ctx());
     assert_eq!(deckcraft_render::panics_caught(), 0, "a render panic was caught and drawn blank; {}", ctx());
@@ -180,7 +178,7 @@ fn soak(seed: u64, steps: usize) {
         }
     }
     check(&h, seed, steps, &log);
-    let edits = h.state().session.journal.len();
+    let edits = h.state().session.commands_run as usize;
     // Random input must reach the editor, not bounce off one modal.
     assert!(edits * 20 >= steps, "only {edits} commands ran in {steps} actions; seed {seed}");
     let mean = t0.elapsed() / frames.max(1) as u32;

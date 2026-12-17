@@ -42,7 +42,7 @@ struct Loc {
 /// Visit every text body on a slide: shapes depth-first (groups, table cells), then the notes.
 fn bodies(slide: &mut Slide, f: &mut dyn FnMut(Loc, &mut TextBody)) {
     fn rec(shapes: &mut [Shape], depth: usize, f: &mut dyn FnMut(Loc, &mut TextBody)) {
-        if depth > 64 {
+        if depth > deckcraft_model::MAX_GROUP_DEPTH {
             return;
         }
         for sh in shapes {

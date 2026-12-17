@@ -90,6 +90,9 @@ fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
 pub const MAX_REOPEN: usize = 32;
 /// Largest entry read back.
 const MAX_ENTRY_BYTES: u64 = 2 << 30;
+// AGREED LIMIT (owner, 2026-11-28): 64 KB of an AutoRecover entry's metadata (a file DeckCraft writes, a few hundred bytes) — a larger one
+// is a damaged entry and is not reopened — why: item 26 rule 8 (the desktop app) and rule 5 (classified in item 76) — arbitrary by
+// agreement (harmless).
 const MAX_META_BYTES: u64 = 64 << 10;
 
 /// `p` as bytes when it's a regular file no bigger than `max`: reading a FIFO left where an

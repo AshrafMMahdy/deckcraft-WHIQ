@@ -31,7 +31,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "AutoCorrect Options",
             ["Tools"],
             None,
-            "{on?, twoInitials?, sentenceCaps?, days?, capsLock?, fractions?: bool, add?: [from, to], remove?: from} → the options and the replacement list",
+            "{on?, twoInitials?, sentenceCaps?, days?, capsLock?, fractions?: bool, add?: [from: one word, to: up to 255 characters], remove?: from} → the options and the replacement list",
             always,
             autocorrect_options
         ),
@@ -693,14 +693,13 @@ fn autocorrect_options(s: &mut Session, p: &Value) -> Result<Value> {
             return Err(bad("text.autocorrect", "`add` is [from, to]"));
         };
         let from = from.trim();
-        if from.is_empty() || from.chars().any(char::is_whitespace) || from.chars().count() > 64 || to.chars().count() > 255 {
-            return Err(bad("text.autocorrect", "`from` is one word (up to 64 characters), `to` up to 255"));
+        // (item 76: `from` any length and the list any size — they were 64 characters and 2,000 entries; `to` keeps Office's 255
+        // characters for an AutoCorrect entry of plain text)
+        if from.is_empty() || from.chars().any(char::is_whitespace) || to.chars().count() > 255 {
+            return Err(bad("text.autocorrect", "`from` is one word, `to` up to 255 characters (Office's AutoCorrect entry)"));
         }
         pr.ac_entries.retain(|(k, _)| k != from);
         pr.ac_removed.retain(|k| !k.eq_ignore_ascii_case(from));
-        if pr.ac_entries.len() >= 2000 {
-            return Err(bad("text.autocorrect", "the list is full"));
-        }
         pr.ac_entries.push((from.to_string(), to.to_string()));
     }
     if let Some(from) = str_param(p, "remove") {
@@ -1407,8 +1406,9 @@ fn fonts_used(s: &mut Session, _: &Value) -> Result<Value> {
 fn replace_font(s: &mut Session, p: &Value) -> Result<Value> {
     let from = str_param(p, "from").map(str::trim).filter(|x| !x.is_empty()).ok_or_else(|| bad("font.replace", "missing `from`"))?.to_string();
     let to = str_param(p, "to").map(str::trim).filter(|x| !x.is_empty()).ok_or_else(|| bad("font.replace", "missing `to`"))?.to_string();
-    if to.len() > 256 || to.chars().any(char::is_control) {
-        return Err(bad("font.replace", "`to` is not a font name"));
+    // (item 76: a name of any length — it was refused past 256 bytes as "not a font name")
+    if to.chars().any(char::is_control) {
+        return Err(bad("font.replace", "`to` is not a font name: it holds a control character"));
     }
     // Count on a copy first so a replace that finds nothing leaves no undo step.
     let mut probe = (*s.doc()?.doc).clone();

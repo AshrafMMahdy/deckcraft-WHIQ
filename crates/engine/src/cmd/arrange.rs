@@ -94,7 +94,7 @@ fn stacking(v: &[Shape]) -> Vec<(ShapeId, usize)> {
 /// Restack `ids` among their siblings, in every list of the tree: a shape inside a group moves
 /// within its group and never leaves it (PowerPoint's Selection pane arrows work the same way).
 fn order_tree(list: &mut Vec<Shape>, ids: &[ShapeId], how: i32, depth: usize) {
-    if depth > 64 {
+    if depth > deckcraft_model::MAX_GROUP_DEPTH {
         return;
     }
     if list.iter().any(|x| ids.contains(&x.id)) {
@@ -182,6 +182,14 @@ fn group(s: &mut Session, p: &Value) -> Result<Value> {
         let mut members: Vec<Shape> = current.iter().filter(|x| ids.contains(&x.id)).cloned().collect();
         if members.len() < 2 {
             return Err(bad("arrange.group", "select two or more objects on the slide"));
+        }
+        // (item 76, fault 2: a deck holds 32 levels of groups — a deeper one was not saved, drawn or found)
+        let deepest = members.iter().map(deckcraft_model::group_depth).max().unwrap_or(0);
+        if deepest + 1 > deckcraft_model::MAX_GROUP_DEPTH {
+            return Err(bad(
+                "arrange.group",
+                format!("this would nest groups {} levels deep; a deck holds 32 (ungroup an inner group first)", deepest + 1),
+            ));
         }
         for m in &mut members {
             if m.xfrm.is_none() {

@@ -900,7 +900,7 @@ fn forecast_pad(c: &Chart) -> (f64, f64) {
         if matches!(c.series_kind(s), ChartType::Scatter | ChartType::Bubble) {
             continue;
         }
-        for t in s.trendlines.iter().take(8) {
+        for t in &s.trendlines {
             if t.kind == TrendlineType::MovingAvg {
                 continue;
             }
@@ -1027,7 +1027,7 @@ fn draw_trendlines(
         } else {
             (0.0, 0.0)
         };
-        for (ti, t) in s.trendlines.iter().take(8).enumerate() {
+        for (ti, t) in s.trendlines.iter().enumerate() {
             let Some(fit) = t.fit(&xs, &ys) else { continue };
             let (x0, x1) = fit.span(t.forward, t.backward);
             let samples = fit.samples(x0, x1);
