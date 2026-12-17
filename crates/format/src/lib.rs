@@ -22,7 +22,7 @@ pub const VERSION: u32 = 1;
 /// budget. WHIQ: the working limit is the process's memory budget when that is more
 /// ([`deckcraft_model::spill::memory_budget`]); large media is inflated to a spill file on disk
 /// instead and has no limit but the disk (and the zip-bomb ratio below).
-// AGREED LIMIT (owner, 2026-11-28): 2 GB an entry, 4 GB of media, 100,000 media items in a .deckcraft file — refused in words past them — why: item 26 rule 6, "Necessary limits - agreed" — necessary against hostile files.
+// AGREED LIMIT (owner, 2026-11-28): 2 GB an entry, 4 GB of media, 100,000 media items in a .deckcraft file — the media total and the item count refuse the file in words; a media member past the entry bound, or one expanding more than 1,000:1 past 256 MB (a zip bomb), is left empty and listed with its reason in `damagedMedia` — why: item 26 rule 6, "Necessary limits - agreed" — necessary against hostile files. (item 76: the mark said every bound refused the file.)
 const MAX_ENTRY: u64 = 2 << 30;
 /// All embedded media inflated into memory together, at the smallest budget (#393); twice the
 /// memory budget when that is more.
@@ -317,6 +317,9 @@ fn add_outline_slides(p: &mut Presentation, slides: OutlineSlides) -> usize {
 
 /// Most `null`s standing in for numbers that [`parse_manifest`] patches in one file, and the
 /// candidates it tries for each.
+// AGREED LIMIT (owner, 2026-11-28): 256 repairs of a damaged manifest, 32 tries each, 256 MB re-parsed in all — past them the file is
+// refused as damaged, naming them — why: item 26 rule 5, "Timers, memory, and safety - agreed" (classified in item 76) — necessary
+// against hostile files (each try re-parses the whole manifest).
 const MAX_NULL_FIXES: usize = 256;
 const MAX_TRIES_PER_FIX: usize = 32;
 /// Bytes [`parse_manifest`] may re-parse in all while patching, so a hostile file full of `null`s
@@ -378,7 +381,10 @@ fn parse_manifest(json: &[u8]) -> Result<Manifest> {
             break;
         }
     }
-    Err(FormatError::Damaged(last.0))
+    Err(FormatError::Damaged(format!(
+        "{} (DeckCraft mends up to 256 numbers written as null, 32 tries each, 256 MB re-read in all; this file needs more)",
+        last.0
+    )))
 }
 
 /// Byte offset of a 1-based `line`:`column`.
@@ -407,6 +413,17 @@ const MAX_COORD: f64 = deckcraft_model::MAX_COORD_PT;
 /// 0, huge ones are clamped, angles are brought into 0–360, crops into a sane range, font sizes
 /// into 1–4000 pt and line widths into 0–1584 pt (PowerPoint's limits).
 fn sane_xfrm(x: &mut deckcraft_model::Xfrm) {
+    let before = *x;
+    sane_xfrm_quiet(x);
+    // (item 76: a repair is said — positions and sizes were brought into range without a word)
+    if !(before.x == x.x && before.y == x.y && before.w == x.w && before.h == x.h) {
+        deckcraft_geom::limits::hit("deckcraft-xfrm", || {
+            "shapes with a position or size that was not a number, or past ±1,000,000 pt, were brought into range".to_string()
+        });
+    }
+}
+
+fn sane_xfrm_quiet(x: &mut deckcraft_model::Xfrm) {
     let fin = |v: f64| if v.is_finite() { v } else { 0.0 };
     x.x = fin(x.x).clamp(-MAX_COORD, MAX_COORD);
     x.y = fin(x.y).clamp(-MAX_COORD, MAX_COORD);

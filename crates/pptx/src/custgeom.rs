@@ -74,9 +74,7 @@ impl Guides {
         name.parse::<f64>().ok().map(finite).unwrap_or(0.0)
     }
     pub fn set(&mut self, name: &str, v: f64) {
-        if self.vars.len() < 10_000 {
-            self.vars.insert(name.to_string(), finite(v));
-        }
+        self.vars.insert(name.to_string(), finite(v)); // (item 76: every guide — past 10,000 the rest read as 0)
     }
     /// Evaluate one formula (`*/ w 1 2`).
     pub fn eval(&self, fmla: &str) -> f64 {
@@ -124,7 +122,7 @@ impl Guides {
     /// Evaluate a list of `a:gd` elements in order.
     pub fn eval_list(&mut self, list: Option<&El>) {
         let Some(list) = list else { return };
-        for gd in list.children_named("gd").take(5000) {
+        for gd in list.children_named("gd") { // (item 76: every guide — it was the first 5,000)
             let (Some(name), Some(f)) = (gd.attr("name"), gd.attr("fmla")) else { continue };
             let v = self.eval(f);
             self.set(name, v);
@@ -151,7 +149,7 @@ fn pt(g: &Guides, e: &El) -> (f64, f64) {
 pub fn read_cust_geom(cg: &El, w_emu: f64, h_emu: f64) -> Vec<CustomPath> {
     let mut out = vec![];
     let Some(pl) = cg.child("pathLst") else { return out };
-    for p in pl.children_named("path").take(1000) {
+    for p in pl.children_named("path") { // (item 76: every path and command — they were 1,000 and 100,000)
         let pw = p.f64("w").unwrap_or(0.0);
         let ph = p.f64("h").unwrap_or(0.0);
         // Guides are evaluated in the path's own space when it has one.
@@ -162,7 +160,7 @@ pub fn read_cust_geom(cg: &El, w_emu: f64, h_emu: f64) -> Vec<CustomPath> {
         let mut d = String::new();
         let mut cur = (0.0, 0.0);
         let mut start = (0.0, 0.0);
-        for c in p.elements().take(100_000) {
+        for c in p.elements() {
             match c.local() {
                 "moveTo" => {
                     if let Some(q) = c.child("pt") {

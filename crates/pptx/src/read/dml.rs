@@ -55,7 +55,7 @@ pub fn color_el(c: &El) -> Option<ColorRef> {
         }
         _ => return None,
     };
-    let mods = c.elements().take(32).filter_map(|m| ColorTransform::from_xml(m.local(), m.i32("val"))).collect();
+    let mods = c.elements().filter_map(|m| ColorTransform::from_xml(m.local(), m.i32("val"))).collect();
     Some(ColorRef { base, mods })
 }
 
@@ -101,7 +101,7 @@ pub fn gradient(f: &El) -> Gradient {
         .child("gsLst")
         .map(|l| {
             l.children_named("gs")
-                .take(256)
+
                 .map(|g| GradientStop { pos: pct(g, "pos").unwrap_or(0.0).clamp(0.0, 1.0), color: color(g).unwrap_or(ColorRef::rgb(Rgba::BLACK)) })
                 .collect()
         })
@@ -224,7 +224,7 @@ pub fn line(imp: &mut Imp, part: &Part, ln: &El) -> Line {
         match e.local() {
             "prstDash" => l.dash = Some(Dash::Preset { name: e.attr("val").unwrap_or("solid").to_string() }),
             "custDash" => {
-                let pattern = e.children_named("ds").take(64).map(|d| (pct(d, "d").unwrap_or(1.0), pct(d, "sp").unwrap_or(1.0))).collect();
+                let pattern = e.children_named("ds").map(|d| (pct(d, "d").unwrap_or(1.0), pct(d, "sp").unwrap_or(1.0))).collect();
                 l.dash = Some(Dash::Custom { pattern });
             }
             "round" => l.join = Some(LineJoin::Round),
@@ -362,7 +362,7 @@ fn warp_adjusts(preset: &str, e: &El) -> Vec<f64> {
     let mut adj: Vec<f64> = Vec::new();
     let Some(av) = e.child("avLst") else { return adj };
     let defaults = deckcraft_geom::warp::adjust_defaults(preset);
-    for gd in av.children_named("gd").take(16) {
+    for gd in av.children_named("gd") { // (item 76: every one the file holds — a count over what is already read; it was the first 16)
         let n = gd.attr("name").unwrap_or("");
         let idx = if n == "adj" {
             0
@@ -437,10 +437,18 @@ pub fn ppr(imp: &mut Imp, part: &Part, p: &El) -> (Option<u8>, ParaProps, Option
             "buSzPts" => pp.bullet_size_points = e.f64("val").map(|v| (v / 100.0).clamp(1.0, 4000.0)),
             "tabLst" => {
                 pp.tabs = Some(
-                    e.children_named("tab")
-                        .take(64)
-                        .map(|t| TabStop { pos: pt(t, "pos").unwrap_or(0.0), align: t.attr("algn").unwrap_or("l").to_string() })
-                        .collect(),
+                    {
+                        // the format's 32 tab stops a paragraph (`a:tabLst`, PowerPoint's too): a damaged file's further ones are left
+                        // out and said (item 76: it kept 64 here, which the writer then cut to 32 without a word)
+                        let all: Vec<&El> = e.children_named("tab").collect();
+                        if all.len() > 32 {
+                            deckcraft_geom::limits::left_out("pptx-tabs", "a paragraph's tab stops", 32);
+                        }
+                        all.into_iter()
+                            .take(32)
+                            .map(|t| TabStop { pos: pt(t, "pos").unwrap_or(0.0), align: t.attr("algn").unwrap_or("l").to_string() })
+                            .collect()
+                    },
                 )
             }
             "defRPr" => def = Some(rpr(imp, part, e)),
@@ -585,7 +593,7 @@ pub fn list_style(imp: &mut Imp, part: &Part, ls: &El) -> ListStyle {
 pub fn text_body(imp: &mut Imp, part: &Part, tx: &El) -> TextBody {
     let body = tx.child("bodyPr").map(body_pr).unwrap_or_default();
     let list_style = tx.child("lstStyle").map(|l| list_style(imp, part, l)).unwrap_or_default();
-    let paragraphs = tx.children_named("p").take(100_000).map(|p| paragraph(imp, part, p)).collect();
+    let paragraphs = tx.children_named("p").map(|p| paragraph(imp, part, p)).collect();
     TextBody { body, list_style, paragraphs }
 }
 

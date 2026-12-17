@@ -394,7 +394,7 @@ fn trend_num(e: &El, k: &str) -> Option<f64> {
 
 fn trend_name(s: &str) -> Option<String> {
     let cleaned: String =
-        s.chars().filter(|c| matches!(c, '\t' | '\n' | '\r') || (*c >= ' ' && *c != '\u{FFFE}' && *c != '\u{FFFF}')).take(255).collect();
+        s.chars().filter(|c| matches!(c, '\t' | '\n' | '\r') || (*c >= ' ' && *c != '\u{FFFE}' && *c != '\u{FFFF}')).collect(); // (item 76: the whole name — it was 255 characters)
     let cleaned = cleaned.trim();
     if cleaned.is_empty() { None } else { Some(cleaned.to_string()) }
 }
@@ -436,8 +436,6 @@ fn text_color(e: Option<&El>) -> Option<deckcraft_model::ColorRef> {
     rec(e?, 0)
 }
 
-const MAX_KEPT_PARTS: usize = 256;
-const MAX_KEPT_DEPTH: usize = 8;
 
 /// Relationships and parts a chart points at, so a later save can write them back.
 pub(crate) fn capture_kept(pkg: &crate::opc::Package, chart_part: &str) -> deckcraft_model::chart::ChartKept {
@@ -476,8 +474,10 @@ fn copy_part(
 ) -> bool {
     use deckcraft_model::chart::ChartPart;
 
-    if depth > MAX_KEPT_DEPTH || out.len() >= MAX_KEPT_PARTS {
-        log::warn!("pptx: chart part closure stopped at {part}");
+    // (item 76: every part a chart links, each once (`seen`) — it stopped at 256 parts and 8 links; the walk recurses, so a chain past the
+    // XML's own 256 levels is a damaged file: left out and said)
+    if depth > crate::xml::MAX_DEPTH {
+        deckcraft_geom::limits::left_out("pptx-chart-parts", "chart parts linked in a chain deeper than 256 (not kept for the save)", crate::xml::MAX_DEPTH);
         return false;
     }
     let key = crate::opc::norm(part);

@@ -11,6 +11,9 @@ use quick_xml::events::Event;
 use crate::PptxError;
 
 /// Maximum element nesting accepted when parsing.
+// AGREED LIMIT (owner, 2026-11-28): 256 levels of elements and 4,000,000 elements in one XML part — a part past them is not read and is
+// listed in `damagedMedia` naming both — why: item 26 rule 6, "Necessary limits - agreed" (classified in item 76) — necessary against
+// hostile files (the parse recurses; a part of millions of empty elements is a memory bomb).
 pub const MAX_DEPTH: usize = 256;
 /// Maximum number of elements in one part.
 pub const MAX_NODES: usize = 4_000_000;
@@ -243,7 +246,9 @@ pub fn parse(bytes: &[u8]) -> Result<Doc, PptxError> {
             Event::Start(b) => {
                 nodes += 1;
                 if nodes > MAX_NODES || stack.len() >= MAX_DEPTH {
-                    return Err(PptxError::Xml("document too large or too deeply nested".into()));
+                    return Err(PptxError::Xml(format!(
+                        "the part has more than {MAX_NODES} elements or is nested deeper than {MAX_DEPTH} levels (a damaged or hostile file)"
+                    )));
                 }
                 stack.push(start_el(&b, &reader));
             }

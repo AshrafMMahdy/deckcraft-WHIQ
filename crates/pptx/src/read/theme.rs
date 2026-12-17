@@ -13,7 +13,7 @@ fn font_set(e: Option<&El>) -> FontSet {
         .map(|e| {
             e.children_named("font")
                 .filter_map(|f| Some(ScriptFont { script: f.attr("script")?.to_string(), typeface: f.attr("typeface").unwrap_or("").to_string() }))
-                .take(256)
+
                 .collect()
         })
         .unwrap_or_default();
@@ -49,15 +49,15 @@ pub fn read_theme(imp: &mut Imp, part: &Part, root: &El) -> Theme {
         let dflt = default_format();
         let mut f = FormatScheme { name: fm.attr("name").unwrap_or("").to_string(), ..Default::default() };
         if let Some(l) = fm.child("fillStyleLst") {
-            f.fills = l.elements().take(16).filter_map(|e| dml::fill_el(imp, part, e)).collect();
+            f.fills = l.elements().filter_map(|e| dml::fill_el(imp, part, e)).collect();
         }
         if let Some(l) = fm.child("lnStyleLst") {
-            f.lines = l.children_named("ln").take(16).map(|e| dml::line(imp, part, e)).collect();
+            f.lines = l.children_named("ln").map(|e| dml::line(imp, part, e)).collect();
         }
         if let Some(l) = fm.child("effectStyleLst") {
             f.effects = l
                 .children_named("effectStyle")
-                .take(16)
+
                 .map(|e| {
                     let mut fx = e.child("effectLst").map(dml::effects).unwrap_or_default();
                     if let Some(b) = e.path(&["sp3d", "bevelT"]) {
@@ -72,7 +72,7 @@ pub fn read_theme(imp: &mut Imp, part: &Part, root: &El) -> Theme {
                 .collect();
         }
         if let Some(l) = fm.child("bgFillStyleLst") {
-            f.bg_fills = l.elements().take(16).filter_map(|e| dml::fill_el(imp, part, e)).collect();
+            f.bg_fills = l.elements().filter_map(|e| dml::fill_el(imp, part, e)).collect();
         }
         // The style matrix needs three entries of each kind.
         pad(&mut f.fills, &dflt.fills);

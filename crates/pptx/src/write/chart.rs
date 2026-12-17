@@ -203,7 +203,7 @@ fn series(w: &mut W, c: &Chart, s: &Series, i: usize, kind: ChartType, g: Group)
         }
     }
     if g == Group::Pie || g == Group::Doughnut || g == Group::Bar {
-        for (idx, f) in s.point_fills.iter().take(1000) {
+        for (idx, f) in s.point_fills.iter() { // (item 76: every point's fill — it was the first 1,000)
             w.open0("c:dPt");
             w.val("c:idx", idx);
             if g == Group::Bar {
@@ -286,7 +286,7 @@ fn trend_num(v: Option<f64>) -> Option<f64> {
 
 fn trend_name(s: &str) -> Option<String> {
     let cleaned: String =
-        s.chars().filter(|c| matches!(c, '\t' | '\n' | '\r') || (*c >= ' ' && *c != '\u{FFFE}' && *c != '\u{FFFF}')).take(255).collect();
+        s.chars().filter(|c| matches!(c, '\t' | '\n' | '\r') || (*c >= ' ' && *c != '\u{FFFE}' && *c != '\u{FFFF}')).collect(); // (item 76: the whole name — it was 255 characters)
     let cleaned = cleaned.trim();
     if cleaned.is_empty() { None } else { Some(cleaned.to_string()) }
 }

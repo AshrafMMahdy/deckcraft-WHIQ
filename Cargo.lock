@@ -1005,6 +1005,7 @@ dependencies = [
 name = "deckcraft-format"
 version = "0.7.0"
 dependencies = [
+ "deckcraft-geom",
  "deckcraft-model",
  "serde",
  "serde_json",

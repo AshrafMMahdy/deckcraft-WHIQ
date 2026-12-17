@@ -224,7 +224,7 @@ impl Exp<'_> {
         let name = format!("ppt/tags/tag{}.xml", self.n_tags);
         let mut w = W::new();
         root_open(&mut w, "p:tagLst", A::new());
-        for (n, v) in tags.iter().take(10_000) {
+        for (n, v) in tags.iter() { // (item 76: every tag — it was 10,000)
             w.empty("p:tag", A::new().a("name", n).a("val", v));
         }
         w.close("p:tagLst");
@@ -1161,9 +1161,9 @@ fn comments_xml(list: &[Comment], authors: &mut Vec<(String, String, u32)>) -> V
     let mut w = W::new();
     root_open(&mut w, "p:cmLst", A::new());
     let mut flat: Vec<&Comment> = vec![];
-    for c in list.iter().take(10_000) {
+    for c in list.iter() { // (item 76: every comment and reply — they were 10,000 and 1,000)
         flat.push(c);
-        for r in c.replies.iter().take(1000) {
+        for r in c.replies.iter() {
             flat.push(r);
         }
     }
@@ -1206,7 +1206,7 @@ fn author_slot(c: &Comment, authors: &mut Vec<(String, String, u32)>) -> usize {
 fn modern_comments_xml(list: &[Comment], part: &str, authors: &mut Vec<(String, String, u32)>) -> Vec<u8> {
     let mut w = W::new();
     w.open("p188:cmLst", A::new().a("xmlns:p188", NS_P188).a("xmlns:a", NS_A).a("xmlns:r", NS_R));
-    for (ti, c) in list.iter().take(10_000).enumerate() {
+    for (ti, c) in list.iter().enumerate() {
         modern_comment(&mut w, c, part, ti, authors, 0);
     }
     w.close("p188:cmLst");
@@ -1227,7 +1227,7 @@ fn modern_comment(w: &mut W, c: &Comment, part: &str, ti: usize, authors: &mut V
     w.empty("p188:pos", A::new().a("x", emu(c.x)).a("y", emu(c.y)));
     if depth < 4 && !c.replies.is_empty() {
         w.open0("p188:replyLst");
-        for (ri, r) in c.replies.iter().take(1000).enumerate() {
+        for (ri, r) in c.replies.iter().enumerate() {
             let ri_ai = author_slot(r, authors);
             let r_author = authors.get(ri_ai).map(|(n, _, _)| n.clone()).unwrap_or_default();
             let rdt = if valid_date(&r.date) { r.date.clone() } else { "2024-01-01T00:00:00.000".into() };
@@ -1319,13 +1319,13 @@ fn write_embedded_fonts(x: &mut Exp, o: &mut Out) -> Vec<WrittenFont> {
         bold_italic: Option<MediaId>,
     }
     let mut plans = Vec::new();
-    for font in x.p.embedded_fonts.iter().take(64) {
+    for font in x.p.embedded_fonts.iter() { // (item 76: every embedded font, its whole name — they were 64 and 255 characters)
         let typeface = font.typeface.trim();
         if typeface.is_empty() {
             continue;
         }
         plans.push(Plan {
-            typeface: typeface.chars().take(255).collect(),
+            typeface: typeface.to_string(),
             panose: font.panose.clone().filter(|s| s.len() == 20 && s.chars().all(|c| c.is_ascii_hexdigit())),
             pitch_family: font.pitch_family,
             charset: font.charset,

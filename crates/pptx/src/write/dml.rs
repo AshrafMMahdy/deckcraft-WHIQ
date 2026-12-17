@@ -243,7 +243,7 @@ pub fn line(w: &mut W, x: &mut Exp, o: &mut Out, tag: &str, l: &Line) {
         }
         Some(Dash::Custom { pattern }) if !pattern.is_empty() => {
             w.open0("a:custDash");
-            for (d, s) in pattern.iter().take(64) {
+            for (d, s) in pattern.iter() { // (item 76: every dash segment — it was 64)
                 w.empty("a:ds", A::new().a("d", pct(*d).max(0)).a("sp", pct(*s).max(0)));
             }
             w.close("a:custDash");
@@ -467,7 +467,7 @@ pub fn hyperlink(w: &mut W, x: &mut Exp, o: &mut Out, tag: &str, h: &Hyperlink) 
 /// Display name PowerPoint stores on `a:snd`.
 fn sound_label(name: &str) -> String {
     let file = name.rsplit(['/', '\\']).next().unwrap_or(name);
-    let label: String = file.chars().filter(|c| c.is_ascii() && !c.is_control() && *c != '"' && *c != '<' && *c != '>').take(80).collect();
+    let label: String = file.chars().filter(|c| c.is_ascii() && !c.is_control() && *c != '"' && *c != '<' && *c != '>').collect(); // (item 76: the whole name — it was 80 characters)
     if label.is_empty() { "sound.wav".into() } else { label }
 }
 
@@ -496,7 +496,7 @@ pub fn body_pr(w: &mut W, b: &BodyProps) {
     if let Some(p) = warp {
         w.open("a:prstTxWarp", A::new().a("prst", p));
         let adj: Vec<(usize, i64)> =
-            b.warp_adj.iter().take(8).enumerate().filter(|(_, v)| v.is_finite()).map(|(i, v)| (i, v.round().clamp(-2.0e9, 2.0e9) as i64)).collect();
+            b.warp_adj.iter().enumerate().filter(|(_, v)| v.is_finite()).map(|(i, v)| (i, v.round().clamp(-2.0e9, 2.0e9) as i64)).collect();
         if adj.is_empty() {
             w.empty0("a:avLst");
         } else {

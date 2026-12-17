@@ -183,7 +183,7 @@ pub(crate) fn is_model3d(rel: &opc::Rel) -> bool {
 
 fn choice_has_model3d(el: &El, rels: &Rels) -> bool {
     fn rec(el: &El, rels: &Rels, depth: usize) -> bool {
-        if depth > 16 {
+        if depth > crate::xml::MAX_DEPTH { // (the XML's own depth; it was 16)
             return false;
         }
         if el.is("contentPart")
@@ -201,9 +201,9 @@ fn choice_has_model3d(el: &El, rels: &Rels) -> bool {
 pub fn tags(imp: &Imp, part: &Part, holder: &El) -> Vec<(String, String)> {
     let Some(list) = holder.child("custDataLst") else { return vec![] };
     let mut out = Vec::new();
-    for t in list.children_named("tags").take(100) {
+    for t in list.children_named("tags") { // (item 76: every one the file holds — a count over what is already read; it was the first 100 lists, 10,000 tags)
         let Some(doc) = t.attr("r:id").and_then(|id| part.rels.get(id)).and_then(|r| imp.pkg.xml(&r.target)) else { continue };
-        for tag in doc.root.children_named("tag").take(10_000) {
+        for tag in doc.root.children_named("tag") {
             if let Some(name) = tag.attr("name") {
                 out.push((name.to_string(), tag.attr("val").unwrap_or("").to_string()));
             }
@@ -235,6 +235,9 @@ fn keepable(name: &str) -> bool {
 fn kept_parts(pkg: &Package, pres_path: &str) -> Vec<deckcraft_model::KeptPart> {
     use deckcraft_model::KeptPart;
     let mut out: Vec<KeptPart> = Vec::new();
+    // (item 76: every such part — past 400 they were not kept, and a save lost them; the names seen are a set, so many parts cost no
+    // quadratic search)
+    let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
     let text = |name: &str| pkg.get(name).and_then(|b| std::str::from_utf8(b).ok()).map(str::to_string);
     for (holder, from_root) in [("", true), (pres_path, false)] {
         let Some(doc) = pkg.xml(&opc::rels_path(holder)) else { continue };
@@ -247,7 +250,7 @@ fn kept_parts(pkg: &Package, pres_path: &str) -> Vec<deckcraft_model::KeptPart> 
                 continue;
             }
             let name = opc::resolve(&base, target);
-            if !keepable(&name) || out.iter().any(|k| k.name.eq_ignore_ascii_case(&name)) || out.len() >= 400 {
+            if !keepable(&name) || !seen.insert(name.to_ascii_lowercase()) {
                 continue;
             }
             let Some(xml) = text(&name) else { continue };
@@ -351,12 +354,14 @@ pub fn legacy_drawings(pkg: &Package, holder: &str) -> Vec<deckcraft_model::Kept
 fn foreign_parts_by(pkg: &Package, holder: &str, keep: &dyn Fn(&str) -> bool) -> Vec<deckcraft_model::KeptPart> {
     use deckcraft_model::KeptPart;
     let mut out: Vec<KeptPart> = Vec::new();
-    let kept = |name: &str, out: &mut Vec<KeptPart>| -> bool {
+    // (item 76: every part the holder links — past 200 they were not kept; the names seen are a set)
+    let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut kept = |name: &str, out: &mut Vec<KeptPart>| -> bool {
         let n = name.to_ascii_lowercase();
-        if n.is_empty() || n.contains("..") || n.starts_with("[content_types]") || n == "_rels/.rels" || out.len() >= 200 {
+        if n.is_empty() || n.contains("..") || n.starts_with("[content_types]") || n == "_rels/.rels" {
             return false;
         }
-        if out.iter().any(|k| k.name.eq_ignore_ascii_case(name)) {
+        if !seen.insert(n) {
             return false;
         }
         let Some(bytes) = pkg.get(name) else { return false };
@@ -380,7 +385,8 @@ fn foreign_parts_by(pkg: &Package, holder: &str, keep: &dyn Fn(&str) -> bool) ->
         let mut stack = vec![(r.target.clone(), 0usize)];
         while let Some((part, depth)) = stack.pop() {
             let rp = opc::rels_path(&part);
-            if depth > 8 || pkg.get(&rp).is_none() {
+            // (item 76: every part linked in turn — `kept` stores each once, so a loop ends; past 8 links they were not kept, and a save lost them)
+            if pkg.get(&rp).is_none() {
                 continue;
             }
             for sub in pkg.rels(&part).items.iter().filter(|s| !s.external) {
@@ -589,7 +595,7 @@ fn import_package(pkg: &Package, on_slide: &mut dyn FnMut(usize, usize) -> bool)
         .child("sldIdLst")
         .map(|l| {
             l.children_named("sldId")
-                .take(10_000)
+
                 .filter_map(|s| Some((s.u32("id").unwrap_or(0), pres_part.rels.target(s.attr("r:id").unwrap_or(""))?.to_string())))
                 .collect()
         })
@@ -742,7 +748,7 @@ fn import_package(pkg: &Package, on_slide: &mut dyn FnMut(usize, usize) -> bool)
         // WHIQ (item 72): the default resolution for pictures (`p14:defaultImageDpi`); the extension itself is kept below.
         p.default_image_dpi = ext.find("defaultImageDpi").and_then(|e| e.u32("val")).filter(|v| *v > 0);
         if let Some(sl) = ext.find("sectionLst") {
-            for s in sl.children_named("section").take(10_000) {
+            for s in sl.children_named("section") { // (item 76: every one the file holds — a count over what is already read; it was the first 10,000)
                 let slides = s
                     .child("sldIdLst")
                     .map(|l| l.children_named("sldId").filter_map(|x| x.u32("id").and_then(|i| file_slide_ids.get(&i).copied())).collect())
@@ -889,24 +895,22 @@ fn import_package(pkg: &Package, on_slide: &mut dyn FnMut(usize, usize) -> bool)
     Ok((p, std::mem::take(&mut imp.not_kept)))
 }
 
-/// Embedded font faces in one file. Past this, further typefaces are dropped.
-const MAX_EMBEDDED_FONTS: usize = 64;
-/// One font part. A larger part is skipped; the rest of the file is still read.
-const MAX_FONT_BYTES: usize = 32 * 1024 * 1024;
 
 /// `p:embeddedFontLst`: each typeface and the font parts its four face slots point at.
 fn read_embedded_fonts(imp: &mut Imp, pres: &Part, root: &El) -> Vec<EmbeddedFont> {
     let Some(list) = root.child("embeddedFontLst") else { return Vec::new() };
     let mut out = Vec::new();
-    for e in list.children_named("embeddedFont").take(MAX_EMBEDDED_FONTS) {
+    // (item 76: every embedded typeface, its whole name, and a font part of any size the package holds — they were 64 typefaces, 255
+    // characters and 32 MB a part; the package's own part bound is what holds a part)
+    for e in list.children_named("embeddedFont") {
         let Some(font) = e.child("font") else { continue };
         let Some(typeface) = font.attr("typeface").map(str::trim).filter(|t| !t.is_empty()) else { continue };
-        let typeface: String = typeface.chars().take(255).collect();
+        let typeface: String = typeface.to_string();
         let slot = |imp: &mut Imp, name: &str| -> Option<MediaId> {
             let id = e.child(name)?.attr("r:id")?;
             let part = pres.rels.target(id)?;
             let size = imp.pkg.size_of(part)?;
-            if size == 0 || size > MAX_FONT_BYTES as u64 {
+            if size == 0 {
                 // WHIQ: reported, not skipped in silence (the text falls back to another face).
                 imp.not_kept.push(format!("embedded font {part} ({size} bytes) is not a font DeckCraft keeps"));
                 return None;
@@ -1119,7 +1123,7 @@ fn walk_shapes_mut(shapes: &mut [deckcraft_model::Shape], f: &mut dyn FnMut(&mut
 fn table_styles(imp: &mut Imp, part: &Part, root: &El) -> Vec<deckcraft_model::table::TableStyleDef> {
     use deckcraft_model::table::{TableBorder, TablePart, TablePartStyle, TableStyleDef};
     root.children_named("tblStyle")
-        .take(256)
+
         .filter_map(|st| {
             let id = st.attr("styleId")?.to_ascii_uppercase();
             let mut def = TableStyleDef { id, name: st.attr("styleName").unwrap_or("").to_string(), raw: part.keep(st), ..Default::default() };
@@ -1237,7 +1241,7 @@ fn read_master(imp: &mut Imp, path: &str, doc: &Doc, docs: &HashMap<String, Doc>
             lpaths.push(r.target.clone());
         }
     }
-    for lp in lpaths.iter().take(1000) {
+    for lp in lpaths.iter() { // (item 76: every one the file holds — a count over what is already read; it was the first 1,000)
         let key = opc::norm(lp);
         if layout_by_part.contains_key(&key) {
             continue;
@@ -1381,7 +1385,7 @@ fn read_comments(pkg: &Package, pres: &Part, root: &El, modern: bool) -> Vec<Com
         };
         let pos = e.child("pos");
         let replies = if depth < 4 {
-            e.child("replyLst").map(|l| l.children_named("reply").take(1000).map(|r| one(r, authors, depth + 1, scale)).collect()).unwrap_or_default()
+            e.child("replyLst").map(|l| l.children_named("reply").map(|r| one(r, authors, depth + 1, scale)).collect()).unwrap_or_default()
         } else {
             vec![]
         };
@@ -1397,7 +1401,7 @@ fn read_comments(pkg: &Package, pres: &Part, root: &El, modern: bool) -> Vec<Com
             shape: None,
         }
     }
-    root.children_named("cm").take(10_000).map(|c| one(c, &authors, 0, scale)).collect()
+    root.children_named("cm").map(|c| one(c, &authors, 0, scale)).collect() // (item 76: every one the file holds — a count over what is already read; it was the first 10,000 comments and 1,000 replies)
 }
 
 fn read_show(sp: &El, shows: &HashMap<String, String>) -> ShowSettings {

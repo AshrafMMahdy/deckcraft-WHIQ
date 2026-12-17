@@ -95,7 +95,7 @@ pub fn geometry(w: &mut W, g: &Geom) {
             } else {
                 // PowerPoint wants the complete guide list once any is given.
                 let defaults = deckcraft_geom::preset::info(name).map(|i| i.defaults).unwrap_or(&[]);
-                let mut vals: Vec<f64> = adj.iter().take(16).copied().collect();
+                let mut vals: Vec<f64> = adj.to_vec(); // (item 76: every adjust value — it was 16)
                 while vals.len() < defaults.len() {
                     vals.push(defaults.get(vals.len()).copied().unwrap_or(0.0));
                 }
@@ -482,7 +482,7 @@ pub fn shape(w: &mut W, x: &mut Exp, o: &mut Out, cx: &mut Ctx, s: &Shape, depth
             w.open0("p:grpSpPr");
             dml::xfrm(w, "a:xfrm", &xf, Some(&xf));
             w.close("p:grpSpPr");
-            for (i, st) in strokes.iter().enumerate().take(10_000) {
+            for (i, st) in strokes.iter().enumerate() { // (item 76: every stroke — it was 10,000)
                 let Some(stroke) = ink_shape(st, i) else { continue };
                 let sid = cx.ids.fresh();
                 sp(w, x, o, sid, &stroke, false);
@@ -660,7 +660,7 @@ fn drawing_xml(x: &mut Exp, dout: &mut Out, s: &Shape, children: &[Shape], child
             flat.push(c.clone());
         }
     });
-    for mut c in flat.into_iter().take(10_000) {
+    for mut c in flat.into_iter() { // (item 76: every shape of the drawing — it was 10,000)
         if let Some(xf) = &mut c.xfrm {
             *xf = Xfrm { x: (xf.x - child.x) * sx, y: (xf.y - child.y) * sy, w: xf.w * sx, h: xf.h * sy, ..*xf };
         }
@@ -959,7 +959,7 @@ fn media(w: &mut W, x: &mut Exp, o: &mut Out, id: u32, s: &Shape, m: &deckcraft_
         }
         if !m.bookmarks.is_empty() {
             w.open0("p14:bmkLst");
-            for (n, t) in m.bookmarks.iter().take(1000) {
+            for (n, t) in m.bookmarks.iter() { // (item 76: every bookmark — it was 1,000)
                 w.empty("p14:bmk", A::new().a("name", n).a("time", t));
             }
             w.close("p14:bmkLst");

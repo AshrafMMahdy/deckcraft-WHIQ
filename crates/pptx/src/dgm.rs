@@ -89,8 +89,6 @@ pub fn colors_for(cs: &str) -> String {
         _ => String::new(),
     }
 }
-/// Most nodes read from one diagram.
-const MAX_NODES: usize = 2000;
 
 /// PowerPoint's built-in layout DeckCraft's layout `kind` is written as.
 pub fn layout_id(kind: &str) -> &'static str {
@@ -414,7 +412,7 @@ pub fn node_pictures(data: &El) -> Vec<(usize, String)> {
     let ids: HashMap<String, usize> = outline_ids(data).into_iter().enumerate().map(|(k, (id, _))| (id, k)).collect();
     let Some(pts) = data.child("ptLst") else { return vec![] };
     let mut out: Vec<(usize, String)> = vec![];
-    for pt in pts.children_named("pt").take(MAX_NODES * 8) {
+    for pt in pts.children_named("pt") {
         if pt.attr("type") != Some("pres") {
             continue;
         }
@@ -435,7 +433,7 @@ fn outline_ids(data: &El) -> Vec<(String, DiagramNode)> {
     let mut assistants: std::collections::HashSet<&str> = std::collections::HashSet::new();
     let mut titles: HashMap<&str, String> = HashMap::new();
     let mut doc: Option<&str> = None;
-    for pt in pts.children_named("pt").take(MAX_NODES * 4) {
+    for pt in pts.children_named("pt") {
         let Some(id) = pt.attr("modelId") else { continue };
         match pt.attr("type").unwrap_or("node") {
             "doc" => doc = doc.or(Some(id)),
@@ -462,7 +460,7 @@ fn outline_ids(data: &El) -> Vec<(String, DiagramNode)> {
     let Some(doc) = doc else { return vec![] };
     let mut kids: HashMap<&str, Vec<(i64, &str)>> = HashMap::new();
     if let Some(cx) = data.child("cxnLst") {
-        for c in cx.children_named("cxn").take(MAX_NODES * 4) {
+        for c in cx.children_named("cxn") {
             if c.attr("type").unwrap_or("parOf") != "parOf" {
                 continue;
             }
@@ -480,7 +478,7 @@ fn outline_ids(data: &El) -> Vec<(String, DiagramNode)> {
     // Depth first, iteratively; a node reached twice (a cycle in a hostile file) is skipped.
     let mut stack: Vec<(&str, u8)> = kids.get(doc).map(|v| v.iter().rev().map(|(_, id)| (*id, 0u8)).collect()).unwrap_or_default();
     while let Some((id, level)) = stack.pop() {
-        if out.len() >= MAX_NODES || !seen.insert(id) {
+        if !seen.insert(id) { // (item 76: every node of the diagram — it was 2,000, with 16,000 points and 8,000 links read)
             continue;
         }
         out.push((

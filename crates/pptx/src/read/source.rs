@@ -10,9 +10,11 @@ use deckcraft_model::{LayoutId, MasterId, Presentation, SlideId};
 
 use crate::opc::{self, Package};
 
-/// Original bytes kept per package: past this the remaining parts are not kept (they are then
-/// always written from the model, as before).
-const KEEP_BUDGET: usize = 256 << 20;
+/// Original bytes kept per package: a quarter of the memory budget (item 76, R2: it was a fixed 256 MB); past it the remaining parts are
+/// not kept — they are written from the model, as before — and that is said.
+fn keep_budget() -> usize {
+    usize::try_from(deckcraft_model::spill::memory_budget() / 4).unwrap_or(usize::MAX)
+}
 
 pub(crate) struct SourceBuilder {
     pub names: PackageNames,
@@ -36,7 +38,10 @@ impl SourceBuilder {
                 continue;
             }
             let Some(b) = pkg.get(&n) else { continue };
-            if self.kept.saturating_add(b.len()) > KEEP_BUDGET {
+            if self.kept.saturating_add(b.len()) > keep_budget() {
+                deckcraft_geom::limits::hit("pptx-source", || {
+                    "the file's original parts pass a quarter of the memory budget (--max-memory-mb): the rest will be written from DeckCraft's own reading of them when saved".to_string()
+                });
                 continue;
             }
             self.kept += b.len();

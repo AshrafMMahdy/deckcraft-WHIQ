@@ -199,7 +199,7 @@ fn preset_geom(pg: &El) -> Geom {
     let mut adj = defaults;
     let mut any = false;
     if let Some(av) = pg.child("avLst") {
-        for gd in av.children_named("gd").take(16) {
+        for gd in av.children_named("gd") { // (item 76: every one the file holds — a count over what is already read; it was the first 16)
             let n = gd.attr("name").unwrap_or("");
             let idx = if n == "adj" {
                 0
@@ -308,7 +308,7 @@ fn ms(v: Option<&str>) -> u32 {
 
 fn find_content_part(el: &El) -> Option<&El> {
     fn rec(el: &El, depth: usize) -> Option<&El> {
-        if depth > 16 {
+        if depth > crate::xml::MAX_DEPTH { // (the XML's own depth; it was 16)
             return None;
         }
         if el.is("contentPart") {
@@ -385,7 +385,7 @@ fn pic(imp: &mut Imp, part: &Part, ctx: &mut IdCtx, e: &El) -> Shape {
                 }
                 if let Some(l) = m.child("bmkLst") {
                     clip.bookmarks =
-                        l.children_named("bmk").take(1000).map(|b| (b.attr("name").unwrap_or("").to_string(), ms(b.attr("time")))).collect();
+                        l.children_named("bmk").map(|b| (b.attr("name").unwrap_or("").to_string(), ms(b.attr("time")))).collect();
                 }
             }
             s.kind = ShapeKind::Media(clip);
@@ -615,9 +615,7 @@ fn diagram_source(imp: &mut Imp, part: &Part, rel_ids: &El, drawing_ref: &str, g
     let mut one = |id: &str| -> Option<DiagramPart> {
         let rel = part.rels.get(id).filter(|r| !r.external)?;
         let bytes = imp.pkg.get(&rel.target)?;
-        if bytes.len() > 64 << 20 {
-            return None;
-        }
+        // (item 76: a drawing part of any size the package holds — past 64 MB it was dropped without a word)
         let bytes = std::sync::Arc::new(bytes.to_vec());
         let mut rels = vec![];
         for r in imp.pkg.rels(&rel.target).items {
@@ -767,7 +765,7 @@ fn diagram_outline(imp: &Imp, part: &Part, rel_ids: &El, data: &El) -> Option<de
     let raw = |attr: &str| -> Option<String> {
         let rel = part.rels.get(rel_ids.attr(attr)?)?;
         let bytes = imp.pkg.get(&rel.target)?;
-        (bytes.len() <= 4 << 20).then(|| String::from_utf8(bytes.to_vec()).ok()).flatten()
+        String::from_utf8(bytes.to_vec()).ok() // (item 76: kept whatever its size — past 4 MB it was not)
     };
     let layout_xml = raw("r:lo");
     let (layout_id, cat) = layout_xml
