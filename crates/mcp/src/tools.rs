@@ -225,7 +225,7 @@ pub fn tool_definitions() -> Vec<Value> {
         tool(
             "list_commands",
             "List commands",
-            "Every command (id, label, ribbon/menu place, shortcut, parameter summary, whether it is enabled now), as {items, total, offset}. Filter with `query` (a substring of id or label); page with offset / limit.",
+            "Every command (id, label, ribbon/menu place, shortcut, parameter summary, whether it is enabled now), as {items, total, offset}. Filter with `query` (a substring of id or label); page with offset / limit. With a query, the ids of the matches a page leaves out are in `not_shown`.",
             obj(
                 json!({"query": string("Substring of the id or label, e.g. `format.` or `slide`"), "offset": int("Skip this many (continue_from of a truncated answer)"), "limit": int("At most this many")}),
                 &[],

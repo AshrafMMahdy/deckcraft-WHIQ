@@ -181,6 +181,14 @@ fn unknown_arguments_and_params_are_refused_in_words() {
     let r = call(&mut s, 4, "tools/call", json!({"name": "list_commands", "arguments": {"query": "theme", "offset": 1, "limit": 1}}));
     let sc = &r["result"]["structuredContent"];
     assert!(sc["items"].as_array().unwrap().len() == 1 && sc["total"].as_u64().unwrap() > 1 && sc["offset"] == 1, "limit and offset are honoured: {sc}");
+    // WHIQ (ledger point 122): a query's matches the page leaves out are named by id, in order
+    let every = call(&mut s, 7, "tools/call", json!({"name": "list_commands", "arguments": {"query": "theme"}}));
+    let every: Vec<Value> = every["result"]["structuredContent"]["items"].as_array().unwrap().iter().map(|c| c["id"].clone()).collect();
+    assert!(every.len() > 2, "{every:?}");
+    let named = sc["not_shown"].as_array().unwrap();
+    assert_eq!(named, &[&every[..1], &every[2..]].concat(), "{sc}");
+    let all = call(&mut s, 8, "tools/call", json!({"name": "list_commands", "arguments": {"query": "theme"}}));
+    assert!(all["result"]["structuredContent"].get("not_shown").is_none(), "every match shown, nothing named");
     // The command's own parameters stay inside `params`.
     tool(&mut s, "execute", json!({"command": "slide.new", "params": {"layout": "blank"}}));
     let tools = call(&mut s, 5, "tools/list", json!({}));

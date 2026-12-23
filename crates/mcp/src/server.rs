@@ -1472,6 +1472,14 @@ impl Server {
                 warnings.extend(o.warnings);
                 let mut v = o.value;
                 let (mut trimmed, mut total, mut offset) = (None, None, 0usize);
+                // WHIQ (ledger point 122, owner 2026-12-23): a query's matches the page leaves out are named by id, so no command sits
+                // behind a page
+                let queried = name == "list_commands" && args.get("query").and_then(Value::as_str).is_some_and(|q| !q.is_empty());
+                let ids: Vec<Value> = if queried {
+                    v.pointer("/items").and_then(Value::as_array).into_iter().flatten().filter_map(|c| c.get("id").cloned()).collect()
+                } else {
+                    Vec::new()
+                };
                 if read_only {
                     let from = args.get("continue_from").and_then(Value::as_u64).unwrap_or(0) as usize;
                     offset = args.get("offset").and_then(Value::as_u64).map_or(from, |o| o as usize);
@@ -1486,7 +1494,13 @@ impl Server {
                     // AGREED LIMIT (owner, 2026-11-28): a page is sized to the answer rule less 4,096 characters for the paging words — why: item 26 rule 2 — necessary because they ride in the same answer.
                     trimmed = contract::trim_list(&mut v, max - 4096, command.eq_ignore_ascii_case("text.find").then_some("/matches"));
                 }
+                let shown = v.pointer("/items").and_then(Value::as_array).map_or(0, Vec::len);
+                let not_shown: Vec<Value> =
+                    ids.into_iter().enumerate().filter(|(i, _)| *i < offset || *i >= offset.saturating_add(shown)).map(|(_, id)| id).collect();
                 let mut sc = if v.is_object() { v } else { json!({"result": v}) };
+                if !not_shown.is_empty() {
+                    sc["not_shown"] = Value::Array(not_shown);
+                }
                 if let Some(t) = &trimmed {
                     let from = offset + t.kept;
                     sc["truncated"] = json!(true);
