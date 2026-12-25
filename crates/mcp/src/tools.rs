@@ -74,7 +74,8 @@ fn tool(name: &str, title: &str, desc: &str, schema: Value, read_only: bool) -> 
                 .or_insert(json!({"type": "boolean", "description": "Run as a job: answer at once with a job_id and poll job_status"}));
             // WHIQ (item 26, rule 2): a reading tool pages by size (`continue_from`); a tool that changes the presentation is never
             // called again for the rest of its answer (that would repeat its changes): its answer is cut by structure, whole in a file
-            if read_only && !props.contains_key("offset") {
+            // (open, a reader since point 144, takes none: called again it opens the file again)
+            if read_only && !props.contains_key("offset") && name != "open" {
                 props.entry("continue_from").or_insert(
                     json!({"type": "integer", "minimum": 0, "description": "Where to resume an answer cut to the answer size (its continue_from)"}),
                 );
@@ -82,9 +83,9 @@ fn tool(name: &str, title: &str, desc: &str, schema: Value, read_only: bool) -> 
             // (review of item 64) `overwrite` is an argument of the tools that write a file, in their schemas; on any other tool it
             // was taken and did nothing
             if WRITES_FILES.contains(&name) {
-                props.entry("overwrite").or_insert(
-                    json!({"type": "boolean", "description": "Replace an existing file at the path instead of renaming it OLD_<name>"}),
-                );
+                props
+                    .entry("overwrite")
+                    .or_insert(json!({"type": "boolean", "description": "Replace an existing file at the path instead of renaming it OLD_<name>"}));
             }
         }
     }
@@ -281,7 +282,8 @@ pub fn tool_definitions() -> Vec<Value> {
             "Open presentation",
             "Open a .deckcraft or PowerPoint file (.pptx, .potx, .ppsx, or macro-enabled .pptm, .potm, .ppsm) by path (relative paths are inside the write root) and make it active; the answer gives its `document` handle. A PowerPoint file is also checked for what a save would drop (`would_drop`: said only when something would). A very large file opens as a job: the answer is a job_id; poll job_status.",
             obj(json!({"path": string("File path"), "async": boolean("Open as a job even when the file is small")}), &["path"]),
-            false,
+            // WHIQ (point 144): opening a deck to read it changes no file — a reader, as every engine's open
+            true,
         ),
         tool(
             "save",

@@ -47,6 +47,15 @@ pub struct PackageNames {
     pub app: Option<(String, Arc<Vec<u8>>)>,
 }
 
+impl PackageNames {
+    /// WHIQ (point 138): whether the file's comments are classic (PowerPoint 2019 and earlier) — a file holds one form of comments,
+    /// the first comment deciding it (Microsoft, "Modern comments in PowerPoint"), so a save writes them in that form again: with
+    /// both, PowerPoint showed every comment twice.
+    pub fn classic_comments(&self) -> bool {
+        self.comments.values().any(|c| c.0.is_some()) && self.comments.values().all(|c| c.1.is_none())
+    }
+}
+
 /// The package a presentation came from and the model as it was read.
 #[derive(Debug, Default)]
 pub struct PackageSource {

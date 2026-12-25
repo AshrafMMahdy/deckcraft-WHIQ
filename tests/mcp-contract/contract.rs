@@ -96,7 +96,11 @@ fn names_and_arguments_are_taken_as_listed_and_others_refused_in_words() {
     assert!(e.to_string().contains("`junk` is not a param of this command (it takes: index"), "{e}");
     // (item 26, rule 1: a number sent as text is refused in words — it was read as the number)
     let e = m.err("execute", json!({"command": "slide.go", "params": {"index": "0"}}));
-    assert!(e["reason"].as_str().unwrap().contains("`index` takes integer, and a string was sent") && e["reason"].as_str().unwrap().contains("without quotes"), "{e}");
+    assert!(
+        e["reason"].as_str().unwrap().contains("`index` takes integer, and a string was sent")
+            && e["reason"].as_str().unwrap().contains("without quotes"),
+        "{e}"
+    );
     let e = m.err("execute", json!({"command": "shape.sizePosition", "params": {"w": "100"}}));
     assert!(e["reason"].as_str().unwrap().contains("`w` takes number, and a string was sent"), "{e}");
     let e = m.err("execute", json!({"command": "shape.insert", "params": {"preset": "rect", "rect": [1, 2, "3", 4]}}));
@@ -296,7 +300,8 @@ fn one_answer_size_reading_tools_page_and_editing_tools_list_25() {
     }
     assert_eq!(seen.len(), 1500, "every slide once");
     // a changing tool takes no continue_from: it is not an argument there, refused and nothing done
-    let e = m.err("batch", json!({"commands": [{"command": "slide.new", "params": {"layout": "titleAndContent", "title": "x"}}], "continue_from": 5}));
+    let e =
+        m.err("batch", json!({"commands": [{"command": "slide.new", "params": {"layout": "titleAndContent", "title": "x"}}], "continue_from": 5}));
     assert!(e["reason"].as_str().unwrap().contains("`continue_from` is not an argument"), "{e}");
     // rule 1: a negative index, a value outside an enum, a flag as text — refused in words, nothing done
     let e = m.err("render", json!({"slide": -1}));
@@ -316,7 +321,11 @@ fn one_answer_size_reading_tools_page_and_editing_tools_list_25() {
     native_deck(&mut m, None, &[json!({"title": "x".repeat(200_000), "bullets": ["a"]}), json!({"title": "after", "bullets": ["a"]})], None);
     let r = m.call("inspect", json!({}));
     assert!(r["structuredContent"].to_string().encode_utf16().count() <= 131_072, "within the rule");
-    assert!(r["structuredContent"].to_string().contains("result_truncated") || r["structuredContent"]["continue_from"].as_u64() != Some(0), "{}", r.to_string().chars().take(400).collect::<String>());
+    assert!(
+        r["structuredContent"].to_string().contains("result_truncated") || r["structuredContent"]["continue_from"].as_u64() != Some(0),
+        "{}",
+        r.to_string().chars().take(400).collect::<String>()
+    );
     let next = m.ok("list_commands", json!({"offset": 3, "limit": 5}));
     assert!(next["items"].as_array().unwrap().len() == 5 && next["offset"] == 3 && next["total"].as_u64().unwrap() > 5, "{next}");
     // the old size argument is not one this tool takes
@@ -372,7 +381,10 @@ fn a_save_after_a_memory_eviction_writes_the_auto_saved_work() {
     let mut built = Value::Null;
     for _ in 0..2 {
         m.ok("new", json!({}));
-        let r = m.call("execute", json!({"command": "slide.new", "params": {"layout": "titleAndContent", "title": "Saved after the eviction", "body": "a"}}));
+        let r = m.call(
+            "execute",
+            json!({"command": "slide.new", "params": {"layout": "titleAndContent", "title": "Saved after the eviction", "body": "a"}}),
+        );
         if r["isError"] == false {
             built = r;
             break;
@@ -588,7 +600,10 @@ fn annotations_tell_reads_from_writes() {
     let dir = scratch("annotations");
     let mut m = start(&dir, &[], &[]);
     let tools = m.request("tools/list", json!({}))["result"]["tools"].as_array().unwrap().clone();
-    let reads = ["list_commands", "inspect", "render", "server_status", "job_status"];
+    // (point 144: open is a reader, with no continue_from — called again it opens the file again)
+    let reads = ["list_commands", "inspect", "render", "server_status", "job_status", "open"];
+    let open = tools.iter().find(|t| t["name"] == "open").unwrap();
+    assert!(open["inputSchema"]["properties"].get("continue_from").is_none(), "{open}");
     let destructive = ["execute", "batch", "save", "close"];
     let idempotent = ["cancel", "evict", "render_preview", "export_markdown"];
     assert_eq!(tools.len(), 15, "the thirteen tools and the platform's two (headless)");
@@ -966,10 +981,7 @@ fn a_cut_answer_is_saved_whole_in_the_write_root() {
     let mut m = start(&dir, &[], &[]);
     let root = dir.to_string_lossy().to_string();
     // a tool's error (answered by the worker) and a server error (answered at once: an unknown job)
-    for (tool, args) in [
-        ("open", json!({"path": format!("{}.pptx", "x".repeat(300_000))})),
-        ("job_status", json!({"job_id": "x".repeat(300_000)})),
-    ] {
+    for (tool, args) in [("open", json!({"path": format!("{}.pptx", "x".repeat(300_000))})), ("job_status", json!({"job_id": "x".repeat(300_000)}))] {
         let r = m.call(tool, args);
         let path = r["structuredContent"]["result_truncated"]["full_result_path"].as_str().unwrap_or("").to_string();
         assert!(

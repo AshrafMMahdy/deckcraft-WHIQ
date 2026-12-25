@@ -1188,6 +1188,11 @@ impl Default for Presentation {
 }
 
 impl Presentation {
+    /// WHIQ (point 138): this deck's comments are classic, as the file it came from held them (`PackageNames::classic_comments`).
+    pub fn classic_comments(&self) -> bool {
+        self.source.get().is_some_and(|s| s.names.classic_comments())
+    }
+
     /// A fresh id, unique across slides, shapes, layouts, masters and media in this deck. `None`
     /// once every id is in use (a hostile file can arrive that way): the deck cannot grow
     /// further, and callers must refuse the change rather than duplicate ids (#407).

@@ -4028,3 +4028,25 @@ fn item76_the_session_keeps_the_last_command_not_a_journal() {
     assert_eq!(s.commands_run, n + 1);
     assert_eq!(s.last_command.as_ref().map(|(id, _)| id.as_str()), Some("shape.insert"));
 }
+
+/// WHIQ (point 138): a deck whose comments came classic keeps that form on save, and a classic comment has no resolved state:
+/// resolving one is refused in words (what to do instead), nothing changed; a deck of the modern form resolves as before.
+#[test]
+fn a_classic_comment_cannot_be_resolved() {
+    use deckcraft_model::source::{PackageNames, PackageSource, Source};
+    let mut s = session();
+    s.execute("comment.add", &json!({"text": "first"})).unwrap();
+    s.execute("comment.resolve", &json!({"index": 0})).unwrap();
+    assert!(s.doc().unwrap().doc.slides[0].comments[0].resolved, "the modern form resolves");
+    s.execute("comment.resolve", &json!({"index": 0, "resolved": false})).unwrap();
+    let slide = s.doc().unwrap().doc.slides[0].id;
+    let mut names = PackageNames::default();
+    names.comments.insert(slide, (Some("ppt/comments/comment1.xml".into()), None));
+    std::sync::Arc::make_mut(&mut s.doc_mut().unwrap().doc).source =
+        Source(Some(std::sync::Arc::new(PackageSource { names: std::sync::Arc::new(names), pristine: None })));
+    let e = s.execute("comment.resolve", &json!({"index": 0})).unwrap_err().to_string();
+    assert!(e.contains("classic comments") && e.contains("no resolved state") && e.contains("reply to the comment"), "{e}");
+    assert!(!s.doc().unwrap().doc.slides[0].comments[0].resolved, "nothing changed");
+    // reopening one (resolved: false) is no change of form, and is taken
+    s.execute("comment.resolve", &json!({"index": 0, "resolved": false})).unwrap();
+}

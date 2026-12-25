@@ -146,8 +146,7 @@ fn tool_def(name: &str) -> Option<Value> {
 /// Tools that act on an open presentation.
 fn needs_document(name: &str, args: &Value) -> bool {
     match name {
-        "list_commands" | "new" | "open" | "server_status" | "job_status" | "evict" | "cancel" | "select_tool" | "screenshot"
-        | "call_app" => false,
+        "list_commands" | "new" | "open" | "server_status" | "job_status" | "evict" | "cancel" | "select_tool" | "screenshot" | "call_app" => false,
         "execute" => !args.get("command").and_then(Value::as_str).is_some_and(command_needs_no_document),
         // WHIQ: a file named by `path` is read for the window, without an open presentation.
         "render_preview" | "export_markdown" => args.get("path").and_then(Value::as_str).is_none_or(|p| p.trim().is_empty()),
@@ -1008,7 +1007,8 @@ impl Server {
                 "pass `command`: a command id from list_commands, e.g. slide.new",
             ));
         }
-        let ids: Vec<&str> = deckcraft_engine::command_specs().iter().map(|c| c.id).chain([crate::commands::FORMAT_SHAPE, crate::commands::DRAW_INK]).collect();
+        let ids: Vec<&str> =
+            deckcraft_engine::command_specs().iter().map(|c| c.id).chain([crate::commands::FORMAT_SHAPE, crate::commands::DRAW_INK]).collect();
         // A connected app may know commands this build does not: pass unknown ids through then.
         if self.backend.has_ui() && !ids.contains(&id) {
             return Ok(id.to_string());
@@ -1403,7 +1403,10 @@ impl Server {
                             o.insert("index".into(), i);
                         }
                         o.insert("document".into(), json!(handle_of(d.uid)));
-                        o.insert("documents_touched".into(), json!({"opened": [{"document": handle_of(d.uid), "path": d.path.as_deref().map(absolute)}], "active": handle_of(d.uid)}));
+                        o.insert(
+                            "documents_touched".into(),
+                            json!({"opened": [{"document": handle_of(d.uid), "path": d.path.as_deref().map(absolute)}], "active": handle_of(d.uid)}),
+                        );
                     }
                     if let (Some(Value::Object(mut extra)), Some(o)) = (check, v.as_object_mut()) {
                         // (the job's own bounds join any warnings the adoption gave)
@@ -1465,7 +1468,8 @@ impl Server {
         let max = crate::answer_cap::MAX_ANSWER_CHARS;
         // (item 29.8) a command that only reads (text.find, slide.inspect…) pages like a reading tool: calling it again is safe
         let command = (name == "execute").then(|| args.get("command").and_then(Value::as_str)).flatten().unwrap_or_default();
-        let read_only = crate::tools::read_only(name) || crate::commands::reads_only(command);
+        // (open, a reader since point 144, is answered as before: its answer is not paged by size — calling it again reopens)
+        let read_only = (crate::tools::read_only(name) && name != "open") || crate::commands::reads_only(command);
         let dir = self.shared.config.write_root.clone();
         match outcome {
             Ok(o) => {

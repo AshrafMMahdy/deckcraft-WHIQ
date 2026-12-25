@@ -18,7 +18,7 @@ use deckcraft_model::{
 };
 
 use crate::PptxError;
-use crate::opc::{self, NS_A, NS_P, NS_P14, NS_P188, NS_R, PackageOut, RelsOut};
+use crate::opc::{self, NS_A, NS_P, NS_P14, NS_P15, NS_P188, NS_R, PackageOut, RelsOut};
 use crate::xml::{A, W};
 
 pub(crate) const CT_PRES: &str = "application/vnd.openxmlformats-officedocument.presentationml.presentation.main+xml";
@@ -32,8 +32,7 @@ pub(crate) const CT_SHOW_MACRO: &str = "application/vnd.ms-powerpoint.slideshow.
 /// WHIQ (item 29.8.2): the kept parts that are the presentation's macros: its VBA project and what that links (its signature,
 /// its data), lower-case. A macro-free package (.pptx, .potx, .ppsx) is written without them, as PowerPoint saves it.
 pub fn macro_parts(p: &Presentation) -> Vec<String> {
-    let mut names: Vec<String> =
-        p.kept_parts.iter().filter(|k| k.rel_type.ends_with("/vbaProject")).map(|k| k.name.to_ascii_lowercase()).collect();
+    let mut names: Vec<String> = p.kept_parts.iter().filter(|k| k.rel_type.ends_with("/vbaProject")).map(|k| k.name.to_ascii_lowercase()).collect();
     let mut i = 0;
     while let Some(n) = names.get(i).cloned() {
         let rels = opc::rels_path(&n);
@@ -224,7 +223,8 @@ impl Exp<'_> {
         let name = format!("ppt/tags/tag{}.xml", self.n_tags);
         let mut w = W::new();
         root_open(&mut w, "p:tagLst", A::new());
-        for (n, v) in tags.iter() { // (item 76: every tag — it was 10,000)
+        for (n, v) in tags.iter() {
+            // (item 76: every tag — it was 10,000)
             w.empty("p:tag", A::new().a("name", n).a("val", v));
         }
         w.close("p:tagLst");
@@ -683,6 +683,7 @@ fn build_package(p: &Presentation, main_ct: &str, on: &mut dyn FnMut(&'static st
 fn build_written(p: &Presentation, main_ct: &str, on: &mut dyn FnMut(&'static str, usize, usize) -> bool) -> Result<PackageOut, PptxError> {
     let source_names = p.source.get().map(|s| s.names.clone());
     let src_names = source_names.as_deref();
+    let classic_comments = src_names.is_some_and(|n| n.classic_comments());
     let namer = keep::Namer::new(p);
     let p = sanitized(p, main_ct);
     let p: &Presentation = &p;
@@ -877,23 +878,26 @@ fn build_written(p: &Presentation, main_ct: &str, on: &mut dyn FnMut(&'static st
         if !s.comments.is_empty() {
             // (item 29.8.2) the names the comment parts had in the file
             let had = src_names.and_then(|n| n.comments.get(&s.id));
-            let cname = x.namer.name(had.and_then(|h| h.0.as_ref()), "ppt/comments/comment");
-            so.rels.add("comments", &opc::relative(&sname, &cname), false);
-            x.pkg.xml_part(&cname, CT_COMMENTS, comments_xml(&s.comments, &mut authors));
-            // The modern threaded part next to the flattened legacy one (issue #70):
-            // PowerPoint 2021+ and DeckCraft read replies and resolved state from it,
-            // older readers keep the legacy part.
-            let mname = x.namer.name(had.and_then(|h| h.1.as_ref()), "ppt/comments/modernComment");
-            let rid = so.rels.add(RT_COMMENTS_MODERN, &opc::relative(&sname, &mname), false);
-            x.pkg.xml_part(&mname, CT_COMMENTS_MODERN, modern_comments_xml(&s.comments, &cname, &mut authors));
-            comment_rel = Some(rid);
+            // WHIQ (point 138): one form of comments a file, as PowerPoint keeps it (the first comment decides): a deck whose comments
+            // came classic is saved classic, replies threaded as PowerPoint 2013+ threads them; any other the modern threaded part
+            // (issue #70: replies nest and the resolved state is kept). Both together, PowerPoint showed every comment twice.
+            if classic_comments {
+                let cname = x.namer.name(had.and_then(|h| h.0.as_ref()), "ppt/comments/comment");
+                so.rels.add("comments", &opc::relative(&sname, &cname), false);
+                x.pkg.xml_part(&cname, CT_COMMENTS, comments_xml(&s.comments, &mut authors));
+            } else {
+                let mname = x.namer.name(had.and_then(|h| h.1.as_ref()), "ppt/comments/modernComment");
+                let rid = so.rels.add(RT_COMMENTS_MODERN, &opc::relative(&sname, &mname), false);
+                x.pkg.xml_part(&mname, CT_COMMENTS_MODERN, modern_comments_xml(&s.comments, &mname, &mut authors));
+                comment_rel = Some(rid);
+            }
         }
         let xml = slide_xml(&mut x, &mut so, s, comment_rel.as_deref());
         x.pkg.xml_part(&sname, CT_SLIDE, xml);
         x.pkg.rels(&sname, &so.rels);
         slide_rids.push(pres.rels.add("slide", &opc::relative("ppt/presentation.xml", &sname), false));
     }
-    if !authors.is_empty() {
+    if !authors.is_empty() && classic_comments {
         let had = src_names.map(|n| &n.comment_authors);
         let name_owned = match had.and_then(|h| h.0.as_ref()) {
             Some(o) => x.namer.name(Some(o), "ppt/commentAuthors"),
@@ -909,6 +913,9 @@ fn build_written(p: &Presentation, main_ct: &str, on: &mut dyn FnMut(&'static st
         w.close("p:cmAuthorLst");
         x.pkg.xml_part(name, CT_AUTHORS, w.finish());
         pres.rels.add("commentAuthors", &opc::relative("ppt/presentation.xml", name), false);
+    }
+    if !authors.is_empty() && !classic_comments {
+        let had = src_names.map(|n| &n.comment_authors);
         // The modern authors part the threaded comments' authorId GUIDs point at.
         let mut w = W::new();
         w.open("p188:authorLst", A::new().a("xmlns:p188", NS_P188));
@@ -1160,14 +1167,9 @@ fn notes_xml(x: &mut Exp, o: &mut Out, notes: &TextBody) -> Vec<u8> {
 fn comments_xml(list: &[Comment], authors: &mut Vec<(String, String, u32)>) -> Vec<u8> {
     let mut w = W::new();
     root_open(&mut w, "p:cmLst", A::new());
-    let mut flat: Vec<&Comment> = vec![];
-    for c in list.iter() { // (item 76: every comment and reply — they were 10,000 and 1,000)
-        flat.push(c);
-        for r in c.replies.iter() {
-            flat.push(r);
-        }
-    }
-    for c in flat {
+    // (item 76: every comment and reply — they were 10,000 and 1,000.) WHIQ (point 138): a reply is a comment of its own naming its
+    // parent (p15:threadingInfo, as PowerPoint 2013+ threads a classic comment's replies), the parent by its author and number.
+    fn one(w: &mut W, c: &Comment, parent: Option<(usize, u32)>, authors: &mut Vec<(String, String, u32)>) {
         let ai = author_slot(c, authors);
         let idx = match authors.get_mut(ai) {
             Some(a) => {
@@ -1181,7 +1183,22 @@ fn comments_xml(list: &[Comment], authors: &mut Vec<(String, String, u32)>) -> V
         let pos = |v: f64| if v.is_finite() { (v * 8.0).round().clamp(0.0, 1.0e9) as i64 } else { 0 };
         w.empty("p:pos", A::new().a("x", pos(c.x)).a("y", pos(c.y)));
         w.elt("p:text", &c.text);
+        if let Some((pa, pi)) = parent {
+            w.open0("p:extLst");
+            w.open("p:ext", A::new().a("uri", "{C676402C-5697-4E1C-873F-D02D1690AC5C}"));
+            w.open("p15:threadingInfo", A::new().a("xmlns:p15", NS_P15).a("timeZoneBias", 0));
+            w.empty("p15:parentCm", A::new().a("authorId", pa).a("idx", pi));
+            w.close("p15:threadingInfo");
+            w.close("p:ext");
+            w.close("p:extLst");
+        }
         w.close("p:cm");
+        for r in c.replies.iter() {
+            one(w, r, Some((ai, idx)), authors);
+        }
+    }
+    for c in list.iter() {
+        one(&mut w, c, None, authors);
     }
     w.close("p:cmLst");
     w.finish()
@@ -1227,7 +1244,9 @@ fn modern_comment(w: &mut W, c: &Comment, part: &str, ti: usize, authors: &mut V
     w.empty("p188:pos", A::new().a("x", emu(c.x)).a("y", emu(c.y)));
     // (the reader's 4 levels of replies, marked there; deeper ones are not saved, said — item 76 review)
     if depth >= 4 && !c.replies.is_empty() {
-        deckcraft_geom::limits::hit("pptx-reply-depth-write", || "comment replies nested deeper than 4 levels were not saved (PowerPoint's replies are one level)".to_string());
+        deckcraft_geom::limits::hit("pptx-reply-depth-write", || {
+            "comment replies nested deeper than 4 levels were not saved (PowerPoint's replies are one level)".to_string()
+        });
     }
     if depth < 4 && !c.replies.is_empty() {
         w.open0("p188:replyLst");
@@ -1323,7 +1342,8 @@ fn write_embedded_fonts(x: &mut Exp, o: &mut Out) -> Vec<WrittenFont> {
         bold_italic: Option<MediaId>,
     }
     let mut plans = Vec::new();
-    for font in x.p.embedded_fonts.iter() { // (item 76: every embedded font, its whole name — they were 64 and 255 characters)
+    for font in x.p.embedded_fonts.iter() {
+        // (item 76: every embedded font, its whole name — they were 64 and 255 characters)
         let typeface = font.typeface.trim();
         if typeface.is_empty() {
             continue;

@@ -287,7 +287,13 @@ fn comments_and_their_authors_stay_one_when_a_new_author_comments() {
     let mut second = first.clone();
     second.id = deckcraft_model::SlideId(p.alloc_id().expect("id"));
     p.slides.push(Arc::new(second));
-    let c = |author: &str| Comment { author: author.into(), initials: author[..1].into(), text: format!("by {author}"), date: "2026-12-01T10:00:00Z".into(), ..Default::default() };
+    let c = |author: &str| Comment {
+        author: author.into(),
+        initials: author[..1].into(),
+        text: format!("by {author}"),
+        date: "2026-12-01T10:00:00Z".into(),
+        ..Default::default()
+    };
     Arc::make_mut(&mut p.slides[0]).comments.push(c("Bea"));
     Arc::make_mut(&mut p.slides[1]).comments.push(c("Cal"));
     let bytes = deckcraft_pptx::export(&p).expect("export");
@@ -340,10 +346,10 @@ fn comments_and_their_authors_stay_one_when_a_new_author_comments() {
     };
     // each comment's author id names its author: "by X" is X's
     let attr = |el: &str, a: &str| el.split(&format!("{a}=\"")).nth(1).and_then(|t| t.split('"').next()).unwrap_or("").to_string();
-    let authors = |xml: &str, tag: &str| -> Vec<(String, String)> {
-        xml.split(tag).skip(1).map(|el| (attr(el, "id"), attr(el, "name"))).collect()
-    };
-    let legacy = authors(&text(&out, "ppt/commentAuthors.xml"), "<p:cmAuthor ");
+    let authors = |xml: &str, tag: &str| -> Vec<(String, String)> { xml.split(tag).skip(1).map(|el| (attr(el, "id"), attr(el, "name"))).collect() };
+    // (point 138: a deck that did not come classic holds the modern form alone)
+    assert!(!names.iter().any(|n| n == "ppt/commentAuthors.xml"), "{names:?}");
+    let legacy = part(&out, "ppt/commentAuthors.xml").map(|b| authors(&String::from_utf8(b).expect("utf8"), "<p:cmAuthor ")).unwrap_or_default();
     let modern = part(&out, "ppt/authors.xml").map(|b| authors(&String::from_utf8(b).expect("utf8"), "<p188:author ")).unwrap_or_default();
     let mut checked = 0;
     for n in names.iter().filter(|n| n.starts_with("ppt/comments/") && !n.contains("/_rels/")) {

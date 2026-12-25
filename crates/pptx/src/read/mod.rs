@@ -183,7 +183,8 @@ pub(crate) fn is_model3d(rel: &opc::Rel) -> bool {
 
 fn choice_has_model3d(el: &El, rels: &Rels) -> bool {
     fn rec(el: &El, rels: &Rels, depth: usize) -> bool {
-        if depth > crate::xml::MAX_DEPTH { // (the XML's own depth; it was 16)
+        if depth > crate::xml::MAX_DEPTH {
+            // (the XML's own depth; it was 16)
             return false;
         }
         if el.is("contentPart")
@@ -201,7 +202,8 @@ fn choice_has_model3d(el: &El, rels: &Rels) -> bool {
 pub fn tags(imp: &Imp, part: &Part, holder: &El) -> Vec<(String, String)> {
     let Some(list) = holder.child("custDataLst") else { return vec![] };
     let mut out = Vec::new();
-    for t in list.children_named("tags") { // (item 76: every one the file holds — a count over what is already read; it was the first 100 lists, 10,000 tags)
+    for t in list.children_named("tags") {
+        // (item 76: every one the file holds — a count over what is already read; it was the first 100 lists, 10,000 tags)
         let Some(doc) = t.attr("r:id").and_then(|id| part.rels.get(id)).and_then(|r| imp.pkg.xml(&r.target)) else { continue };
         for tag in doc.root.children_named("tag") {
             if let Some(name) = tag.attr("name") {
@@ -497,7 +499,11 @@ fn resolve_mc_rels(el: &mut El, depth: usize, rels: Option<&Rels>) {
                                 if let Some(rid) = &mac_pdf
                                     && e.is("blipFill")
                                 {
-                                    e.children.push(Node::El(El { name: "whiqMacPdf".into(), attrs: vec![("r:embed".into(), rid.clone())], children: vec![] }));
+                                    e.children.push(Node::El(El {
+                                        name: "whiqMacPdf".into(),
+                                        attrs: vec![("r:embed".into(), rid.clone())],
+                                        children: vec![],
+                                    }));
                                 }
                                 // Carry namespace declarations from the branch onto its content.
                                 for (k, v) in b.attrs.iter().chain(ac.attrs.iter()) {
@@ -644,7 +650,6 @@ fn import_package(pkg: &Package, on_slide: &mut dyn FnMut(usize, usize) -> bool)
         .child("sldIdLst")
         .map(|l| {
             l.children_named("sldId")
-
                 .filter_map(|s| Some((s.u32("id").unwrap_or(0), pres_part.rels.target(s.attr("r:id").unwrap_or(""))?.to_string())))
                 .collect()
         })
@@ -797,7 +802,8 @@ fn import_package(pkg: &Package, on_slide: &mut dyn FnMut(usize, usize) -> bool)
         // WHIQ (item 72): the default resolution for pictures (`p14:defaultImageDpi`); the extension itself is kept below.
         p.default_image_dpi = ext.find("defaultImageDpi").and_then(|e| e.u32("val")).filter(|v| *v > 0);
         if let Some(sl) = ext.find("sectionLst") {
-            for s in sl.children_named("section") { // (item 76: every one the file holds — a count over what is already read; it was the first 10,000)
+            for s in sl.children_named("section") {
+                // (item 76: every one the file holds — a count over what is already read; it was the first 10,000)
                 let slides = s
                     .child("sldIdLst")
                     .map(|l| l.children_named("sldId").filter_map(|x| x.u32("id").and_then(|i| file_slide_ids.get(&i).copied())).collect())
@@ -944,7 +950,6 @@ fn import_package(pkg: &Package, on_slide: &mut dyn FnMut(usize, usize) -> bool)
     src.finish(pkg, &pres_path, &mut p);
     Ok((p, std::mem::take(&mut imp.not_kept)))
 }
-
 
 /// `p:embeddedFontLst`: each typeface and the font parts its four face slots point at.
 fn read_embedded_fonts(imp: &mut Imp, pres: &Part, root: &El) -> Vec<EmbeddedFont> {
@@ -1173,7 +1178,6 @@ fn walk_shapes_mut(shapes: &mut [deckcraft_model::Shape], f: &mut dyn FnMut(&mut
 fn table_styles(imp: &mut Imp, part: &Part, root: &El) -> Vec<deckcraft_model::table::TableStyleDef> {
     use deckcraft_model::table::{TableBorder, TablePart, TablePartStyle, TableStyleDef};
     root.children_named("tblStyle")
-
         .filter_map(|st| {
             let id = st.attr("styleId")?.to_ascii_uppercase();
             let mut def = TableStyleDef { id, name: st.attr("styleName").unwrap_or("").to_string(), raw: part.keep(st), ..Default::default() };
@@ -1291,7 +1295,8 @@ fn read_master(imp: &mut Imp, path: &str, doc: &Doc, docs: &HashMap<String, Doc>
             lpaths.push(r.target.clone());
         }
     }
-    for lp in lpaths.iter() { // (item 76: every one the file holds — a count over what is already read; it was the first 1,000)
+    for lp in lpaths.iter() {
+        // (item 76: every one the file holds — a count over what is already read; it was the first 1,000)
         let key = opc::norm(lp);
         if layout_by_part.contains_key(&key) {
             continue;
@@ -1441,7 +1446,9 @@ fn read_comments(pkg: &Package, pres: &Part, root: &El, modern: bool) -> Vec<Com
             e.child("replyLst").map(|l| l.children_named("reply").map(|r| one(r, authors, depth + 1, scale)).collect()).unwrap_or_default()
         } else {
             if e.child("replyLst").is_some_and(|l| l.children_named("reply").next().is_some()) {
-                deckcraft_geom::limits::hit("pptx-reply-depth", || "comment replies nested deeper than 4 levels were left out (PowerPoint's replies are one level)".to_string());
+                deckcraft_geom::limits::hit("pptx-reply-depth", || {
+                    "comment replies nested deeper than 4 levels were left out (PowerPoint's replies are one level)".to_string()
+                });
             }
             Vec::new()
         };
@@ -1457,7 +1464,30 @@ fn read_comments(pkg: &Package, pres: &Part, root: &El, modern: bool) -> Vec<Com
             shape: None,
         }
     }
-    root.children_named("cm").map(|c| one(c, &authors, 0, scale)).collect() // (item 76: every one the file holds — a count over what is already read; it was the first 10,000 comments and 1,000 replies)
+    // (item 76: every one the file holds — a count over what is already read; it was the first 10,000 comments and 1,000 replies)
+    if modern {
+        return root.children_named("cm").map(|c| one(c, &authors, 0, scale)).collect();
+    }
+    // WHIQ (point 138): a classic reply is a comment of its own naming its parent (p15:threadingInfo/p15:parentCm, by author and
+    // number, as PowerPoint 2013+ threads them): it is read as that comment's reply — read flat, it came back as a comment of its own.
+    let key = |e: &El| (e.attr("authorId").unwrap_or("").to_string(), e.attr("idx").unwrap_or("").to_string());
+    let mut out: Vec<Comment> = vec![];
+    let mut tops: HashMap<(String, String), usize> = HashMap::new();
+    for c in root.children_named("cm") {
+        let parent = c.find("parentCm").map(key).and_then(|k| tops.get(&k).copied());
+        let comment = one(c, &authors, 0, scale);
+        match parent {
+            Some(i) => {
+                tops.insert(key(c), i);
+                out[i].replies.push(comment);
+            }
+            None => {
+                tops.insert(key(c), out.len());
+                out.push(comment);
+            }
+        }
+    }
+    out
 }
 
 fn read_show(sp: &El, shows: &HashMap<String, String>) -> ShowSettings {

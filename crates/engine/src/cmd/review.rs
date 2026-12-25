@@ -13,7 +13,15 @@ pub fn specs() -> Vec<CommandSpec> {
         cmd!("comment.add", "New Comment", ["Review", "Comments"], Some("Cmd+Alt+M"), "{text, x?, y?, id?: shape}", has_slide, add),
         cmd!("comment.reply", "Reply", ["Comments"], None, "{index, text}", has_slide, reply),
         cmd!("comment.delete", "Delete Comment", ["Review", "Comments"], None, "{index? | all?: bool}", has_slide, delete),
-        cmd!("comment.resolve", "Resolve Thread", ["Comments"], None, "{index, resolved?: bool}", has_slide, resolve),
+        cmd!(
+            "comment.resolve",
+            "Resolve Thread",
+            ["Comments"],
+            None,
+            "{index, resolved?: bool} (a deck whose comments are classic, as PowerPoint 2019 and earlier write them, has no resolved state)",
+            has_slide,
+            resolve
+        ),
         cmd!(query "comment.list", "Comments", [], None, "{slide?} → comments", has_slide, list),
         cmd!(
             noundo "comment.next",
@@ -173,6 +181,13 @@ fn delete(s: &mut Session, p: &Value) -> Result<Value> {
 fn resolve(s: &mut Session, p: &Value) -> Result<Value> {
     let i = opt_usize_param(p, "index", "comment.resolve")?.ok_or_else(|| bad("comment.resolve", "missing `index`"))?;
     let v = bool_or(p, "resolved", true);
+    // WHIQ (point 138): a classic comment has no resolved state (the deck keeps the form of comments its file had, as PowerPoint does)
+    if v && s.doc()?.doc.classic_comments() {
+        return Err(bad(
+            "comment.resolve",
+            "this deck's comments are classic comments (the form of PowerPoint 2019 and earlier), which have no resolved state, and the deck is saved in the form its file had: reply to the comment to close it, or delete it",
+        ));
+    }
     s.edit(|doc, sel| {
         let sl = Arc::make_mut(doc.slides.get_mut(sel.slide).ok_or_else(|| bad("comment.resolve", "no slide"))?);
         sl.comments.get_mut(i).ok_or_else(|| bad("comment.resolve", "no such comment"))?.resolved = v;
@@ -635,7 +650,10 @@ fn custom_show(s: &mut Session, p: &Value) -> Result<Value> {
         None | Some(Value::Null) => vec![],
         Some(Value::Array(a)) => a
             .iter()
-            .map(|v| super::index_param(&json!({ "slides": v }), "slides", "show.customShow", n, "slides")?.ok_or_else(|| bad("show.customShow", "a `slides` entry is null")))
+            .map(|v| {
+                super::index_param(&json!({ "slides": v }), "slides", "show.customShow", n, "slides")?
+                    .ok_or_else(|| bad("show.customShow", "a `slides` entry is null"))
+            })
             .collect::<Result<_>>()?,
         Some(v) => return Err(bad("show.customShow", format!("`slides` is a list of slide indexes, not {v}"))),
     };
