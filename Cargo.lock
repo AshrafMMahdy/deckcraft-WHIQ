@@ -1161,7 +1161,6 @@ dependencies = [
  "deckcraft-model",
  "image",
  "log",
- "ooxml-check",
  "quick-xml",
  "serde_json",
  "thiserror 2.0.21",

@@ -27,6 +27,9 @@ pub fn part(s: &Schema, root_node: &Node, root: usize) -> Vec<Issue> {
     }
     let mut v = V { s, out: &mut out };
     v.element(root_node, root, &path, &Scope::root());
+    // an alternative view of mc:AlternateContent meets what the first view met: each issue once
+    let mut once = std::collections::HashSet::new();
+    out.retain(|i| once.insert(i.clone()));
     out
 }
 
@@ -131,13 +134,13 @@ impl V<'_, '_> {
                 }
                 let seen = self.unplaced(t, seen);
                 self.children(t, ty, path, &seen);
-                // each alternative Office versions without the chosen one read: the fallback in its place
-                for ac in fallbacks {
+                // every other alternative in its place: the fallback (Office versions without the chosen one) and each
+                // further mc:Choice Office understands
+                for (ac, i) in fallbacks {
                     let mut seen2 = vec![];
                     let mut ignore = vec![];
-                    self.view(n, path, &scope, Some(ac), None, &mut seen2, &mut ignore);
-                    let mut quiet = vec![];
-                    let seen2 = V { s, out: &mut quiet }.unplaced(t, seen2);
+                    self.view(n, path, &scope, Some((ac, i)), None, &mut seen2, &mut ignore);
+                    let seen2 = self.unplaced(t, seen2);
                     self.children_only(t, ty, path, &seen2, ac);
                 }
             }
@@ -148,14 +151,7 @@ impl V<'_, '_> {
         let s = self.s;
         for a in &n.attrs {
             if a.uri == MC_NS {
-                if a.local == "MustUnderstand" {
-                    for p in a.value.split_whitespace() {
-                        match scope.prefixes.get(p) {
-                            Some(u) if s.understood(u) => {}
-                            _ => self.issue(path, format!("mc:MustUnderstand names `{p}`, a namespace Office does not read: Office would refuse the file")),
-                        }
-                    }
-                }
+                self.compat(a, path, scope);
                 continue;
             }
             let def = t.attrs.iter().find(|d| d.uri == a.uri && d.local == a.local);
@@ -203,19 +199,50 @@ impl V<'_, '_> {
         }
     }
 
+    /// A Markup Compatibility attribute, by its rules (ECMA-376 Part 3): every prefix it names is declared,
+    /// mc:ProcessContent names ignorable namespaces only, and mc:MustUnderstand only namespaces Office reads.
+    fn compat(&mut self, a: &crate::dom::Attr, path: &str, scope: &Scope) {
+        let s = self.s;
+        let prefixes: Vec<&str> = match a.local.as_str() {
+            "Ignorable" | "MustUnderstand" => a.value.split_whitespace().collect(),
+            "ProcessContent" | "PreserveElements" | "PreserveAttributes" => {
+                a.value.split_whitespace().filter_map(|q| q.split_once(':').map(|x| x.0)).collect()
+            }
+            other => {
+                self.issue(
+                    path,
+                    format!("`mc:{other}` is not a Markup Compatibility attribute (they are mc:Ignorable, mc:ProcessContent, mc:MustUnderstand, mc:PreserveElements and mc:PreserveAttributes)"),
+                );
+                return;
+            }
+        };
+        for p in prefixes {
+            let Some(u) = scope.prefixes.get(p) else {
+                self.issue(path, format!("mc:{} names `{p}`, a prefix no xmlns declares here: Office refuses the file", a.local));
+                continue;
+            };
+            if a.local == "MustUnderstand" && !s.understood(u) {
+                self.issue(path, format!("mc:MustUnderstand names `{p}`, a namespace Office does not read: Office would refuse the file"));
+            }
+            if a.local == "ProcessContent" && !scope.ignorable.contains(u) {
+                self.issue(path, format!("mc:ProcessContent names `{p}`, which mc:Ignorable does not list: Office refuses the file"));
+            }
+        }
+    }
+
     /// Office's view of `n`'s children: elements of namespaces it does not read are dropped when marked
     /// ignorable (or replaced by their children under mc:ProcessContent), and each mc:AlternateContent gives its
-    /// first understood mc:Choice — or, for `fallback_of`, its mc:Fallback.
+    /// first understood mc:Choice — or, for `select` (the mc:AlternateContent and its child), that alternative.
     #[allow(clippy::too_many_arguments)]
     fn view<'a>(
         &mut self,
         n: &'a Node,
         path: &str,
         scope: &Scope,
-        fallback_of: Option<usize>,
+        select: Option<(usize, usize)>,
         origin: Option<usize>,
         seen: &mut Vec<Seen<'a>>,
-        acs: &mut Vec<usize>,
+        acs: &mut Vec<(usize, usize)>,
     ) {
         let s = self.s;
         let mut counts: HashMap<(&str, &str), usize> = HashMap::new();
@@ -231,30 +258,62 @@ impl V<'_, '_> {
                 let inner = scope.enter(c);
                 let mut chosen = None;
                 let mut fallback = None;
+                let mut choices = 0;
                 for (i, alt) in c.elems().enumerate() {
                     let apath = format!("{cpath}/{}", step(s, alt, 1 + c.elems().take(i).filter(|x| x.local == alt.local).count()));
                     match alt.local.as_str() {
                         "Choice" if alt.uri == MC_NS => {
+                            choices += 1;
+                            if fallback.is_some() {
+                                self.issue(&apath, "an mc:Choice stands after the mc:Fallback: every mc:Choice comes first, the one mc:Fallback last".into());
+                            }
                             let sc = inner.enter(alt);
                             let req = alt.attr("", "Requires").unwrap_or("");
                             if req.trim().is_empty() {
                                 self.issue(&apath, "mc:Choice needs Requires (the prefixes of the namespaces its content uses)".into());
                             }
-                            let ok = req.split_whitespace().all(|p| sc.prefixes.get(p).is_some_and(|u| s.understood(u)));
-                            if ok && chosen.is_none() {
-                                chosen = Some((alt, apath, sc));
+                            for p in req.split_whitespace() {
+                                if !sc.prefixes.contains_key(p) {
+                                    self.issue(&apath, format!("mc:Choice Requires `{p}`, a prefix no xmlns declares here: Office refuses the file"));
+                                }
+                            }
+                            let ok = !req.trim().is_empty() && req.split_whitespace().all(|p| sc.prefixes.get(p).is_some_and(|u| s.understood(u)));
+                            if ok {
+                                // Office takes the first it understands; every other one it understands is checked too, in
+                                // its place, so that no alternative is kept that Office would refuse where it is taken
+                                if chosen.is_none() {
+                                    chosen = Some((alt, apath, sc));
+                                } else if select.is_none() {
+                                    acs.push((c.start, i));
+                                }
                             }
                         }
-                        "Fallback" if alt.uri == MC_NS => fallback = Some((alt, apath, inner.enter(alt))),
+                        "Fallback" if alt.uri == MC_NS => {
+                            if fallback.is_some() {
+                                self.issue(&apath, "mc:AlternateContent holds one mc:Fallback at most".into());
+                            } else {
+                                if chosen.is_some() && select.is_none() {
+                                    acs.push((c.start, i));
+                                }
+                                fallback = Some((alt, apath, inner.enter(alt)));
+                            }
+                        }
                         _ => self.issue(&apath, format!("mc:AlternateContent holds mc:Choice and mc:Fallback only, not `{}`", name_of(s, alt))),
                     }
                 }
-                if fallback_of.is_none() && chosen.is_some() && fallback.is_some() {
-                    acs.push(c.start);
+                if choices == 0 {
+                    self.issue(&cpath, "mc:AlternateContent needs at least one mc:Choice".into());
                 }
-                let take = if fallback_of == Some(c.start) { fallback } else { chosen.or(fallback) };
+                let take = match select {
+                    Some((ac, i)) if ac == c.start => c.elems().nth(i).map(|alt| {
+                        let apath = format!("{cpath}/{}", step(s, alt, 1 + c.elems().take(i).filter(|x| x.local == alt.local).count()));
+                        let sc = inner.enter(alt);
+                        (alt, apath, sc)
+                    }),
+                    _ => chosen.or(fallback),
+                };
                 if let Some((alt, apath, sc)) = take {
-                    self.view(alt, &apath, &sc, fallback_of, Some(c.start), seen, acs);
+                    self.view(alt, &apath, &sc, select, Some(c.start), seen, acs);
                 }
                 continue;
             }
@@ -262,7 +321,7 @@ impl V<'_, '_> {
                 if scope.ignorable.contains(&c.uri) {
                     if scope.process.iter().any(|(u, l)| *u == c.uri && (l == "*" || *l == c.local)) {
                         let sc = scope.enter(c);
-                        self.view(c, &cpath, &sc, fallback_of, origin, seen, acs);
+                        self.view(c, &cpath, &sc, select, origin, seen, acs);
                     }
                 } else {
                     // only an xsd:any (an extension list) may take it: the content model decides
@@ -274,19 +333,25 @@ impl V<'_, '_> {
         }
     }
 
-    /// Extension elements (an ignorable Microsoft namespace) the content model does not name: Office writes them
-    /// where the SDK's data has no place for them (w14:ligatures in Word's default run properties); they are
-    /// checked by their own type, not placed.
+    /// Extension elements (an ignorable Microsoft namespace) this type's content model does not name, where the
+    /// SDK's data has a gap: another type of the same element names it (the data has two types for one element and
+    /// gives the extension to one: w14:ligatures in the run properties of Word's document defaults), or no content
+    /// model names it at all (xr:revisionPtr, which Excel writes in every workbook). They are checked by their own
+    /// type, not placed. An extension the data places, but under other elements only (p14:creationId in a:rPr), is
+    /// placed by the content model like any other element, and refused there.
     fn unplaced<'a>(&mut self, t: &Type, seen: Vec<Seen<'a>>) -> Vec<Seen<'a>> {
         let s = self.s;
         let mut names = vec![];
         if let Some(p) = &t.particle {
             names_in(s, p, &mut names);
         }
+        let elsewhere = s.placed.get(&(t.uri.clone(), t.local.clone()));
         let (keep, extra): (Vec<Seen>, Vec<Seen>) = seen.into_iter().partition(|c| {
+            let name = (c.node.uri.clone(), c.node.local.clone());
             !(s.is_extension(&c.node.uri)
                 && c.scope.ignorable.contains(&c.node.uri)
-                && !names.iter().any(|(u, l)| *u == c.node.uri && *l == c.node.local))
+                && !names.contains(&name)
+                && (elsewhere.is_some_and(|e| e.contains(&name)) || !s.anywhere.contains(&name)))
         });
         for c in &extra {
             self.lax(c);

@@ -600,7 +600,7 @@ fn the_calls_that_only_read_are_declared() {
     let mut s = Server::new(Box::new(Headless::new()));
     let tools = call(&mut s, 2, "tools/list", json!({}));
     let def = |n: &str| tools["result"]["tools"].as_array().unwrap().iter().find(|t| t["name"] == n).cloned().unwrap();
-    assert_eq!(def("execute")["_meta"]["whiq/reads_when"], json!({"command": ["text.find"]}));
-    assert_eq!(def("batch")["_meta"]["whiq/reads_when"], json!({"commands[].command": ["text.find"]}));
+    assert_eq!(def("execute")["_meta"]["whiq/reads_when"], json!({"command": ["text.find", "xml.read"]}));
+    assert_eq!(def("batch")["_meta"]["whiq/reads_when"], json!({"commands[].command": ["text.find", "xml.read"]}));
     assert!(def("save")["_meta"].get("whiq/reads_when").is_none());
 }

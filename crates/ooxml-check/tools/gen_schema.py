@@ -3,14 +3,16 @@
 data/schema.json.gz, the tables the check reads: every element type of ECMA-376 Transitional and Microsoft's
 extension namespaces, its attributes with their value rules, its content model, and each part's root.
 
-Run: python3 tools/gen_schema.py <open-xml-sdk checkout> <sdk commit>   (writes data/schema.json.gz)
+Run: python3 tools/gen_schema.py <open-xml-sdk checkout> <sdk commit> <ISO/IEC 29500-4:2016 schema folder>
+(writes data/schema.json.gz). The ISO Transitional schemas (the .xsd files ISO publishes with Part 4) fill what the
+SDK's data leaves out (tools/iso_merge.py).
 
 The check validates for the newest Office the data describes (Microsoft 365): every namespace and element the
 SDK knows is understood, and where a value rule changed between Office versions the newest rule is the one used.
 """
 import glob, gzip, json, os, sys
 
-sdk, commit = sys.argv[1], sys.argv[2]
+sdk, commit, iso_dir = sys.argv[1], sys.argv[2], sys.argv[3]
 data = os.path.join(sdk, 'data')
 out = os.path.join(os.path.dirname(__file__), '..', 'data', 'schema.json.gz')
 
@@ -42,6 +44,14 @@ for f in sorted(glob.glob(os.path.join(data, 'schemas', '*.json'))):
         types[t['Name']] = t
         if t['Name'].endswith('/'):
             abstract.setdefault(t['ClassName'], []).append(t)
+
+sys.path.insert(0, os.path.dirname(__file__))
+import iso_merge
+ext_uris = {u for p, u, e in ns_list if e}
+iso_log = []
+iso_added, iso_switched, iso_made = iso_merge.merge(types, prefix_uri, ext_uris, iso_dir, iso_log)
+if os.environ.get('ISO_LOG'):
+    open(os.environ['ISO_LOG'], 'w').write('\n'.join(iso_log))
 
 FRAMEWORK = {'OpenXmlCompositeElement', 'OpenXmlLeafElement', 'OpenXmlLeafTextElement', 'OpenXmlPartRootElement',
              'CustomXmlElement', 'SdtElement'}
@@ -266,9 +276,10 @@ for ct, t, _ in parts:
     roots_of.setdefault(ct, set()).add(t)
 parts = [x for x in parts if len(roots_of[x[0]]) == 1]
 
-doc = {'src': f'dotnet/Open-XML-SDK {commit} data/ (MIT)', 'ns': ns_list, 'types': out_types, 'rules': rules, 'parts': parts}
+doc = {'src': f'dotnet/Open-XML-SDK {commit} data/ (MIT), with ISO/IEC 29500-4:2016 Transitional', 'ns': ns_list, 'types': out_types, 'rules': rules, 'parts': parts}
 raw = json.dumps(doc, separators=(',', ':')).encode()
 with gzip.open(out, 'wb', 9) as fh:
     fh.write(raw)
+print(f'ISO: {iso_added} elements placed, {iso_switched} content models in any order, {iso_made} types made')
 print(f'{len(out_types)} types, {len(rules)} value rules, {len(parts)} parts, {len(ns_list)} namespaces; '
       f'{len(raw)//1024} KB json, {os.path.getsize(out)//1024} KB gz')

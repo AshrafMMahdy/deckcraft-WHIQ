@@ -85,6 +85,11 @@ pub struct Schema {
     pub parts: HashMap<String, (usize, String)>,
     /// (uri, local) → the types of that element
     pub global: HashMap<(String, String), Vec<usize>>,
+    /// (uri, local) of an element → the children any of its types names in its content model
+    pub placed: HashMap<(String, String), std::collections::HashSet<(String, String)>>,
+    /// Every element some content model names (or a type's extra elements): an extension outside it is one the
+    /// data knows of, or not, but gives no place.
+    pub anywhere: std::collections::HashSet<(String, String)>,
 }
 
 pub fn schema() -> &'static Schema {
@@ -144,6 +149,22 @@ fn load() -> Schema {
     for (i, t) in types.iter().enumerate() {
         global.entry((t.uri.clone(), t.local.clone())).or_default().push(i);
     }
+    let mut placed: HashMap<(String, String), std::collections::HashSet<(String, String)>> = HashMap::new();
+    for t in &types {
+        let mut names = vec![];
+        if let Some(p) = &t.particle {
+            names_in(&types, p, &mut names);
+        }
+        placed.entry((t.uri.clone(), t.local.clone())).or_default().extend(names);
+    }
+    let mut anywhere: std::collections::HashSet<(String, String)> = placed.values().flatten().cloned().collect();
+    for t in &types {
+        for &x in &t.extra {
+            if let Some(e) = types.get(x) {
+                anywhere.insert((e.uri.clone(), e.local.clone()));
+            }
+        }
+    }
     let parts = v["parts"]
         .as_array()
         .into_iter()
@@ -163,6 +184,24 @@ fn load() -> Schema {
         types,
         parts,
         global,
+        placed,
+        anywhere,
+    }
+}
+
+fn names_in(types: &[Type], p: &Particle, out: &mut Vec<(String, String)>) {
+    match p {
+        Particle::Elem { ty, .. } => {
+            if let Some(t) = types.get(*ty) {
+                out.push((t.uri.clone(), t.local.clone()))
+            }
+        }
+        Particle::Any { .. } => {}
+        Particle::Seq { items, .. } | Particle::Choice { items, .. } | Particle::All { items, .. } | Particle::Group { items, .. } => {
+            for i in items {
+                names_in(types, i, out);
+            }
+        }
     }
 }
 

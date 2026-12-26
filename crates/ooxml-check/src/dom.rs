@@ -65,6 +65,23 @@ impl Node {
 /// declarations in force around a fragment (its ancestors' in the part). A document that is not well-formed is
 /// refused with the reason and where.
 pub fn parse(src: &str, scope: &[(String, String)]) -> Result<Node, String> {
+    parse_in(src, scope, None)
+}
+
+/// What a write gives: a whole part (an XML declaration only at its very start) or an element to splice into one
+/// (no declaration); a processing instruction in neither.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Written {
+    Part,
+    Element,
+}
+
+/// [`parse`] for XML a write gives, with the rules of where it goes.
+pub fn parse_written(src: &str, scope: &[(String, String)], what: Written) -> Result<Node, String> {
+    parse_in(src, scope, Some(what))
+}
+
+fn parse_in(src: &str, scope: &[(String, String)], written: Option<Written>) -> Result<Node, String> {
     let mut r = Reader::from_str(src);
     let c = r.config_mut();
     c.trim_text(false);
@@ -133,6 +150,13 @@ pub fn parse(src: &str, scope: &[(String, String)]) -> Result<Node, String> {
                 text(&mut stack, &s, root.is_some(), before)?;
             }
             Event::DocType(_) => return Err("a document type declaration (<!DOCTYPE …>) is not allowed in an Office part".into()),
+            Event::Decl(_) if written == Some(Written::Element) => {
+                return Err("an XML declaration (<?xml …?>) heads a whole part only, not an element written into one".into());
+            }
+            Event::Decl(_) if written == Some(Written::Part) && before != 0 => {
+                return Err(format!("not well-formed XML at byte {before}: the XML declaration (<?xml …?>) stands only at the very start"));
+            }
+            Event::PI(_) if written.is_some() => return Err(format!("a processing instruction (<?…?>, at byte {before}) is not allowed in an Office part")),
             Event::Eof => break,
             _ => {}
         }

@@ -202,7 +202,7 @@ pub fn apply(pkg: &Package, writes: &[Write], o: &Options) -> Result<Applied, Ve
             continue;
         }
         let text1 = if let Some(w) = whole.first() {
-            match dom::parse(&w.xml, &[]) {
+            match dom::parse_written(&w.xml, &[], dom::Written::Part) {
                 Ok(n) => {
                     if let Some(e) = too_deep(&n, o.max_depth) {
                         errs.push(format!("{part}: {e}"));
@@ -224,58 +224,79 @@ pub fn apply(pkg: &Package, writes: &[Write], o: &Options) -> Result<Applied, Ve
                     continue;
                 }
             };
-            let mut spans: Vec<(usize, usize, String, &Write, Vec<(String, String)>, String)> = vec![];
+            struct Span<'w> {
+                start: usize,
+                end: usize,
+                path: String,
+                w: &'w Write,
+                scope: Vec<(String, String)>,
+                parent: String,
+                /// The length of what replaces it.
+                new_len: usize,
+            }
+            let mut spans: Vec<Span> = vec![];
             for w in ws {
                 let Some(p) = &w.path else { continue };
                 match dom::find(&root0, p, &prefixes()) {
                     Ok(chain) => {
                         let n = chain[chain.len() - 1];
-                        if chain.len() == 1 {
-                            spans.push((n.start, n.end, p.clone(), w, vec![], String::new()));
-                            continue;
-                        }
-                        let parent = chain[chain.len() - 2];
-                        let scope = dom::scope_of(&chain[..chain.len() - 1]);
-                        spans.push((n.start, n.end, p.clone(), w, scope, path_at(&root0, parent.start).unwrap_or_default()));
+                        let (scope, parent) = if chain.len() == 1 {
+                            (vec![], String::new())
+                        } else {
+                            (dom::scope_of(&chain[..chain.len() - 1]), path_at(&root0, chain[chain.len() - 2].start).unwrap_or_default())
+                        };
+                        spans.push(Span { start: n.start, end: n.end, path: p.clone(), w, scope, parent, new_len: 0 });
                     }
                     Err(e) => errs.push(format!("{part}: {e}")),
                 }
             }
-            spans.sort_by_key(|x| x.0);
+            spans.sort_by_key(|x| x.start);
             for pair in spans.windows(2) {
-                if pair[1].0 < pair[0].1 {
-                    errs.push(format!("{part}: the targets {} and {} overlap (one holds the other): write the outer one", pair[0].2, pair[1].2));
+                if pair[1].start < pair[0].end {
+                    errs.push(format!("{part}: the targets {} and {} overlap (one holds the other): write the outer one", pair[0].path, pair[1].path));
                 }
             }
             let mut text = text0.clone();
-            for (start, end, p, w, scope, parent) in spans.iter().rev() {
-                if w.xml.trim().is_empty() {
-                    if parent.is_empty() {
-                        errs.push(format!("{part}: {p} is the part's root; a part is written whole, not deleted"));
+            for sp in spans.iter_mut().rev() {
+                if sp.w.xml.trim().is_empty() {
+                    if sp.parent.is_empty() {
+                        errs.push(format!("{part}: {} is the part's root; a part is written whole, not deleted", sp.path));
                         continue;
                     }
-                    let n = dom::find(&root0, p, &prefixes()).ok().and_then(|c| c.last().copied());
+                    let n = dom::find(&root0, &sp.path, &prefixes()).ok().and_then(|c| c.last().copied());
                     let (uri, local) = n.map(|n| (n.uri.clone(), n.local.clone())).unwrap_or_default();
-                    let left = dom::find(&root0, parent, &prefixes())
+                    let left = dom::find(&root0, &sp.parent, &prefixes())
                         .ok()
                         .and_then(|c| c.last().copied())
                         .map(|pn| pn.elems().filter(|c| c.uri == uri && c.local == local).count().saturating_sub(1))
                         .unwrap_or(0);
-                    landed.push(Landed::Deleted { part: part.clone(), parent: parent.clone(), uri, local, left });
-                    text.replace_range(*start..*end, "");
+                    landed.push(Landed::Deleted { part: part.clone(), parent: sp.parent.clone(), uri, local, left });
+                    text.replace_range(sp.start..sp.end, "");
+                    sp.new_len = 0;
                     continue;
                 }
-                match dom::parse(&w.xml, scope) {
+                match dom::parse_written(&sp.w.xml, &sp.scope, dom::Written::Element) {
                     Ok(n) => {
-                        if let Some(e) = too_deep(&n, o.max_depth.saturating_sub(p.matches('/').count())) {
-                            errs.push(format!("{part} {p}: {e}"));
+                        if let Some(e) = too_deep(&n, o.max_depth.saturating_sub(sp.path.matches('/').count())) {
+                            errs.push(format!("{part} {}: {e}", sp.path));
                             continue;
                         }
-                        text.replace_range(*start..*end, w.xml.trim());
-                        landed.push(Landed::Element { part: part.clone(), path: format!("@{start}") });
+                        let new = sp.w.xml.trim();
+                        text.replace_range(sp.start..sp.end, new);
+                        sp.new_len = new.len();
                     }
-                    Err(e) => errs.push(format!("{part} {p}: {e}")),
+                    Err(e) => errs.push(format!("{part} {}: {e}", sp.path)),
                 }
+            }
+            // where each written element starts in the written part: its old start, moved by every earlier target's
+            // change of length
+            let mut shift: isize = 0;
+            for sp in &spans {
+                if !sp.w.xml.trim().is_empty() {
+                    let at = (sp.start as isize + shift) as usize;
+                    landed.push(Landed::Element { part: part.clone(), path: format!("@{at}") });
+                }
+                shift += sp.new_len as isize - (sp.end - sp.start) as isize;
             }
             text
         };
@@ -306,10 +327,12 @@ pub fn apply(pkg: &Package, writes: &[Write], o: &Options) -> Result<Applied, Ve
                 continue;
             }
         };
+        let root0 = pkg.text(part).and_then(|t| dom::parse(&t, &[]).ok());
         let path_of = |n: &dom::Node| path_at(&root1, n.start).unwrap_or_default();
         if part.ends_with(".rels") {
             errs.extend(rels_form(part, &root1));
-            for r in scan::rels_part(part, &root1) {
+            let before = root0.as_ref().map(|r| scan::rels_part(part, r)).unwrap_or_default();
+            for r in added_refusals(&before, scan::rels_part(part, &root1)) {
                 errs.push(refused(&r, o));
             }
             if let Some(owner) = Package::owner_of_rels(part) {
@@ -320,7 +343,7 @@ pub fn apply(pkg: &Package, writes: &[Write], o: &Options) -> Result<Applied, Ve
         let ct = out.content_type(part).unwrap_or_default();
         match s.root_of(&ct) {
             Some(root_ty) => {
-                let before = pkg.text(part).and_then(|t| dom::parse(&t, &[]).ok()).map(|r| validate::part(s, &r, root_ty)).unwrap_or_default();
+                let before = root0.as_ref().map(|r| validate::part(s, r, root_ty)).unwrap_or_default();
                 let after = validate::part(s, &root1, root_ty);
                 for i in added(&before, &after) {
                     errs.push(format!("{part} {}: {}", i.path, i.message));
@@ -331,15 +354,24 @@ pub fn apply(pkg: &Package, writes: &[Write], o: &Options) -> Result<Applied, Ve
                 if ct.is_empty() { "no content type".to_string() } else { ct.clone() }
             )),
         }
-        for r in scan::part(&out, part, &root1, &path_of) {
+        let before = root0
+            .as_ref()
+            .map(|r| {
+                let po = |n: &dom::Node| path_at(r, n.start).unwrap_or_default();
+                scan::part(pkg, part, r, &po)
+            })
+            .unwrap_or_default();
+        for r in added_refusals(&before, scan::part(&out, part, &root1, &path_of)) {
             errs.push(refused(&r, o));
         }
-        let before_refs = pkg
-            .text(part)
-            .and_then(|t| dom::parse(&t, &[]).ok())
+        for r in protection(part, root0.as_ref(), &root1, &path_of) {
+            errs.push(refused(&r, o));
+        }
+        let before_refs = root0
+            .as_ref()
             .map(|r| {
-                let po = |n: &dom::Node| path_at(&r, n.start).unwrap_or_default();
-                scan::references(pkg, part, &r, &po)
+                let po = |n: &dom::Node| path_at(r, n.start).unwrap_or_default();
+                scan::references(pkg, part, r, &po)
             })
             .unwrap_or_default();
         let after_refs = scan::references(&out, part, &root1, &path_of);
@@ -349,7 +381,8 @@ pub fn apply(pkg: &Package, writes: &[Write], o: &Options) -> Result<Applied, Ve
             }
         }
     }
-    // a written relationships part: its owner's ids must still resolve
+    // a written relationships part: its owner's ids must still resolve, and what they now point at may not load
+    // or run by itself
     for owner in owners {
         if changed.contains(&owner) || !out.has(&owner) {
             continue;
@@ -357,12 +390,12 @@ pub fn apply(pkg: &Package, writes: &[Write], o: &Options) -> Result<Applied, Ve
         let Some(t) = out.text(&owner) else { continue };
         let Ok(root) = dom::parse(&t, &[]) else { continue };
         let po = |n: &dom::Node| path_at(&root, n.start).unwrap_or_default();
-        let before: Vec<String> = pkg
-            .text(&owner)
-            .and_then(|t| dom::parse(&t, &[]).ok())
+        let root0 = pkg.text(&owner).and_then(|t| dom::parse(&t, &[]).ok());
+        let (before, before_scan): (Vec<String>, Vec<Refusal>) = root0
+            .as_ref()
             .map(|r| {
-                let po0 = |n: &dom::Node| path_at(&r, n.start).unwrap_or_default();
-                scan::references(pkg, &owner, &r, &po0).into_iter().map(|x| x.1).collect()
+                let po0 = |n: &dom::Node| path_at(r, n.start).unwrap_or_default();
+                (scan::references(pkg, &owner, r, &po0).into_iter().map(|x| x.1).collect(), scan::part(pkg, &owner, r, &po0))
             })
             .unwrap_or_default();
         for (p, m) in scan::references(&out, &owner, &root, &po) {
@@ -370,11 +403,101 @@ pub fn apply(pkg: &Package, writes: &[Write], o: &Options) -> Result<Applied, Ve
                 errs.push(format!("{owner} {p}: {m}"));
             }
         }
+        for r in added_refusals(&before_scan, scan::part(&out, &owner, &root, &po)) {
+            errs.push(refused(&r, o));
+        }
     }
     if !errs.is_empty() {
         return Err(errs);
     }
     Ok(Applied { package: out, landed, changed, notes })
+}
+
+/// The refusals `after` has that `before` did not (by what each is, wherever it stands): what a part already held
+/// is not the write's.
+fn added_refusals(before: &[Refusal], after: Vec<Refusal>) -> Vec<Refusal> {
+    let mut count: HashMap<(String, String), i64> = HashMap::new();
+    for r in before {
+        *count.entry((format!("{:?}", r.kind), r.key.clone())).or_insert(0) += 1;
+    }
+    after
+        .into_iter()
+        .filter(|r| {
+            let c = count.entry((format!("{:?}", r.kind), r.key.clone())).or_insert(0);
+            if *c > 0 {
+                *c -= 1;
+                false
+            } else {
+                true
+            }
+        })
+        .collect()
+}
+
+const PROTECTIONS: &[(&str, &str)] = &[
+    (package::X_NS, "sheetProtection"),
+    (package::X_NS, "workbookProtection"),
+    (package::X_NS, "protectedRanges"),
+    (package::X_NS, "fileSharing"),
+    (package::W_NS, "documentProtection"),
+    (package::W_NS, "writeProtection"),
+    (package::P_NS, "modifyVerifier"),
+];
+
+/// A protection in force (a protected sheet, a locked workbook, an enforced document protection, a password to
+/// modify) stays exactly as it was — with the ranges it lets people edit: lifting or changing it is the engine's
+/// command, with the password. Protection added where none was in force is the write's to add.
+fn protection(part: &str, before: Option<&dom::Node>, after: &dom::Node, path_of: &dyn Fn(&dom::Node) -> String) -> Vec<Refusal> {
+    fn collect<'a>(n: &'a dom::Node, out: &mut Vec<&'a dom::Node>) {
+        if PROTECTIONS.iter().any(|(u, l)| n.uri == *u && n.local == *l) {
+            out.push(n);
+        }
+        for c in n.elems() {
+            collect(c, out);
+        }
+    }
+    let on = |v: Option<&str>| matches!(v, Some("1" | "true" | "on"));
+    let in_force = |n: &dom::Node| match n.local.as_str() {
+        "sheetProtection" => on(n.attr("", "sheet")),
+        "documentProtection" => on(n.attr(package::W_NS, "enforcement")),
+        "protectedRanges" => false,
+        _ => true,
+    };
+    let Some(before) = before else { return vec![] };
+    let mut b = vec![];
+    collect(before, &mut b);
+    if !b.iter().any(|n| in_force(n)) {
+        return vec![];
+    }
+    let mut a = vec![];
+    collect(after, &mut a);
+    let mut left: Vec<String> = a.iter().map(|n| scan::canon(n)).collect();
+    let mut out = vec![];
+    for n in &b {
+        let c = scan::canon(n);
+        match left.iter().position(|x| *x == c) {
+            Some(i) => {
+                left.remove(i);
+            }
+            None => out.push(Refusal {
+                part: part.into(),
+                path: String::new(),
+                kind: Kind::Protection,
+                what: format!("`{}`, a protection in force, removed or changed", n.qname()),
+                key: c,
+            }),
+        }
+    }
+    for n in a.iter().filter(|n| left.contains(&scan::canon(n))) {
+        out.push(Refusal {
+            part: part.into(),
+            path: path_of(n),
+            kind: Kind::Protection,
+            what: format!("`{}` added while a protection is in force", n.qname()),
+            key: scan::canon(n),
+        });
+    }
+    out
 }
 
 /// The issues of `after` that `before` did not have (by place and message, sibling numbers aside: a write that
@@ -461,9 +584,96 @@ fn refused(r: &Refusal, o: &Options) -> String {
         Kind::ExternalData => "it fetches from outside the file when the file opens or recalculates",
         Kind::ExternalTemplate => "it loads a template or page from outside when the file opens",
         Kind::AddIn => "an add-in loads with the file",
+        Kind::Protection => "it would lift or change a protection without its password",
     };
     let instead = (o.instead)(r.kind).map(|i| format!("; {i}")).unwrap_or_default();
-    format!("{} {}: {} — refused in an XML write: {why}{instead}", r.part, r.path, r.what)
+    let at = if r.path.is_empty() { String::new() } else { format!(" {}", r.path) };
+    format!("{}{at}: {} — refused in an XML write: {why}{instead}", r.part, r.what)
+}
+
+/// What every save derives from the content, as Office does: no change of the file's content. A package's parts
+/// are compared in this view.
+struct View<'a> {
+    pkg: &'a Package,
+    /// The workbook's shared strings (each `si`), read once.
+    sst: std::cell::OnceCell<Vec<dom::Node>>,
+}
+
+const SST_CT: &str = "application/vnd.openxmlformats-officedocument.spreadsheetml.sharedStrings+xml";
+
+impl<'a> View<'a> {
+    fn new(pkg: &'a Package) -> View<'a> {
+        View { pkg, sst: std::cell::OnceCell::new() }
+    }
+
+    fn sst(&self) -> &[dom::Node] {
+        self.sst.get_or_init(|| {
+            let Some(name) = self.pkg.names.iter().find(|n| self.pkg.content_type(n).as_deref() == Some(SST_CT)) else { return vec![] };
+            let Some(root) = self.pkg.text(name).and_then(|t| dom::parse(&t, &[]).ok()) else { return vec![] };
+            root.elems().filter(|e| e.local == "si").cloned().collect()
+        })
+    }
+
+    /// The part as compared: the save time and the extended properties' statistics (word and paragraph counts
+    /// follow a paragraph written or deleted); a sheet's used range (`dimension`), and its shared-string cells
+    /// read as the text they show (a save numbers the shared strings afresh, and may store a cell's text inline
+    /// or shared); the workbook's recalculate-on-open flag (set when a formula has no stored result).
+    fn of(&self, part: &str) -> Option<dom::Node> {
+        let mut r = dom::parse(&self.pkg.text(part)?, &[]).ok()?;
+        const DC_TERMS: &str = "http://purl.org/dc/terms/";
+        if part == "docProps/core.xml" {
+            r.children.retain(|c| !matches!(c, dom::Child::Elem(e) if e.uri == DC_TERMS && e.local == "modified"));
+        }
+        if part == "docProps/app.xml" {
+            const DERIVED: &[&str] = &[
+                "TotalTime", "Pages", "Words", "Characters", "CharactersWithSpaces", "Lines", "Paragraphs", "Slides", "Notes", "HiddenSlides",
+                "MMClips", "HeadingPairs", "TitlesOfParts",
+            ];
+            r.children.retain(|c| !matches!(c, dom::Child::Elem(e) if DERIVED.contains(&e.local.as_str())));
+        }
+        if r.uri == package::X_NS && r.local == "worksheet" {
+            r.children.retain(|c| !matches!(c, dom::Child::Elem(e) if e.uri == package::X_NS && e.local == "dimension"));
+            let sst = self.sst();
+            fn cells(n: &mut dom::Node, sst: &[dom::Node]) {
+                if n.uri == package::X_NS && n.local == "c" && n.attr("", "t") == Some("s") {
+                    let i = n.elems().find(|e| e.local == "v").and_then(|v| v.text().trim().parse::<usize>().ok());
+                    if let Some(si) = i.and_then(|i| sst.get(i)) {
+                        n.children.retain(|c| !matches!(c, dom::Child::Elem(e) if e.local == "v"));
+                        n.children.push(dom::Child::Elem(dom::Node {
+                            uri: package::X_NS.into(),
+                            prefix: String::new(),
+                            local: "is".into(),
+                            attrs: vec![],
+                            decls: vec![],
+                            children: si.children.clone(),
+                            start: 0,
+                            end: 0,
+                        }));
+                        if let Some(a) = n.attrs.iter_mut().find(|a| a.uri.is_empty() && a.local == "t") {
+                            a.value = "inlineStr".into();
+                        }
+                    }
+                    return;
+                }
+                for c in n.children.iter_mut() {
+                    if let dom::Child::Elem(e) = c {
+                        cells(e, sst);
+                    }
+                }
+            }
+            cells(&mut r, sst);
+        }
+        if r.uri == package::X_NS && r.local == "workbook" {
+            for c in r.children.iter_mut() {
+                if let dom::Child::Elem(e) = c
+                    && e.local == "calcPr"
+                {
+                    e.attrs.retain(|a| a.local != "fullCalcOnLoad");
+                }
+            }
+        }
+        Some(r)
+    }
 }
 
 /// After the engine read the written package and saved it again: does it keep everything that was written, and
@@ -471,6 +681,7 @@ fn refused(r: &Refusal, o: &Options) -> String {
 /// anywhere else in the part, a difference is a change nobody asked for.)
 pub fn kept(applied: &Applied, saved: &Package) -> Result<(), Vec<String>> {
     let mut errs = vec![];
+    let (wv, sv) = (View::new(&applied.package), View::new(saved));
     let mut by_part: Vec<(&str, Vec<&Landed>)> = vec![];
     for l in &applied.landed {
         let part = match l {
@@ -482,11 +693,11 @@ pub fn kept(applied: &Applied, saved: &Package) -> Result<(), Vec<String>> {
         }
     }
     for (part, ls) in by_part {
-        let (Some(w), Some(sv)) = (applied.package.text(part), saved.text(part)) else {
+        if !saved.has(part) {
             errs.push(format!("{part}: the engine does not keep this part when it saves"));
             continue;
-        };
-        let (Ok(wroot), Ok(sroot)) = (dom::parse(&w, &[]), dom::parse(&sv, &[])) else {
+        }
+        let (Some(wroot), Some(sroot)) = (wv.of(part), sv.of(part)) else {
             errs.push(format!("{part}: the engine saves it as XML that does not parse (platform_fault)"));
             continue;
         };
@@ -502,6 +713,25 @@ pub fn kept(applied: &Applied, saved: &Package) -> Result<(), Vec<String>> {
         }
     }
     if errs.is_empty() { Ok(()) } else { Err(errs) }
+}
+
+/// The schema check of the engine's own save of each written part: what the engine writes back, inside or
+/// around what was written, may not break the schema where the part was sound before. Each issue it adds.
+pub fn resaved(before: &Package, applied: &Applied, saved: &Package) -> Vec<String> {
+    let s = schema::schema();
+    let mut out = vec![];
+    for part in &applied.changed {
+        if part.ends_with(".rels") {
+            continue;
+        }
+        let Some(root_ty) = saved.content_type(part).and_then(|ct| s.root_of(&ct)) else { continue };
+        let Some(after) = saved.text(part).and_then(|t| dom::parse(&t, &[]).ok()) else { continue };
+        let b = before.text(part).and_then(|t| dom::parse(&t, &[]).ok()).map(|r| validate::part(s, &r, root_ty)).unwrap_or_default();
+        for i in added(&b, &validate::part(s, &after, root_ty)) {
+            out.push(format!("{part} {}: {}", i.path, i.message));
+        }
+    }
+    out
 }
 
 fn step_of(n: &dom::Node, index: usize) -> String {
@@ -541,41 +771,83 @@ fn same_but(written: &dom::Node, saved: &dom::Node, path: &str, at: &[&str]) -> 
     Ok(())
 }
 
-/// The parts besides `except` that differ between two packages (by their XML, prefixes and attribute order
-/// aside), or that one has and the other not.
+/// The relationship ids a part names (r:id, r:embed … and VML's o:relid).
+fn named_ids(root: &dom::Node) -> std::collections::HashSet<String> {
+    const VML_O: &str = "urn:schemas-microsoft-com:office:office";
+    let mut out = std::collections::HashSet::new();
+    fn go(n: &dom::Node, out: &mut std::collections::HashSet<String>) {
+        for a in &n.attrs {
+            if a.uri == package::R_NS || (a.uri == VML_O && a.local == "relid") {
+                out.insert(a.value.clone());
+            }
+        }
+        for c in n.elems() {
+            go(c, out);
+        }
+    }
+    go(root, &mut out);
+    out
+}
+
+/// The parts besides `except` (the written ones) that differ between the package before the write and the
+/// engine's save after it, by their XML as [`View`] compares it, or that one has and the other not. What a write
+/// takes with it is no difference: a part nothing points at any more (the picture of a deleted shape), the
+/// relationships of a written part that it no longer names, and their content types.
 pub fn differing(a: &Package, b: &Package, except: &[String]) -> Vec<String> {
+    let (va, vb) = (View::new(a), View::new(b));
+    let targeted: std::collections::HashSet<String> = b
+        .names
+        .iter()
+        .filter(|n| n.ends_with(".rels"))
+        .flat_map(|r| {
+            let owner = Package::owner_of_rels(r).unwrap_or_default();
+            b.rels(&owner).into_iter().filter(|x| !x.external).map(move |x| Package::resolve(&owner, &x.target))
+        })
+        .collect();
     let mut out = vec![];
     for n in a.names.iter().chain(b.names.iter().filter(|n| !a.data.contains_key(*n))) {
         if except.contains(n) {
             continue;
         }
+        let sst = |p: &Package| p.content_type(n).as_deref() == Some(SST_CT);
+        if sst(a) || sst(b) {
+            // read through the cells that show its strings
+            continue;
+        }
+        if n == "[Content_Types].xml" {
+            if b.names.iter().any(|p| p != n && a.has(p) && a.content_type(p) != b.content_type(p)) {
+                out.push(n.clone());
+            }
+            continue;
+        }
         match (a.data.get(n), b.data.get(n)) {
             (Some(x), Some(y)) if x == y => {}
-            (Some(x), Some(y)) => {
-                let same = match (dom::parse(&package::decode(x), &[]), dom::parse(&package::decode(y), &[])) {
-                    (Ok(mut p), Ok(mut q)) => {
-                        // what every save derives from the content, as Office does, is no change of the file's content: the
-                        // save time, and the statistics and titles of the extended properties (word and paragraph counts follow a
-                        // paragraph written or deleted)
-                        if n == "docProps/core.xml" {
-                            for r in [&mut p, &mut q] {
-                                r.children.retain(|c| !matches!(c, dom::Child::Elem(e) if e.uri == "http://purl.org/dc/terms/" && e.local == "modified"));
-                            }
-                        }
-                        if n == "docProps/app.xml" {
-                            const DERIVED: &[&str] = &[
-                                "TotalTime", "Pages", "Words", "Characters", "CharactersWithSpaces", "Lines", "Paragraphs", "Slides", "Notes",
-                                "HiddenSlides", "MMClips", "HeadingPairs", "TitlesOfParts",
-                            ];
-                            for r in [&mut p, &mut q] {
-                                r.children.retain(|c| !matches!(c, dom::Child::Elem(e) if DERIVED.contains(&e.local.as_str())));
-                            }
-                        }
-                        equal(&p, &q)
+            (Some(_), Some(_)) => {
+                let owner = Package::owner_of_rels(n);
+                let same = match owner.as_ref().filter(|o| except.contains(o)) {
+                    // the relationships of a written part: the same, but for those the written part no longer names
+                    Some(o) => {
+                        let named = b.text(o).and_then(|t| dom::parse(&t, &[]).ok()).map(|r| named_ids(&r)).unwrap_or_default();
+                        let (ra, rb) = (a.rels(o), b.rels(o));
+                        let same = |x: &package::Rel, y: &package::Rel| x.id == y.id && x.ty == y.ty && x.target == y.target && x.external == y.external;
+                        rb.iter().all(|y| ra.iter().any(|x| same(x, y))) && ra.iter().all(|x| rb.iter().any(|y| same(x, y)) || !named.contains(&x.id))
                     }
-                    _ => false,
+                    None => match (va.of(n), vb.of(n)) {
+                        (Some(p), Some(q)) => equal(&p, &q),
+                        _ => false,
+                    },
                 };
                 if !same {
+                    out.push(n.clone());
+                }
+            }
+            // gone with what the write removed: nothing points at it now (or it held the relationships of such a part)
+            (Some(_), None) => {
+                let orphan = match Package::owner_of_rels(n) {
+                    Some(o) => !b.has(&o),
+                    None => !targeted.contains(n),
+                };
+                if !orphan {
                     out.push(n.clone());
                 }
             }

@@ -6,6 +6,9 @@ pub const REL_NS: &str = "http://schemas.openxmlformats.org/package/2006/relatio
 pub const R_NS: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
 pub const CT_NS: &str = "http://schemas.openxmlformats.org/package/2006/content-types";
 pub const HYPERLINK: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink";
+pub const X_NS: &str = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
+pub const W_NS: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+pub const P_NS: &str = "http://schemas.openxmlformats.org/presentationml/2006/main";
 
 #[derive(Clone, Debug, Default)]
 pub struct Package {

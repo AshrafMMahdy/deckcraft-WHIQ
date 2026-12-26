@@ -4291,3 +4291,50 @@ fn xml_read_and_write_cover_what_no_command_does() {
         assert_eq!(ooxml_check::validate::part(sc, &root, ty), vec![], "{part}");
     }
 }
+
+#[test]
+fn xml_write_review_cases_deleted_picture_chart_style_and_later_chart_commands() {
+    const PNG: &[u8] = &[
+        0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00,
+        0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1f, 0x15, 0xc4, 0x89, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9c, 0x63, 0xf8, 0xcf,
+        0xc0, 0xf0, 0x1f, 0x00, 0x05, 0x00, 0x01, 0xff, 0x89, 0x99, 0x3d, 0x1d, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60,
+        0x82,
+    ];
+    let mut s = session();
+    // a picture deleted in XML: its media part and relationship go with it
+    let pic = s.execute("insert.picture", &json!({"data": cmd::base64_encode(PNG), "name": "a.png"})).unwrap()["id"].as_u64().unwrap();
+    let t = s.execute("xml.read", &json!({"targets": [{"shape": pic}]})).unwrap()["targets"][0].clone();
+    let done = s.execute("xml.write", &json!({"targets": [{"shape": pic, "revision": t["revision"], "xml": ""}]}));
+    assert!(done.is_ok(), "{done:?}");
+    assert!(deckcraft_model::find_shape(&s.doc().unwrap().doc.slides[0].shapes, deckcraft_model::ShapeId(pic as u32)).is_none());
+    // PowerPoint's own style markup in a chart: kept, read as its style, kept by a later chart command
+    let chart = s.execute("insert.chart", &json!({"type": "column", "rect": [60, 160, 440, 330]})).unwrap()["id"].as_u64().unwrap();
+    let c = s.execute("xml.read", &json!({"targets": [{"chart": chart}]})).unwrap()["targets"][0].clone();
+    let x = c["xml"].as_str().unwrap();
+    let style_at = x.find("<c:style ").expect("the chart's style");
+    let style_end = style_at + x[style_at..].find("/>").unwrap() + 2;
+    let ac = r#"<mc:AlternateContent xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"><mc:Choice Requires="c14" xmlns:c14="http://schemas.microsoft.com/office/drawing/2007/8/2/chart"><c14:style val="102"/></mc:Choice><mc:Fallback><c:style val="2"/></mc:Fallback></mc:AlternateContent>"#;
+    let written = format!("{}{ac}{}", &x[..style_at], &x[style_end..]);
+    let w = s.execute("xml.write", &json!({"targets": [{"chart": chart, "revision": c["revision"], "xml": written}]}));
+    assert!(w.is_ok(), "{w:?}");
+    s.execute("chart.options", &json!({"id": chart, "title": "Sales"})).unwrap();
+    let after = s.execute("xml.read", &json!({"targets": [{"chart": chart}]})).unwrap()["targets"][0]["xml"].as_str().unwrap().to_string();
+    assert!(after.contains(r#"<c:style val="2"/>"#), "{after}");
+    // what DeckCraft's model does not hold of a chart's XML is said: a later chart command writes the chart again
+    let c = s.execute("xml.read", &json!({"targets": [{"chart": chart}]})).unwrap()["targets"][0].clone();
+    let rounded = c["xml"].as_str().unwrap().replace(r#"<c:roundedCorners val="0"/>"#, r#"<c:roundedCorners val="1"/>"#);
+    assert_ne!(rounded, c["xml"].as_str().unwrap());
+    let w = s.execute("xml.write", &json!({"targets": [{"chart": chart, "revision": c["revision"], "xml": rounded}]})).unwrap();
+    let notes = w["notes"].to_string();
+    assert!(notes.contains("writes it again from DeckCraft's own model") && notes.contains("roundedCorners"), "{w}");
+    // every command a refusal names exists
+    use ooxml_check::Kind;
+    for k in [Kind::Object, Kind::Control, Kind::Code, Kind::LinkedMedia, Kind::ExternalData, Kind::ExternalTemplate, Kind::AddIn, Kind::Protection] {
+        let text = cmd::xml::instead(k).unwrap_or_default();
+        for w in text.split(|c: char| !(c.is_ascii_alphanumeric() || c == '.')).map(|w| w.trim_end_matches('.')) {
+            if w.contains('.') && w.starts_with(|c: char| c.is_ascii_lowercase()) {
+                assert!(cmd::command_specs().iter().any(|c| c.id == w), "{k:?} names {w}");
+            }
+        }
+    }
+}

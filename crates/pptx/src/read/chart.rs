@@ -164,7 +164,15 @@ fn chart_within(root: &El, budget: &mut usize) -> Option<Chart> {
     let ch = root.child("chart")?;
     let pa = ch.child("plotArea")?;
     let mut c = Chart { categories: vec![], series: vec![], title: None, legend: None, gridlines: false, ..Default::default() };
-    c.style = root.child_val("style").and_then(|v| v.parse().ok()).unwrap_or(2);
+    // PowerPoint 2010 and later store the style twice: c14:style (100 + the style) in the choice it reads, c:style
+    // in the fallback; the choice is the one kept here
+    c.style = root
+        .child("style")
+        .and_then(|e| {
+            let v: u32 = e.attr("val")?.trim().parse().ok()?;
+            Some(if e.name.starts_with("c14:") && v > 100 { v - 100 } else { v })
+        })
+        .unwrap_or(2);
     if let Some(t) = ch.child("title") {
         c.title = Some(rich_text(t).unwrap_or_else(|| "Chart Title".into()));
     }

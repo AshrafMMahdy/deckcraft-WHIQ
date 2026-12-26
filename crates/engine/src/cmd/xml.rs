@@ -35,14 +35,15 @@ pub fn specs() -> Vec<CommandSpec> {
     ]
 }
 
-fn instead(k: Kind) -> Option<String> {
+pub(crate) fn instead(k: Kind) -> Option<String> {
     Some(
         match k {
             Kind::LinkedMedia => "a picture, video or sound goes into the file with insert.picture, insert.video or insert.audio",
-            Kind::ExternalData => "a link to a web page or file is a click hyperlink (text.hyperlink, or a:hlinkClick in XML)",
+            Kind::ExternalData => "a link to a web page or file is a click hyperlink (insert.hyperlink, or a:hlinkClick in XML)",
             Kind::Object | Kind::Control | Kind::Code | Kind::ExternalTemplate | Kind::AddIn => {
                 "DeckCraft has no command for it either: macros, controls, embedded objects and add-ins are not made by DeckCraft"
             }
+            Kind::Protection => "DeckCraft has no command that lifts a presentation's password to modify: it stays as it is",
         }
         .to_string(),
     )
@@ -247,6 +248,13 @@ fn write(s: &mut Session, p: &Value) -> Result<Value> {
             ),
         ));
     }
+    let broken = ooxml_check::resaved(&pkg, &applied, &saved);
+    if !broken.is_empty() {
+        return Err(EngineError::Internal(
+            CMD.into(),
+            format!("DeckCraft's own save of what was written breaks PowerPoint's schema ({}): a fault of DeckCraft's writer (platform_fault); nothing was changed", broken.join("; ")),
+        ));
+    }
     let collateral = ooxml_check::differing(&pkg, &saved, &applied.changed);
     if !collateral.is_empty() {
         return Err(EngineError::Internal(
@@ -254,6 +262,12 @@ fn write(s: &mut Session, p: &Value) -> Result<Value> {
             format!("reading the written deck back would also change {} (DeckCraft's own save and read differ there, platform_fault); nothing was changed", collateral.join(", ")),
         ));
     }
+    let regenerated = if applied.changed.iter().any(|p| applied.package.content_type(p).is_some_and(|c| c.contains("drawingml.chart"))) {
+        let bytes = deckcraft_pptx::export(&charts_from_model(&doc)).map_err(|e| EngineError::Internal(CMD.into(), format!("the written deck could not be saved again: {e}")))?;
+        Some(Package::from_zip(&bytes).map_err(|e| EngineError::Internal(CMD.into(), e))?)
+    } else {
+        None
+    };
     // pictures and media the write did not touch stay shared with the undo step
     let old = s.doc()?.doc.clone();
     for m in &mut doc.media {
@@ -269,9 +283,69 @@ fn write(s: &mut Session, p: &Value) -> Result<Value> {
         Ok(())
     })?;
     s.select(|_, _| {})?;
+    let mut notes = applied.notes.clone();
+    notes.extend(later_chart_commands(&applied, &regenerated)?);
     let mut out = json!({"written": written, "revisions": revisions});
-    if !applied.notes.is_empty() {
-        out["notes"] = json!(applied.notes);
+    if !notes.is_empty() {
+        out["notes"] = json!(notes);
     }
     Ok(out)
+}
+
+/// A chart part written: DeckCraft keeps its XML as written while no command changes the chart; a chart command
+/// writes the chart again from DeckCraft's model. What that model does not hold of the write is said now.
+fn later_chart_commands(applied: &ooxml_check::Applied, regenerated: &Option<Package>) -> Result<Vec<String>> {
+    let Some(regen) = regenerated else { return Ok(vec![]) };
+    let charts: Vec<&String> = applied.changed.iter().filter(|p| applied.package.content_type(p).is_some_and(|c| c.contains("drawingml.chart"))).collect();
+    if charts.is_empty() {
+        return Ok(vec![]);
+    }
+    // each written chart where the regenerated deck has it: the same owner part, the same relationship id (a chart
+    // written from the model takes a new part name)
+    let mut view = Package::default();
+    let mut landed = vec![];
+    for p in &charts {
+        let found = applied.package.names.iter().filter(|n| n.ends_with(".rels")).find_map(|r| {
+            let owner = Package::owner_of_rels(r)?;
+            applied.package.rels(&owner).into_iter().find(|x| !x.external && Package::resolve(&owner, &x.target) == **p).map(|x| (owner, x.id))
+        });
+        let Some((owner, id)) = found else { continue };
+        let Some(target) = regen.rels(&owner).into_iter().find(|x| x.id == id && !x.external).map(|x| Package::resolve(&owner, &x.target)) else { continue };
+        let Some(text) = regen.text(&target) else { continue };
+        view.set_text(p, &text);
+        landed.extend(applied.landed.iter().filter(|l| matches!(l, ooxml_check::Landed::Part(x) | ooxml_check::Landed::Element { part: x, .. } | ooxml_check::Landed::Deleted { part: x, .. } if x == *p)).cloned());
+    }
+    let only = ooxml_check::Applied { package: applied.package.clone(), landed, changed: charts.into_iter().cloned().collect(), notes: vec![] };
+    Ok(match ooxml_check::kept(&only, &view) {
+        Ok(()) => vec![],
+        Err(lost) => vec![format!(
+            "the chart keeps this XML while no command changes it; a command that changes the chart (chart.*, or a format command with the chart selected) writes it again from DeckCraft's own model and drops what that model does not hold — {}. Run such commands first, or write this XML again after them",
+            lost.join("; ")
+        )],
+    })
+}
+
+/// The deck as a chart command leaves it: every chart written from DeckCraft's model, not from the XML it kept.
+fn charts_from_model(doc: &deckcraft_model::Presentation) -> deckcraft_model::Presentation {
+    fn clear(shapes: &mut [deckcraft_model::Shape]) {
+        for s in shapes {
+            match &mut s.kind {
+                deckcraft_model::ShapeKind::Chart(c) => c.raw = None,
+                deckcraft_model::ShapeKind::Group { children, .. } => clear(children),
+                _ => {}
+            }
+        }
+    }
+    let mut d = doc.clone();
+    for sl in d.slides.iter_mut() {
+        clear(&mut std::sync::Arc::make_mut(sl).shapes);
+    }
+    for m in d.masters.iter_mut() {
+        let m = std::sync::Arc::make_mut(m);
+        clear(&mut m.shapes);
+        for l in m.layouts.iter_mut() {
+            clear(&mut l.shapes);
+        }
+    }
+    d
 }

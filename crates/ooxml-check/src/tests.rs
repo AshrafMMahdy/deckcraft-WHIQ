@@ -211,3 +211,246 @@ fn a_change_the_engine_makes_elsewhere_in_the_written_part_is_named() {
     let e = kept(&done, &saved).unwrap_err();
     assert!(e[0].contains("p:sp[2]") && e[0].contains("the engine changes this element too"), "{e:?}");
 }
+
+const MC: &str = "http://schemas.openxmlformats.org/markup-compatibility/2006";
+
+fn issues(xml: &str) -> Vec<String> {
+    let s = schema::schema();
+    let ty = s.root_of("application/vnd.openxmlformats-officedocument.presentationml.slide+xml").unwrap();
+    validate::part(s, &dom::parse(xml, &[]).unwrap(), ty).into_iter().map(|i| i.message).collect()
+}
+
+#[test]
+fn markup_compatibility_follows_its_rules() {
+    // prefixes named by mc:Ignorable and Requires must be declared
+    let i = issues(&slide(&shape(2, &format!(r#"<a:rPr lang="en-US" xmlns:mc="{MC}" mc:Ignorable="zz"/>"#))));
+    assert!(i.iter().any(|m| m.contains("mc:Ignorable names `zz`, a prefix no xmlns declares")), "{i:?}");
+    let ac = |inner: &str| slide(&format!(r#"<mc:AlternateContent xmlns:mc="{MC}">{inner}</mc:AlternateContent>"#));
+    let i = issues(&ac(&format!(r#"<mc:Choice Requires="zz">{}</mc:Choice>"#, shape(2, ""))));
+    assert!(i.iter().any(|m| m.contains("Requires `zz`, a prefix no xmlns declares")), "{i:?}");
+    // no Choice; a Fallback before a Choice; an attribute MC does not define
+    let i = issues(&ac(&format!("<mc:Fallback>{}</mc:Fallback>", shape(2, ""))));
+    assert!(i.iter().any(|m| m.contains("needs at least one mc:Choice")), "{i:?}");
+    let a14 = r#"xmlns:a14="http://schemas.microsoft.com/office/drawing/2010/main""#;
+    let i = issues(&ac(&format!(r#"<mc:Fallback>{}</mc:Fallback><mc:Choice {a14} Requires="a14">{}</mc:Choice>"#, shape(2, ""), shape(3, ""))));
+    assert!(i.iter().any(|m| m.contains("an mc:Choice stands after the mc:Fallback")), "{i:?}");
+    let i = issues(&slide(&shape(2, &format!(r#"<a:rPr lang="en-US" xmlns:mc="{MC}" mc:Foo="x"/>"#))));
+    assert!(i.iter().any(|m| m.contains("`mc:Foo` is not a Markup Compatibility attribute")), "{i:?}");
+    // a second understood Choice is checked too
+    let p14 = r#"xmlns:p14="http://schemas.microsoft.com/office/powerpoint/2010/main""#;
+    let i = issues(&ac(&format!(
+        r#"<mc:Choice {a14} Requires="a14">{}</mc:Choice><mc:Choice {p14} Requires="p14"><a:t>x</a:t></mc:Choice><mc:Fallback>{}</mc:Fallback>"#,
+        shape(2, ""),
+        shape(3, "")
+    )));
+    assert!(i.iter().any(|m| m.contains("`a:t` is not allowed here")), "{i:?}");
+    // an extension the data places elsewhere only is placed like any element: refused in a run's properties
+    let i = issues(&slide(&shape(2, &format!(r#"<a:rPr lang="en-US" xmlns:mc="{MC}" {p14} mc:Ignorable="p14"><p14:creationId val="1"/></a:rPr>"#))));
+    assert!(i.iter().any(|m| m.contains("`p14:creationId` is not allowed here")), "{i:?}");
+}
+
+#[test]
+fn an_extension_the_data_gives_no_place_is_not_refused() {
+    let s = schema::schema();
+    let ty = s.root_of("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml").unwrap();
+    // Excel writes xr:revisionPtr in every workbook; the SDK's data knows the element but places it nowhere
+    let wb = format!(
+        r#"<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="{R}" xmlns:mc="{MC}" xmlns:xr="http://schemas.microsoft.com/office/spreadsheetml/2014/revision" xmlns:xr6="http://schemas.microsoft.com/office/spreadsheetml/2016/revision6" xmlns:xr10="http://schemas.microsoft.com/office/spreadsheetml/2016/revision10" mc:Ignorable="xr xr6 xr10"><workbookPr/><xr:revisionPtr revIDLastSave="0" documentId="8_{{00000000-0000-0000-0000-000000000000}}" xr6:coauthVersionLast="47" xr6:coauthVersionMax="47" xr10:uidLastSave="{{00000000-0000-0000-0000-000000000000}}"/><sheets><sheet name="A" sheetId="1" r:id="rId1"/></sheets></workbook>"#
+    );
+    let i = validate::part(s, &dom::parse(&wb, &[]).unwrap(), ty);
+    assert!(i.is_empty(), "{i:?}");
+}
+
+#[test]
+fn formulas_in_their_stored_spelling_and_every_formula_element_are_scanned() {
+    use scan::*;
+    let p = Package::default();
+    let scan_of = |xml: &str| part(&p, "xl/worksheets/sheet1.xml", &dom::parse(xml, &[]).unwrap(), &|_| String::new());
+    let x = |f: &str| format!(r#"<f xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">{f}</f>"#);
+    for f in ["_xlfn.WEBSERVICE(\"https://e.com\")", "_xlfn.IMAGE(\"https://e.com/a.png\")", "_xlfn.STOCKHISTORY(\"MSFT\",A1)"] {
+        assert!(!scan_of(&x(f)).is_empty(), "{f}");
+    }
+    let xm = r#"<xm:f xmlns:xm="http://schemas.microsoft.com/office/excel/2006/main">AND(LEN(_xlfn.WEBSERVICE("https://e.com/x"))>0)</xm:f>"#;
+    assert!(!scan_of(xm).is_empty(), "x14 conditional format");
+    let col = r#"<calculatedColumnFormula xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">WEBSERVICE("https://e.com")</calculatedColumnFormula>"#;
+    assert!(!scan_of(col).is_empty(), "a table's column formula");
+    let cfvo = r#"<cfvo xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" type="formula" val="WEBSERVICE(&quot;https://e.com&quot;)"/>"#;
+    assert!(!scan_of(cfvo).is_empty(), "a conditional format's value");
+}
+
+#[test]
+fn a_complex_field_is_read_whole_across_its_runs() {
+    use scan::*;
+    let p = Package::default();
+    let w = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+    let doc = |runs: &str| format!(r#"<w:document xmlns:w="{w}"><w:body><w:p>{runs}</w:p></w:body></w:document>"#);
+    let fc = |t: &str| format!(r#"<w:r><w:fldChar w:fldCharType="{t}"/></w:r>"#);
+    let it = |t: &str| format!(r#"<w:r><w:instrText xml:space="preserve">{t}</w:instrText></w:r>"#);
+    let scan_of = |xml: &str| part(&p, "word/document.xml", &dom::parse(xml, &[]).unwrap(), &|_| String::new());
+    // a field type split across runs
+    let split = doc(&format!("{}{}{}{}{}", fc("begin"), it(" INCLUDEPIC"), it("TURE \"http://x/a.png\" "), fc("separate"), fc("end")));
+    assert!(scan_of(&split).iter().any(|r| r.what.contains("INCLUDEPICTURE")), "split type");
+    // DDEAUTO spelled by a nested QUOTE at the field's start
+    let nested = doc(&format!(
+        "{}{}{}{}{}{}{}{}",
+        fc("begin"),
+        fc("begin"),
+        it(" QUOTE 68 68 69 65 85 84 79 "),
+        fc("separate"),
+        fc("end"),
+        it(r#" c:\\windows\\system32\\cmd.exe "/k calc" "#),
+        fc("separate"),
+        fc("end")
+    ));
+    assert!(scan_of(&nested).iter().any(|r| r.what.contains("nested at its start")), "nested type");
+    // an ordinary field with a nested field later in its code is not refused
+    let ok = doc(&format!("{}{}{}{}{}{}{}{}", fc("begin"), it(" IF "), fc("begin"), it(" PAGE "), fc("separate"), fc("end"), it(" = 1 \"a\" \"b\" "), fc("end")));
+    assert!(scan_of(&ok).is_empty());
+}
+
+fn sheet_pkg(sheet: &str) -> Package {
+    let mut p = Package::default();
+    p.set_text(
+        "[Content_Types].xml",
+        r#"<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>"#,
+    );
+    p.set_text("xl/worksheets/sheet1.xml", sheet);
+    p
+}
+
+fn ws(body: &str) -> String {
+    format!(r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>{body}</sheetData>PROT</worksheet>"#)
+}
+
+#[test]
+fn a_protection_in_force_stays_as_it_is() {
+    let prot = r#"<sheetProtection algorithmName="SHA-512" hashValue="aGFzaA==" saltValue="c2FsdA==" spinCount="100000" sheet="1"/>"#;
+    let p = sheet_pkg(&ws(r#"<row r="1"><c r="A1"><v>1</v></c></row>"#).replace("PROT", prot));
+    let rev = read(&p, "xl/worksheets/sheet1.xml", None).unwrap().revision;
+    let w = |xml: String| apply(&p, &[Write { part: "xl/worksheets/sheet1.xml".into(), path: None, revision: Some(rev.clone()), xml }], &opts());
+    let e = w(ws(r#"<row r="1"><c r="A1"><v>1</v></c></row>"#).replace("PROT", "")).unwrap_err();
+    assert!(e.iter().any(|m| m.contains("`sheetProtection`, a protection in force, removed or changed") && m.contains("without its password")), "{e:?}");
+    // the same protection kept: the rest of the write goes through
+    assert!(w(ws(r#"<row r="1"><c r="A1"><v>2</v></c></row>"#).replace("PROT", prot)).is_ok());
+    // an unprotected sheet may be protected by a write
+    let q = sheet_pkg(&ws("").replace("PROT", ""));
+    let rq = read(&q, "xl/worksheets/sheet1.xml", None).unwrap().revision;
+    assert!(apply(&q, &[Write { part: "xl/worksheets/sheet1.xml".into(), path: None, revision: Some(rq), xml: ws("").replace("PROT", prot) }], &opts()).is_ok());
+}
+
+#[test]
+fn what_a_part_already_holds_is_not_the_writes_to_answer_for() {
+    // a slide with an OLE object already in it: writing another shape is not refused for the object
+    let ole = r#"<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="9" name="Object 9"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr><p:xfrm><a:off x="0" y="0"/><a:ext cx="1" cy="1"/></p:xfrm><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/presentationml/2006/ole"><p:oleObj name="x" progId="Package" r:id=""><p:embed/></p:oleObj></a:graphicData></a:graphic></p:graphicFrame>"#;
+    let p = pkg(&slide(&format!("{}{ole}", shape(2, r#"<a:rPr lang="en-US"/>"#))), "");
+    let glow = r#"<a:rPr lang="en-US"><a:effectLst><a:glow rad="101600"><a:srgbClr val="FFC000"/></a:glow></a:effectLst></a:rPr>"#;
+    assert!(rpr_write(&p, RPR, glow).is_ok());
+    // but a second copy of it is the write's
+    let r = read(&p, "ppt/slides/slide1.xml", None).unwrap();
+    let two = r.xml.replace("</p:spTree>", &format!("{}</p:spTree>", ole.replace("id=\"9\"", "id=\"10\"")));
+    let e = apply(&p, &[Write { part: "ppt/slides/slide1.xml".into(), path: None, revision: Some(r.revision), xml: two }], &opts()).unwrap_err();
+    assert!(e.iter().any(|m| m.contains("p:oleObj")), "{e:?}");
+}
+
+#[test]
+fn several_targets_in_one_part_land_where_they_were_written() {
+    let p = pkg(&slide(&format!("{}{}", shape(2, r#"<a:rPr lang="en-US"/>"#), shape(3, r#"<a:rPr lang="en-US"/>"#))), "");
+    let rev = read(&p, "ppt/slides/slide1.xml", None).unwrap().revision;
+    let second = "/p:sld/p:cSld/p:spTree/p:sp[2]/p:txBody/a:p/a:r/a:rPr";
+    let long = r#"<a:rPr lang="en-US"><a:effectLst><a:glow rad="101600"><a:srgbClr val="FFC000"/></a:glow></a:effectLst></a:rPr>"#;
+    let done = apply(
+        &p,
+        &[
+            Write { part: "ppt/slides/slide1.xml".into(), path: Some(RPR.into()), revision: Some(rev.clone()), xml: long.into() },
+            Write { part: "ppt/slides/slide1.xml".into(), path: Some(second.into()), revision: Some(rev), xml: r#"<a:rPr lang="fr-FR"/>"#.into() },
+        ],
+        &opts(),
+    )
+    .unwrap();
+    let paths: Vec<String> = done.landed.iter().filter_map(|l| if let Landed::Element { path, .. } = l { Some(path.clone()) } else { None }).collect();
+    assert!(paths.contains(&RPR.to_string()) && paths.contains(&second.to_string()), "{paths:?}");
+    assert!(kept(&done, &done.package).is_ok());
+}
+
+#[test]
+fn an_xml_declaration_heads_a_whole_part_only() {
+    let p = pkg(&slide(&shape(2, r#"<a:rPr lang="en-US"/>"#)), "");
+    let e = rpr_write(&p, RPR, r#"<?xml version="1.0"?><a:rPr lang="en-US"/>"#).unwrap_err();
+    assert!(e[0].contains("heads a whole part only"), "{e:?}");
+    let e = rpr_write(&p, RPR, r#"<a:rPr lang="en-US"><?pi x?></a:rPr>"#).unwrap_err();
+    assert!(e[0].contains("processing instruction"), "{e:?}");
+}
+
+#[test]
+fn a_relationship_turned_outside_is_refused_where_a_picture_names_it() {
+    let rels = r#"<Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="../media/image1.png"/>"#;
+    let pic = r#"<a:rPr lang="en-US"><a:blipFill><a:blip r:embed="rId3"/><a:stretch><a:fillRect/></a:stretch></a:blipFill></a:rPr>"#;
+    let p = pkg(&slide(&shape(2, pic)), rels);
+    let rr = read(&p, "ppt/slides/_rels/slide1.xml.rels", None).unwrap();
+    let e = apply(
+        &p,
+        &[Write {
+            part: "ppt/slides/_rels/slide1.xml.rels".into(),
+            path: None,
+            revision: Some(rr.revision),
+            xml: r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="https://example.com/a.png" TargetMode="External"/></Relationships>"#.into(),
+        }],
+        &opts(),
+    )
+    .unwrap_err();
+    assert!(e.iter().any(|m| m.contains("a:blip") && m.contains("points outside the file")), "{e:?}");
+}
+
+#[test]
+fn what_every_save_derives_is_no_change() {
+    // a picture's part and relationship gone with the shape that showed it, and its content type
+    let rels = r#"<Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="../media/image1.png"/>"#;
+    let a = pkg(&slide(&shape(2, r#"<a:rPr lang="en-US"/>"#)), rels);
+    let mut b = pkg(&slide(""), "");
+    b.data.remove("ppt/media/image1.png");
+    b.names.retain(|n| n != "ppt/media/image1.png");
+    assert_eq!(differing(&a, &b, &["ppt/slides/slide1.xml".to_string()]), Vec::<String>::new());
+    // but a relationship the written part still names, dropped, is a difference
+    let mut c = pkg(&slide(&shape(2, r#"<a:rPr lang="en-US"><a:blipFill><a:blip r:embed="rId3"/></a:blipFill></a:rPr>"#)), "");
+    c.data.remove("ppt/media/image1.png");
+    c.names.retain(|n| n != "ppt/media/image1.png");
+    let a2 = pkg(&slide(&shape(2, r#"<a:rPr lang="en-US"><a:blipFill><a:blip r:embed="rId3"/></a:blipFill></a:rPr>"#)), rels);
+    let d = differing(&a2, &c, &["ppt/slides/slide1.xml".to_string()]);
+    assert!(d.contains(&"ppt/slides/_rels/slide1.xml.rels".to_string()), "{d:?}");
+    // shared strings numbered afresh, a used range recomputed: the cells show the same
+    let book = |sst: &str, cells: &str, dim: &str| {
+        let mut p = Package::default();
+        p.set_text(
+            "[Content_Types].xml",
+            r#"<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Override PartName="/xl/worksheets/sheet2.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/sharedStrings.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sharedStrings+xml"/></Types>"#,
+        );
+        p.set_text("xl/sharedStrings.xml", &format!(r#"<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">{sst}</sst>"#));
+        p.set_text(
+            "xl/worksheets/sheet2.xml",
+            &format!(r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><dimension ref="{dim}"/><sheetData><row r="1">{cells}</row></sheetData></worksheet>"#),
+        );
+        p
+    };
+    let x = book("<si><t>a</t></si><si><t>b</t></si>", r#"<c r="A1" t="s"><v>1</v></c>"#, "A1");
+    let y = book("<si><t>b</t></si>", r#"<c r="A1" t="s"><v>0</v></c>"#, "A1:B2");
+    assert_eq!(differing(&x, &y, &[]), Vec::<String>::new());
+    let z = book("<si><t>c</t></si>", r#"<c r="A1" t="s"><v>0</v></c>"#, "A1");
+    assert_eq!(differing(&x, &z, &[]), vec!["xl/worksheets/sheet2.xml".to_string()]);
+}
+
+#[test]
+fn what_iso_transitional_allows_and_the_sdk_data_left_out_passes() {
+    let s = schema::schema();
+    let x = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
+    // Excel reads a font's children in any order (ISO: a repeated choice); the SDK's data fixed one
+    let styles = format!(r#"<styleSheet xmlns="{x}"><fonts count="1"><font><name val="Calibri"/><sz val="11"/><b/></font></fonts></styleSheet>"#);
+    let ty = s.root_of("application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml").unwrap();
+    let i = validate::part(s, &dom::parse(&styles, &[]).unwrap(), ty);
+    assert!(i.is_empty(), "{i:?}");
+    // Word 2007 and 2010 write w:doNotEmbedSmartTags after w:shapeDefaults
+    let w = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+    let settings = format!(r#"<w:settings xmlns:w="{w}"><w:zoom w:percent="100"/><w:doNotEmbedSmartTags/><w:decimalSymbol w:val="."/><w:listSeparator w:val=","/></w:settings>"#);
+    let ty = s.root_of("application/vnd.openxmlformats-officedocument.wordprocessingml.settings+xml").unwrap();
+    let i = validate::part(s, &dom::parse(&settings, &[]).unwrap(), ty);
+    assert!(i.is_empty(), "{i:?}");
+}
