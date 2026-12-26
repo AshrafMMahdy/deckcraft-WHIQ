@@ -28,7 +28,7 @@ fn placeholder_inherits_position_and_styles() {
     let lvl = resolve::level_style(&ctx, title, 0);
     assert_eq!(lvl.run.size, Some(60.0)); // layout overrides the master's 44
     assert_eq!(lvl.para.align, Some(text::Align::Center));
-    assert_eq!(resolve::font_family(&ctx, &lvl.run), "Inter");
+    assert_eq!(resolve::font_family(&ctx, &lvl.run), "Calibri"); // a new deck's font (point 154)
     let body = resolve::body(&ctx, title);
     assert_eq!(body.anchor, Some(text::Anchor::Bottom));
 }

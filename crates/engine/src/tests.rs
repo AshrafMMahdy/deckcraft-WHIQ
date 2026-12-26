@@ -4092,3 +4092,19 @@ fn a_chart_is_saved_with_the_formatting_its_render_draws() {
     let c = c.unwrap();
     assert_eq!((c.text_size, c.title_size), (made.text_size, made.title_size));
 }
+
+/// WHIQ (point 154, the owner 2026-12-26): a new deck's fonts are Calibri — the file names Calibri, which every PowerPoint has,
+/// and DeckCraft draws it with Carlito, of the same letter widths — so a table cell breaks in PowerPoint where the render shows.
+#[test]
+fn a_new_deck_is_in_calibri() {
+    let s = session();
+    let fonts = &s.doc().unwrap().doc.masters[0].theme.fonts;
+    assert_eq!((fonts.major.latin.as_str(), fonts.minor.latin.as_str()), ("Calibri", "Calibri"));
+    let bytes = deckcraft_pptx::export(&s.doc().unwrap().doc).unwrap();
+    let mut z = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
+    let mut xml = String::new();
+    std::io::Read::read_to_string(&mut z.by_name("ppt/theme/theme1.xml").unwrap(), &mut xml).unwrap();
+    assert!(xml.contains("<a:latin typeface=\"Calibri\"") && !xml.contains("typeface=\"Inter\""), "{xml}");
+    let office = deckcraft_model::theme::builtin_font_schemes().into_iter().find(|f| f.name == "Office Compatible").unwrap();
+    assert_eq!((office.major.latin.as_str(), office.minor.latin.as_str()), ("Calibri", "Calibri"), "the file names Calibri, not Carlito");
+}

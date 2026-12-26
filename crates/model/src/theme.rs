@@ -188,14 +188,17 @@ pub fn builtin_themes() -> Vec<Theme> {
         raw_extra: None,
     };
     vec![
+        // WHIQ (point 154, the owner 2026-12-26: "match PowerPoint go with Calibri as the default for new decks"): a new deck's
+        // fonts are Calibri, which every PowerPoint has and DeckCraft draws with Carlito, of the same letter widths, so text breaks
+        // in PowerPoint where the render shows it (Inter, the default before, is not on Windows: PowerPoint drew another font)
         t(
             "DeckCraft",
             scheme(
                 "DeckCraft",
                 ["000000", "FFFFFF", "1E2B3C", "EDEBE7", "2E6FD8", "F26B1D", "2EA36F", "8A5CD8", "D83F6B", "E3B21C", "2E6FD8", "7A5BA6"],
             ),
-            "Inter",
-            "Inter",
+            "Calibri",
+            "Calibri",
         ),
         t(
             "Harbor",
@@ -289,7 +292,8 @@ pub fn builtin_font_schemes() -> Vec<FontScheme> {
         f("Humanist", "Merriweather", "Open Sans"),
         f("Friendly", "Poppins", "Nunito Sans"),
         f("Neutral", "Roboto", "Roboto"),
-        f("Office Compatible", "Carlito", "Carlito"),
+        // (point 154: the file names Calibri, which PowerPoint has; DeckCraft draws it with Carlito — the file named Carlito before)
+        f("Office Compatible", "Calibri", "Calibri"),
         f("Times / Arial", "Liberation Serif", "Liberation Sans"),
     ]
 }

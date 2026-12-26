@@ -388,7 +388,11 @@ fn fonts_value() -> Value {
         }
     }
     let arabic = all.iter().find(|f| f.scripts.contains(&"Arab")).map(|f| f.family);
-    let default = families.iter().find(|f| **f == "Inter").copied().or_else(|| all.iter().find(|f| f.scripts == ["Latn"]).map(|f| f.family));
+    // (point 154: a new deck's font is Calibri, drawn with Carlito)
+    let default = ["Carlito", "Inter"]
+        .iter()
+        .find_map(|d| families.iter().find(|f| *f == d).copied())
+        .or_else(|| all.iter().find(|f| f.scripts == ["Latn"]).map(|f| f.family));
     json!({"source": "craft-fonts", "faces": all.len(), "families": families, "default": default, "arabic": arabic})
 }
 
