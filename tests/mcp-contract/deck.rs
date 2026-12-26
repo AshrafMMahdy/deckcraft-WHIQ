@@ -471,7 +471,11 @@ fn render_preview_and_export_markdown_read_a_fifty_slide_deck_in_windows() {
     let html = std::fs::read_to_string(dir.join("big.html")).unwrap();
     assert_eq!(html.matches("<section class=\"slide").count(), 51);
     assert!(html.contains("data:image/png;base64,") && v["pictures"]["embedded"].as_u64().unwrap() >= 1);
-    assert!(html.contains(">Jan</text>") && html.contains(">R-6</text>") && html.contains(">المرحلة الأولى</text>"));
+    // (each piece said when missing, with the preview's own text there: which font drew it differs between machines)
+    let texts: Vec<&str> = html.split("<text ").skip(1).filter_map(|t| t.split_once('>').and_then(|(_, r)| r.split("</text>").next())).collect();
+    for want in ["Jan", "R-6", "المرحلة الأولى"] {
+        assert!(html.contains(&format!(">{want}</text>")), "the preview's text has no {want:?}; its texts near it: {:?}", texts.iter().filter(|t| want.split(' ').any(|w| t.contains(w))).take(8).collect::<Vec<_>>());
+    }
     assert!(html.contains("<details class=\"notes\"><summary>Speaker notes</summary><div class=\"n\" dir=\"auto\">notes 5</div>"));
     // A window past the end is out_of_range.
     let e = m.err("render_preview", json!({"path": "big.pptx", "slide_start": 51}));
