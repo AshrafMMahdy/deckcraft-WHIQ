@@ -1,0 +1,13 @@
+[package]
+name = "ooxml-check"
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+description = "Checks an XML edit of an Office Open XML package as Office reads it: well-formed, the schemas of ECMA-376 Transitional and Microsoft's extensions (from the Open XML SDK's data, MIT), Markup Compatibility, what loads or runs by itself, and relationship references. Shared by WordCraft, GridCraft and DeckCraft."
+
+[dependencies]
+quick-xml = "0.41"
+serde_json = "1"
+flate2 = "1"
+zip = { version = "3", default-features = false, features = ["deflate"] }
+regex = "1"
