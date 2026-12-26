@@ -92,6 +92,24 @@ pub fn specs() -> Vec<CommandSpec> {
         ),
         cmd!("format.textShadow", "Text Shadow", ["Home", "Font"], None, "{on?: bool}", has_text_or_shapes, text_shadow),
         cmd!(
+            "format.textFill",
+            "Text Fill",
+            ["Shape Format", "WordArt Styles"],
+            None,
+            "{color? | gradient?: {stops: [[pos 0..1, color]] (two or more), angle?, kind?: linear|radial|rectangular|path, focus?: [l, t, r, b] 0..1} | none?: true} — none: no fill (with format.textOutline: outlined text)",
+            has_text_or_shapes,
+            text_fill
+        ),
+        cmd!(
+            "format.textEffects",
+            "Text Effects",
+            ["Shape Format", "WordArt Styles"],
+            None,
+            "{glow?: none|radius pt (0-150)|{color, radius: pt 0-150}, reflection?: none|tight|half|full} (PowerPoint's ranges; a glow with no colour is PowerPoint's first: accent 1, 60% transparent) — shadow: format.textShadow; transform: format.textWarp",
+            has_text_or_shapes,
+            text_effects
+        ),
+        cmd!(
             "format.textOutline",
             "Text Outline",
             ["Shape Format", "WordArt Styles"],
@@ -634,6 +652,35 @@ fn text_shadow(s: &mut Session, p: &Value) -> Result<Value> {
         rotate_with_shape: false,
     };
     format_run(s, &move |r| r.shadow = if v { Some(sh.clone()) } else { None })
+}
+fn text_fill(s: &mut Session, p: &Value) -> Result<Value> {
+    const CMD: &str = "format.textFill";
+    let fill = if bool_or(p, "none", false) {
+        Fill::None
+    } else if let Some(g) = p.get("gradient").filter(|g| !g.is_null()) {
+        Fill::Gradient(super::shape::gradient_param(g, CMD)?)
+    } else if let Some(v) = p.get("color").filter(|c| !c.is_null()) {
+        Fill::solid(color_value(v).ok_or_else(|| bad(CMD, format!("`color` {v} is not a colour: send #RRGGBB, a theme colour (accent1…) or {{scheme, lumMod…}}")))?)
+    } else {
+        return Err(bad(CMD, "give `color`, `gradient` or `none: true`"));
+    };
+    format_run(s, &move |r| r.fill = Some(fill.clone()))
+}
+fn text_effects(s: &mut Session, p: &Value) -> Result<Value> {
+    const CMD: &str = "format.textEffects";
+    let glow = super::shape::glow_param(p, CMD)?;
+    let refl = str_param(p, "reflection").map(super::shape::reflection_preset);
+    if glow.is_none() && refl.is_none() {
+        return Err(bad(CMD, "give `glow` or `reflection` (shadow: format.textShadow; transform: format.textWarp)"));
+    }
+    format_run(s, &move |r| {
+        if let Some(g) = &glow {
+            r.glow.clone_from(g);
+        }
+        if let Some(x) = &refl {
+            r.reflection.clone_from(x);
+        }
+    })
 }
 fn text_outline(s: &mut Session, p: &Value) -> Result<Value> {
     let c = color_param(p, "color");

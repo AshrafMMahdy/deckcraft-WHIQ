@@ -4153,6 +4153,51 @@ fn home_font_colour_and_size_reach_a_selected_charts_text() {
     assert_eq!(chart(&s2).unwrap().0.text_color, None);
 }
 
+/// WHIQ (point 157, the owner 2026-12-26: "still wanted as real commands"): PowerPoint's Text Fill (a gradient) and Text Effects
+/// (a glow, a reflection) on text — saved in the run's own properties, read back, undone like any step; wrong input refused in words.
+#[test]
+fn text_fill_gradient_and_text_glow_are_commands() {
+    let mut s = session();
+    s.execute("insert.textBox", &json!({"rect": [60, 60, 400, 80], "text": "Glowing"})).unwrap();
+    s.execute("format.textFill", &json!({"gradient": {"stops": [[0, "#FF0000"], [1, "#0000FF"]], "angle": 0}})).unwrap();
+    s.execute("format.textEffects", &json!({"glow": {"color": "#FFC000", "radius": 10}})).unwrap();
+    let bytes = deckcraft_pptx::export(&s.doc().unwrap().doc).unwrap();
+    let mut z = zip::ZipArchive::new(std::io::Cursor::new(bytes.clone())).unwrap();
+    let mut xml = String::new();
+    std::io::Read::read_to_string(&mut z.by_name("ppt/slides/slide1.xml").unwrap(), &mut xml).unwrap();
+    let rpr = xml.split("<a:r>").find(|r| r.contains("<a:t>Glowing</a:t>")).unwrap_or_default().to_string();
+    assert!(rpr.contains("<a:gradFill") && rpr.contains("FF0000") && rpr.contains("0000FF"), "the run's gradient: {rpr}");
+    assert!(rpr.contains("<a:glow rad=\"127000\"") && rpr.contains("FFC000"), "the run's glow (10 pt = 127000 EMU): {rpr}");
+    let back = deckcraft_pptx::import(&bytes).unwrap();
+    let glowing = |shapes: &[deckcraft_model::Shape]| {
+        shapes.iter().filter_map(|sh| sh.text.as_ref()).flat_map(|t| t.paragraphs.iter()).flat_map(|p| p.runs.iter()).find(|r| r.text == "Glowing").cloned()
+    };
+    let run = glowing(&back.slides[0].shapes).unwrap();
+    assert!(matches!(run.props.fill, Some(deckcraft_model::Fill::Gradient(_))), "read back: {:?}", run.props.fill);
+    assert_eq!(run.props.glow.as_ref().map(|g| g.radius), Some(10.0));
+    // undo takes the glow back, then the gradient
+    s.execute("edit.undo", &json!({})).unwrap();
+    let props = |s: &Session| glowing(&s.doc().unwrap().doc.slides[0].shapes).unwrap().props;
+    assert!(props(&s).glow.is_none() && matches!(props(&s).fill, Some(deckcraft_model::Fill::Gradient(_))));
+    // glow off, a reflection; and refusals in words, nothing changed
+    s.execute("format.textEffects", &json!({"glow": "none", "reflection": "half"})).unwrap();
+    assert!(props(&s).glow.is_none() && props(&s).reflection.is_some());
+    let e = s.execute("format.textEffects", &json!({"glow": 200})).unwrap_err().to_string();
+    assert!(e.contains("glow") && e.contains("150"), "{e}");
+    let e = s.execute("format.textFill", &json!({"gradient": {"stops": [[0, "#FF0000"]]}})).unwrap_err().to_string();
+    assert!(e.contains("two or more"), "{e}");
+    let e = s.execute("format.textFill", &json!({})).unwrap_err().to_string();
+    assert!(e.contains("give `color`, `gradient` or `none: true`"), "{e}");
+    let e = s.execute("format.textEffects", &json!({})).unwrap_err().to_string();
+    assert!(e.contains("format.textShadow"), "{e}");
+    // on a selected chart: a gradient is refused, naming what a chart's text takes
+    s.execute("insert.chart", &json!({"type": "column", "rect": [60, 160, 440, 330]})).unwrap();
+    let e = s.execute("format.textFill", &json!({"gradient": {"stops": [[0, "#FF0000"], [1, "#0000FF"]]}})).unwrap_err().to_string();
+    assert!(e.contains("solid colour (format.color)"), "{e}");
+    let e = s.execute("format.textEffects", &json!({"glow": 8})).unwrap_err().to_string();
+    assert!(e.contains("a chart's text takes a colour"), "{e}");
+}
+
 /// WHIQ (point 154, the owner 2026-12-26): a new deck's fonts are Calibri — the file names Calibri, which every PowerPoint has,
 /// and DeckCraft draws it with Carlito, of the same letter widths — so a table cell breaks in PowerPoint where the render shows.
 #[test]

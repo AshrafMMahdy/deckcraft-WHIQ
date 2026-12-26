@@ -938,6 +938,38 @@ fn shadow_preset(v: &Value) -> Result<Option<Option<Shadow>>> {
     })
 }
 
+/// `glow`: none, a radius in pt (0–150) or `{color, radius}` — PowerPoint's Glow, for a shape (Shape Effects) and for text (Text
+/// Effects) alike; `None` when not sent, `Some(None)` to take it off. A glow given no colour is PowerPoint's first one (accent 1 at
+/// 60% transparency, 8 pt).
+/// (item 76: PowerPoint's 0–150 pt glow refused in words outside — it was moved into range; any other glow value was read as none)
+pub(crate) fn glow_param(p: &Value, cmd: &str) -> Result<Option<Option<Glow>>> {
+    let glow_color = || ColorRef::scheme(SchemeSlot::Accent1).with(ColorTransform::Alpha(40000));
+    Ok(match p.get("glow") {
+        None => None,
+        Some(Value::Null) => Some(None),
+        Some(Value::String(n)) if n == "none" => Some(None),
+        Some(g @ Value::Object(o)) => Some(Some(Glow {
+            color: match o.get("color") {
+                None | Some(Value::Null) => glow_color(),
+                Some(c) => color_value(c).ok_or_else(|| bad(cmd, format!("`glow.color` {c} is not a colour")))?,
+            },
+            radius: num_in(g, "radius", cmd, 0.0, 150.0)?.unwrap_or(8.0),
+        })),
+        Some(n @ Value::Number(_)) => Some(Some(Glow { color: glow_color(), radius: value_in(cmd, "glow", n, 0.0, 150.0)? })),
+        Some(other) => return Err(bad(cmd, format!("`glow` takes none, a radius in pt (0–150) or {{color, radius}}, and {other} was sent"))),
+    })
+}
+
+/// PowerPoint's reflection variations by name (`none` takes it off).
+pub(crate) fn reflection_preset(name: &str) -> Option<Reflection> {
+    match name {
+        "none" => None,
+        "half" => Some(Reflection { blur: 0.5, start_alpha: 0.5, end_alpha: 0.0, end_pos: 0.55, dist: 4.0 }),
+        "full" => Some(Reflection { blur: 0.5, start_alpha: 0.5, end_alpha: 0.0, end_pos: 0.9, dist: 4.0 }),
+        _ => Some(Reflection { blur: 0.5, start_alpha: 0.5, end_alpha: 0.0, end_pos: 0.35, dist: 0.0 }),
+    }
+}
+
 fn effects(s: &mut Session, p: &Value) -> Result<Value> {
     let reset = bool_or(p, "reset", false);
     const CMD: &str = "shape.effects";
@@ -945,33 +977,12 @@ fn effects(s: &mut Session, p: &Value) -> Result<Value> {
         None | Some(Value::Null) => None,
         Some(v) => Some(shadow_preset(v)?.ok_or_else(|| bad(CMD, format!("`shadow` takes a preset name or an object, and {v} was sent")))?),
     };
-    let glow_color = || ColorRef::scheme(SchemeSlot::Accent1).with(ColorTransform::Alpha(40000));
-    // (item 76: PowerPoint's 0–150 pt glow and 0–100 pt soft edges refused in words outside — they were moved into range, a negative
-    // soft edge read as none; any other glow value was read as none)
-    let glow: Option<Option<Glow>> = match p.get("glow") {
-        None => None,
-        Some(Value::Null) => Some(None),
-        Some(Value::String(n)) if n == "none" => Some(None),
-        Some(g @ Value::Object(o)) => Some(Some(Glow {
-            color: match o.get("color") {
-                None | Some(Value::Null) => glow_color(),
-                Some(c) => color_value(c).ok_or_else(|| bad(CMD, format!("`glow.color` {c} is not a colour")))?,
-            },
-            radius: num_in(g, "radius", CMD, 0.0, 150.0)?.unwrap_or(8.0),
-        })),
-        Some(n @ Value::Number(_)) => Some(Some(Glow { color: glow_color(), radius: value_in(CMD, "glow", n, 0.0, 150.0)? })),
-        Some(other) => return Err(bad(CMD, format!("`glow` takes none, a radius in pt (0–150) or {{color, radius}}, and {other} was sent"))),
-    };
+    let glow = glow_param(p, CMD)?;
     let soft = match p.get("softEdges") {
         Some(Value::Null) => Some(None),
         _ => num_in(p, "softEdges", CMD, 0.0, 100.0)?.map(|x| (x > 0.0).then_some(x)),
     };
-    let refl = str_param(p, "reflection").map(|r| match r {
-        "none" => None,
-        "half" => Some(Reflection { blur: 0.5, start_alpha: 0.5, end_alpha: 0.0, end_pos: 0.55, dist: 4.0 }),
-        "full" => Some(Reflection { blur: 0.5, start_alpha: 0.5, end_alpha: 0.0, end_pos: 0.9, dist: 4.0 }),
-        _ => Some(Reflection { blur: 0.5, start_alpha: 0.5, end_alpha: 0.0, end_pos: 0.35, dist: 0.0 }),
-    });
+    let refl = str_param(p, "reflection").map(reflection_preset);
     let three_d = p.get("threeD").filter(|v| v.is_object());
     let bevel = str_param(p, "bevel").map(|b| if b == "none" { None } else { Some(b.to_string()) });
     let shadow_props = p.get("shadowProps").filter(|v| v.is_object()).cloned();
