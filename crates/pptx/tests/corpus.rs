@@ -266,7 +266,8 @@ fn content_counts(parts: &BTreeMap<String, Vec<u8>>) -> [usize; 6] {
         part_count(parts, |n| is("ppt/notesmasters/notesmaster", n)),
         part_count(parts, |n| is("ppt/charts/chart", n)),
         part_count(parts, |n| n.to_ascii_lowercase().starts_with("ppt/media/") && !n.to_ascii_lowercase().contains("_rels")),
-        part_count(parts, |n| is("ppt/comments/comment", n)),
+        // (point 138: a deck carries one form of comments, as PowerPoint — a new one the modern part, ppt/comments/modernComment_…)
+        part_count(parts, |n| is("ppt/comments/", n)),
     ]
 }
 

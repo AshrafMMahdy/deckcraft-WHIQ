@@ -58,13 +58,87 @@ fn sp_pr(w: &mut W, fill: Option<&Fill>, line: Option<&deckcraft_model::Line>) {
     w.close("c:spPr");
 }
 
-fn rich(w: &mut W, text: &str) {
+/// WHIQ (point 154): a chart is saved with the formatting the renderer draws — its text (size, colour, the theme's body font, bold
+/// or not), its gridlines and axis line, no outline round the chart or the plot — as PowerPoint writes into every chart it makes.
+/// With none, PowerPoint drew it by its own defaults (black text in another font, dark gridlines, an outline), not as the render.
+/// The text colour the renderer draws when the chart sets none (the theme's text at 65 %).
+const TEXT_GREY: deckcraft_color::Rgba = deckcraft_color::Rgba::rgb(0x59, 0x59, 0x59);
+/// The renderer's gridlines and axis line (render/src/chart.rs), 0.75 pt.
+const GRID_MAJOR: deckcraft_color::Rgba = deckcraft_color::Rgba::rgb(0xD9, 0xD9, 0xD9);
+const GRID_MINOR: deckcraft_color::Rgba = deckcraft_color::Rgba::rgb(0xF2, 0xF2, 0xF2);
+const AXIS_LINE: deckcraft_color::Rgba = deckcraft_color::Rgba::rgb(0xBF, 0xBF, 0xBF);
+
+/// `a:defRPr` of chart text: its size (in hundredths, as the file holds it) when the chart has one, bold or not, its colour (the
+/// renderer's grey when it sets none) and the theme's body font.
+fn def_rpr(w: &mut W, size: Option<f64>, bold: bool, color: Option<&deckcraft_model::ColorRef>) {
+    let sz = size.filter(|v| v.is_finite() && *v > 0.0).map(|v| ((v * 100.0).round() as i64).clamp(100, 400_000));
+    w.open("a:defRPr", A::new().o("sz", sz).a("b", u8::from(bold)));
+    match color {
+        Some(c) => super::dml::solid(w, c),
+        None => super::dml::solid(w, &deckcraft_model::ColorRef::rgb(TEXT_GREY)),
+    }
+    w.empty("a:latin", A::new().a("typeface", "+mn-lt"));
+    w.empty("a:ea", A::new().a("typeface", "+mn-ea"));
+    w.empty("a:cs", A::new().a("typeface", "+mn-cs"));
+    w.close("a:defRPr");
+}
+
+/// `c:txPr`: the text of the chart or of one of its parts.
+fn tx_pr(w: &mut W, size: Option<f64>, bold: bool, color: Option<&deckcraft_model::ColorRef>) {
+    w.open0("c:txPr");
+    w.empty0("a:bodyPr");
+    w.empty0("a:lstStyle");
+    w.open0("a:p");
+    w.open0("a:pPr");
+    def_rpr(w, size, bold, color);
+    w.close("a:pPr");
+    w.empty("a:endParaRPr", A::new().a("lang", "en-US"));
+    w.close("a:p");
+    w.close("c:txPr");
+}
+
+/// `c:spPr` of a line (a gridline, an axis): 0.75 pt in `color`, or no line.
+fn line_sp_pr(w: &mut W, color: Option<deckcraft_color::Rgba>) {
+    w.open0("c:spPr");
+    match color {
+        Some(c) => {
+            w.open("a:ln", A::new().a("w", 9525).a("cap", "flat").a("cmpd", "sng").a("algn", "ctr"));
+            super::dml::solid(w, &deckcraft_model::ColorRef::rgb(c));
+            w.empty0("a:round");
+            w.close("a:ln");
+        }
+        None => {
+            w.open0("a:ln");
+            w.empty0("a:noFill");
+            w.close("a:ln");
+        }
+    }
+    w.close("c:spPr");
+}
+
+/// `c:spPr` of the chart or its plot area: its fill (none when it has none, as drawn) and no outline.
+fn area_sp_pr(w: &mut W, fill: Option<&Fill>) {
+    w.open0("c:spPr");
+    match fill {
+        Some(f) => simple_fill(w, f),
+        None => w.empty0("a:noFill"),
+    }
+    w.open0("a:ln");
+    w.empty0("a:noFill");
+    w.close("a:ln");
+    w.close("c:spPr");
+}
+
+fn rich(w: &mut W, text: &str, size: Option<f64>, bold: bool, color: Option<&deckcraft_model::ColorRef>) {
     w.open0("c:tx");
     w.open0("c:rich");
     w.empty0("a:bodyPr");
     w.empty0("a:lstStyle");
     for line in text.split('\n') {
         w.open0("a:p");
+        w.open0("a:pPr");
+        def_rpr(w, size, bold, color);
+        w.close("a:pPr");
         w.open0("a:r");
         w.elt("a:t", line);
         w.close("a:r");
@@ -74,9 +148,10 @@ fn rich(w: &mut W, text: &str) {
     w.close("c:tx");
 }
 
-fn title(w: &mut W, text: &str) {
+/// The chart's title (its own size, not bold, as drawn) or an axis title (the chart's text size, bold, as drawn).
+fn title(w: &mut W, text: &str, size: Option<f64>, bold: bool, color: Option<&deckcraft_model::ColorRef>) {
     w.open0("c:title");
-    rich(w, text);
+    rich(w, text, size, bold, color);
     w.val("c:overlay", 0);
     w.close("c:title");
 }
@@ -355,12 +430,13 @@ fn axes(w: &mut W, c: &Chart, g: Group) {
         w.val("c:delete", 0);
         w.val("c:axPos", "b");
         if let Some(t) = &c.axis_titles.0 {
-            title(w, t);
+            title(w, t, c.text_size, true, c.text_color.as_ref());
         }
         w.empty("c:numFmt", A::new().a("formatCode", "General").a("sourceLinked", 1));
         w.val("c:majorTickMark", "out");
         w.val("c:minorTickMark", "none");
         w.val("c:tickLblPos", "nextTo");
+        line_sp_pr(w, Some(AXIS_LINE));
         w.val("c:crossAx", AX_VAL);
         w.val("c:crosses", "autoZero");
         w.val("c:crossBetween", "midCat");
@@ -374,12 +450,13 @@ fn axes(w: &mut W, c: &Chart, g: Group) {
         w.val("c:delete", 0);
         w.val("c:axPos", cat_pos);
         if let Some(t) = &c.axis_titles.0 {
-            title(w, t);
+            title(w, t, c.text_size, true, c.text_color.as_ref());
         }
         w.empty("c:numFmt", A::new().a("formatCode", "General").a("sourceLinked", 1));
         w.val("c:majorTickMark", "none");
         w.val("c:minorTickMark", "none");
         w.val("c:tickLblPos", "nextTo");
+        line_sp_pr(w, Some(AXIS_LINE));
         w.val("c:crossAx", AX_VAL);
         w.val("c:crosses", "autoZero");
         w.val("c:auto", 1);
@@ -405,13 +482,17 @@ fn axes(w: &mut W, c: &Chart, g: Group) {
     w.val("c:delete", 0);
     w.val("c:axPos", val_pos);
     if c.gridlines {
-        w.empty0("c:majorGridlines");
+        w.open0("c:majorGridlines");
+        line_sp_pr(w, Some(GRID_MAJOR));
+        w.close("c:majorGridlines");
     }
     if c.minor_gridlines {
-        w.empty0("c:minorGridlines");
+        w.open0("c:minorGridlines");
+        line_sp_pr(w, Some(GRID_MINOR));
+        w.close("c:minorGridlines");
     }
     if let Some(t) = &c.axis_titles.1 {
-        title(w, t);
+        title(w, t, c.text_size, true, c.text_color.as_ref());
     }
     match c.y_format.as_deref().filter(|f| !f.is_empty()) {
         Some(f) => w.empty("c:numFmt", A::new().a("formatCode", f).a("sourceLinked", 0)),
@@ -420,6 +501,7 @@ fn axes(w: &mut W, c: &Chart, g: Group) {
     w.val("c:majorTickMark", "none");
     w.val("c:minorTickMark", "none");
     w.val("c:tickLblPos", "nextTo");
+    line_sp_pr(w, None);
     w.val("c:crossAx", AX_CAT);
     w.val("c:crosses", "autoZero");
     w.val("c:crossBetween", if g == Group::Area || g == Group::Scatter { "midCat" } else { "between" });
@@ -576,7 +658,7 @@ pub fn chart_xml(c: &Chart) -> (Vec<u8>, bool) {
     w.open0("c:chart");
     match &c.title {
         Some(t) => {
-            title(&mut w, t);
+            title(&mut w, t, c.title_size, false, c.text_color.as_ref());
             w.val("c:autoTitleDeleted", 0);
         }
         None => w.val("c:autoTitleDeleted", 1),
@@ -642,9 +724,7 @@ pub fn chart_xml(c: &Chart) -> (Vec<u8>, bool) {
             axes(&mut w, c, g);
         }
     }
-    if let Some(f) = &c.plot_fill {
-        sp_pr(&mut w, Some(f), None);
-    }
+    area_sp_pr(&mut w, c.plot_fill.as_ref());
     w.close("c:plotArea");
     if let Some(pos) = &c.legend {
         let p = match pos.as_str() {
@@ -659,9 +739,9 @@ pub fn chart_xml(c: &Chart) -> (Vec<u8>, bool) {
     w.val("c:plotVisOnly", 1);
     w.val("c:dispBlanksAs", "gap");
     w.close("c:chart");
-    if let Some(f) = &c.chart_fill {
-        sp_pr(&mut w, Some(f), None);
-    }
+    area_sp_pr(&mut w, c.chart_fill.as_ref());
+    // the chart's text: axes, legend, data labels
+    tx_pr(&mut w, c.text_size, false, c.text_color.as_ref());
     w.close("c:chartSpace");
     (w.finish(), false)
 }

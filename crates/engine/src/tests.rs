@@ -4050,3 +4050,45 @@ fn a_classic_comment_cannot_be_resolved() {
     // reopening one (resolved: false) is no change of form, and is taken
     s.execute("comment.resolve", &json!({"index": 0, "resolved": false})).unwrap();
 }
+
+/// WHIQ (point 154): a chart DeckCraft makes is saved with the formatting its render draws — its text sizes (the chart's own from
+/// the start), grey text in the theme's body font, light gridlines, a light category axis line, no outline round the chart or the
+/// plot — so PowerPoint draws it as the render shows (with none, PowerPoint drew its own defaults); the sizes read back the same.
+#[test]
+fn a_chart_is_saved_with_the_formatting_its_render_draws() {
+    let mut s = session();
+    s.execute("insert.chart", &json!({"type": "column", "title": "Cost", "rect": [60, 80, 440, 330]})).unwrap();
+    let chart = |s: &Session| {
+        s.doc().unwrap().doc.slides.iter().flat_map(|sl| sl.shapes.iter()).find_map(|sh| match &sh.kind {
+            deckcraft_model::ShapeKind::Chart(c) => Some((**c).clone()),
+            _ => None,
+        })
+    };
+    let made = chart(&s).unwrap();
+    let text = (deckcraft_model::Chart::fitted_text_size(440.0, 330.0) * 100.0).round() / 100.0;
+    assert_eq!((made.text_size, made.title_size), (Some(text), Some(((text * 1.4) * 100.0).round() / 100.0)), "the sizes the render showed");
+    let bytes = deckcraft_pptx::export(&s.doc().unwrap().doc).unwrap();
+    let mut z = zip::ZipArchive::new(std::io::Cursor::new(bytes.clone())).unwrap();
+    let mut xml = String::new();
+    std::io::Read::read_to_string(&mut z.by_name("ppt/charts/chart1.xml").unwrap(), &mut xml).unwrap();
+    let sz = format!("sz=\"{}\"", (text * 100.0).round() as i64);
+    for want in [
+        sz.as_str(),
+        "<a:latin typeface=\"+mn-lt\"/>",
+        "<a:srgbClr val=\"595959\"",
+        "<c:majorGridlines><c:spPr><a:ln w=\"9525\" cap=\"flat\" cmpd=\"sng\" algn=\"ctr\"><a:solidFill><a:srgbClr val=\"D9D9D9\"",
+        "<a:srgbClr val=\"BFBFBF\"",
+        "<c:spPr><a:noFill/><a:ln><a:noFill/></a:ln></c:spPr></c:plotArea>",
+    ] {
+        assert!(xml.contains(want), "{want} in {xml}");
+    }
+    assert!(xml.ends_with("</c:txPr></c:chartSpace>") || xml.contains("</c:txPr></c:chartSpace>"), "the chart's text at the end: {xml}");
+    // opened again: the same sizes, so the render is unchanged
+    let back = deckcraft_pptx::import(&bytes).unwrap();
+    let c = back.slides.iter().flat_map(|sl| sl.shapes.iter()).find_map(|sh| match &sh.kind {
+        deckcraft_model::ShapeKind::Chart(c) => Some((**c).clone()),
+        _ => None,
+    });
+    let c = c.unwrap();
+    assert_eq!((c.text_size, c.title_size), (made.text_size, made.title_size));
+}

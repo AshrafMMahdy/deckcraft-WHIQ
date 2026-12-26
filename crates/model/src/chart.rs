@@ -481,6 +481,12 @@ impl Default for Chart {
 
 impl Chart {
     /// The sample data a new chart starts with (our own numbers).
+    /// The chart text size the renderer draws when the file gives none, from the chart's size (points). A chart DeckCraft makes
+    /// carries it in the file from the start (insert.chart), so PowerPoint draws the text at the size the render shows (point 154).
+    pub fn fitted_text_size(w: f64, h: f64) -> f64 {
+        (h.min(w) / 22.0).clamp(7.0, 18.0)
+    }
+
     pub fn sample(kind: ChartType) -> Self {
         let cats = ["Q1", "Q2", "Q3", "Q4"];
         let data = [[4.2, 2.6, 2.1], [2.8, 4.1, 2.4], [3.6, 1.9, 3.3], [4.7, 3.0, 5.1]];

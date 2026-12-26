@@ -1474,6 +1474,13 @@ fn chart(s: &mut Session, p: &Value) -> Result<Value> {
     }
     let size = s.doc()?.doc.slide_size;
     let rect = rect_param(p, "rect", "insert.chart")?.unwrap_or(Xfrm::new(size.width * 0.15, size.height * 0.15, size.width * 0.7, size.height * 0.7));
+    // WHIQ (point 154): the chart's text sizes are its own from the start, as PowerPoint writes them into every chart it makes —
+    // the size the render shows for this chart, in the file's hundredths of a point — so PowerPoint draws the text as the render
+    // does (with none, PowerPoint used its own defaults), and a resize keeps them, as in PowerPoint
+    let hundredths = |v: f64| (v * 100.0).round() / 100.0;
+    let text = hundredths(Chart::fitted_text_size(rect.w, rect.h));
+    c.text_size = Some(text);
+    c.title_size = Some(hundredths(text * 1.4));
     let id = add_shape(s, "insert.chart", Shape { xfrm: Some(rect), kind: ShapeKind::Chart(Box::new(c)), ..Default::default() }, true)?;
     Ok(json!({"id": id}))
 }
