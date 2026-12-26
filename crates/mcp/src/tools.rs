@@ -219,7 +219,8 @@ finds them and says their params). E.g. {\"command\": \"slide.new\", \"params\":
 80], \"text\": \"Next steps\", \"fill\": \"accent1\"}}, {\"command\": \"format.shape\", \"params\": {\"ids\": [5], \"line\": \"none\", \
 \"bold\": true, \"size\": 20}}. `slide` makes that slide current first (shape commands act on the current slide). A parameter the \
 command does not read is said in `warnings`; one of the wrong type is refused and nothing runs. Opening, creating, saving and \
-closing are the tools new / open / save / close.";
+closing are the tools new / open / save / close. For an edit no command makes, xml.read and xml.write edit the file's XML directly \
+(checked as PowerPoint reads it, all or nothing, one undo step) — a command first.";
 
 pub fn tool_definitions() -> Vec<Value> {
     vec![
@@ -496,7 +497,14 @@ pub fn call_tool(b: &mut dyn Backend, name: &str, a: &Value) -> ToolResult {
                         || c.get("label").and_then(Value::as_str).is_some_and(|i| i.to_lowercase().contains(&f))
                 })
                 .collect();
-            json!({"total": items.len(), "offset": 0, "items": items})
+            let mut out = json!({"total": items.len(), "offset": 0, "items": items});
+            // WHIQ (point 157): a search that finds no command names the way out
+            if items.is_empty() && !f.is_empty() {
+                out["note"] = json!(format!(
+                    "no command matches \"{f}\": search other words, or edit the file's XML with xml.read and xml.write (for what no command does)"
+                ));
+            }
+            out
         })),
         "execute" => {
             let Some(c) = a.get("command").and_then(Value::as_str) else { return ToolResult::error("missing `command`") };

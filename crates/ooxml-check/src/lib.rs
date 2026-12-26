@@ -45,7 +45,8 @@ pub struct ReadOut {
 
 /// The parts of the package with their content types (a map for `xml.read` with no target).
 pub fn parts(pkg: &Package) -> Vec<(String, Option<String>)> {
-    pkg.names.iter().filter(|n| is_xml(pkg, n)).map(|n| (n.clone(), pkg.content_type(n))).collect()
+    // [Content_Types].xml is the engine's own (never written by XML)
+    pkg.names.iter().filter(|n| *n != "[Content_Types].xml" && is_xml(pkg, n)).map(|n| (n.clone(), pkg.content_type(n))).collect()
 }
 
 fn is_xml(pkg: &Package, part: &str) -> bool {

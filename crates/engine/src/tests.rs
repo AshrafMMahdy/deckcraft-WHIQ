@@ -4213,3 +4213,81 @@ fn a_new_deck_is_in_calibri() {
     let office = deckcraft_model::theme::builtin_font_schemes().into_iter().find(|f| f.name == "Office Compatible").unwrap();
     assert_eq!((office.major.latin.as_str(), office.minor.latin.as_str()), ("Calibri", "Calibri"), "the file names Calibri, not Carlito");
 }
+
+/// WHIQ (point 157): the XML way out — xml.read gives an element or part as DeckCraft saves it, xml.write takes it back all or
+/// nothing: a glow on text no command sets is written, kept, drawn from the model and undone; a whole part, a deletion and a chart's
+/// part by its shape; refusals (out of order, stale, a picture from outside, a missing relationship) change nothing.
+#[test]
+fn xml_read_and_write_cover_what_no_command_does() {
+    let mut s = session();
+    let id = s.execute("insert.textBox", &json!({"rect": [60, 60, 400, 80], "text": "Glow"})).unwrap()["id"].as_u64().unwrap();
+    let parts = s.execute("xml.read", &json!({})).unwrap();
+    assert!(parts["parts"].as_array().unwrap().iter().any(|p| p["part"] == "ppt/slides/slide1.xml"), "{parts}");
+    assert!(!parts["parts"].as_array().unwrap().iter().any(|p| p["part"] == "[Content_Types].xml"));
+    let shape = s.execute("xml.read", &json!({"targets": [{"shape": id}]})).unwrap()["targets"][0].clone();
+    let rpr_path = format!("{}/p:txBody/a:p/a:r/a:rPr", shape["path"].as_str().unwrap());
+    let rpr = s.execute("xml.read", &json!({"targets": [{"part": "ppt/slides/slide1.xml", "path": rpr_path}]})).unwrap()["targets"][0].clone();
+    assert_eq!(rpr["xml"], "<a:rPr/>");
+    let run = |s: &Session| {
+        let st = s.doc().unwrap();
+        deckcraft_model::find_shape(&st.doc.slides[0].shapes, deckcraft_model::ShapeId(id as u32)).unwrap().text.as_ref().unwrap().paragraphs[0].runs[0].clone()
+    };
+    // a glow on text: written, kept, read into the model, saved, one undo step
+    let glow = r#"<a:rPr><a:effectLst><a:glow rad="127000"><a:srgbClr val="FFC000"/></a:glow></a:effectLst></a:rPr>"#;
+    let w = json!({"targets": [{"part": "ppt/slides/slide1.xml", "path": rpr_path, "revision": rpr["revision"], "xml": glow}]});
+    let done = s.execute("xml.write", &w).unwrap();
+    assert_eq!(done["written"][0]["path"], rpr_path.as_str(), "{done}");
+    assert_eq!(run(&s).props.glow.as_ref().map(|g| g.radius), Some(10.0));
+    let bytes = deckcraft_pptx::export(&s.doc().unwrap().doc).unwrap();
+    let mut z = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
+    let mut xml = String::new();
+    std::io::Read::read_to_string(&mut z.by_name("ppt/slides/slide1.xml").unwrap(), &mut xml).unwrap();
+    assert!(xml.contains(r#"<a:glow rad="127000"><a:srgbClr val="FFC000"/></a:glow>"#), "{xml}");
+    s.execute("edit.undo", &json!({})).unwrap();
+    assert!(run(&s).props.glow.is_none(), "undo takes it back");
+    s.execute("edit.redo", &json!({})).unwrap();
+    // the same revision again: the part has changed since, refused
+    let e = s.execute("xml.write", &w).unwrap_err().to_string();
+    assert!(e.contains("has changed since it was read") && e.contains("nothing was changed"), "{e}");
+    // refused in words, nothing changed: out of PowerPoint's order, a picture from outside, a relationship that is not there
+    let before = s.doc().unwrap().doc.clone();
+    let rev = |s: &mut Session| s.execute("xml.read", &json!({"targets": [{"part": "ppt/slides/slide1.xml"}]})).unwrap()["targets"][0]["revision"].clone();
+    let r = rev(&mut s);
+    let bad_order = r#"<a:rPr><a:effectLst/><a:solidFill><a:srgbClr val="FF0000"/></a:solidFill></a:rPr>"#;
+    let e = s.execute("xml.write", &json!({"targets": [{"part": "ppt/slides/slide1.xml", "path": rpr_path, "revision": r, "xml": bad_order}]})).unwrap_err().to_string();
+    assert!(e.contains("`a:solidFill` is not allowed here (after `a:effectLst`)"), "{e}");
+    let rels = s.execute("xml.read", &json!({"targets": [{"part": "ppt/slides/_rels/slide1.xml.rels"}]})).unwrap()["targets"][0].clone();
+    let linked = rels["xml"].as_str().unwrap().replace(
+        "</Relationships>",
+        r#"<Relationship Id="rId99" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="https://example.com/a.png" TargetMode="External"/></Relationships>"#,
+    );
+    let e = s.execute("xml.write", &json!({"targets": [{"part": "ppt/slides/_rels/slide1.xml.rels", "revision": rels["revision"], "xml": linked}]})).unwrap_err().to_string();
+    assert!(e.contains("refused in an XML write: it loads from outside the file") && e.contains("insert.picture"), "{e}");
+    let pic = r#"<a:rPr><a:blipFill><a:blip r:embed="rId77"/><a:stretch><a:fillRect/></a:stretch></a:blipFill></a:rPr>"#;
+    let e = s.execute("xml.write", &json!({"targets": [{"part": "ppt/slides/slide1.xml", "path": rpr_path, "revision": r, "xml": pic}]})).unwrap_err().to_string();
+    assert!(e.contains("r:embed=\"rId77\" names no relationship of this part"), "{e}");
+    assert!(Arc::ptr_eq(&before, &s.doc().unwrap().doc), "nothing changed");
+    // a whole part: the slide's text changed in XML is the model's text
+    let slide = s.execute("xml.read", &json!({"targets": [{"slide": 0}]})).unwrap()["targets"][0].clone();
+    let renamed = slide["xml"].as_str().unwrap().replace("<a:t>Glow</a:t>", "<a:t>Glowing</a:t>");
+    s.execute("xml.write", &json!({"targets": [{"slide": 0, "revision": slide["revision"], "xml": renamed}]})).unwrap();
+    assert_eq!(run(&s).text, "Glowing");
+    // an element deleted
+    let r = rev(&mut s);
+    s.execute("xml.write", &json!({"targets": [{"part": "ppt/slides/slide1.xml", "path": shape["path"], "revision": r, "xml": ""}]})).unwrap();
+    assert!(deckcraft_model::find_shape(&s.doc().unwrap().doc.slides[0].shapes, deckcraft_model::ShapeId(id as u32)).is_none());
+    // a chart's own part, by its shape
+    let chart = s.execute("insert.chart", &json!({"type": "column", "rect": [60, 160, 440, 330]})).unwrap()["id"].as_u64().unwrap();
+    let c = s.execute("xml.read", &json!({"targets": [{"chart": chart}]})).unwrap()["targets"][0].clone();
+    assert!(c["part"].as_str().unwrap().starts_with("ppt/charts/chart") && c["xml"].as_str().unwrap().contains("<c:chartSpace"), "{c}");
+    // the deck DeckCraft saves passes the schema check itself (a modern comment and its reply included)
+    s.execute("comment.add", &json!({"text": "Check the figures"})).unwrap();
+    s.execute("comment.reply", &json!({"index": 0, "text": "Done"})).unwrap();
+    let pkg = ooxml_check::Package::from_zip(&deckcraft_pptx::export(&s.doc().unwrap().doc).unwrap()).unwrap();
+    let sc = ooxml_check::schema::schema();
+    for (part, ct) in ooxml_check::parts(&pkg) {
+        let Some(ty) = ct.as_deref().and_then(|c| sc.root_of(c)) else { continue };
+        let root = ooxml_check::dom::parse(&pkg.text(&part).unwrap(), &[]).unwrap();
+        assert_eq!(ooxml_check::validate::part(sc, &root, ty), vec![], "{part}");
+    }
+}
