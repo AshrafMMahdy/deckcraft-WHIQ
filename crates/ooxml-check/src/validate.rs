@@ -218,14 +218,14 @@ impl V<'_, '_> {
         };
         for p in prefixes {
             let Some(u) = scope.prefixes.get(p) else {
-                self.issue(path, format!("mc:{} names `{p}`, a prefix no xmlns declares here: Office refuses the file", a.local));
+                self.issue(path, format!("mc:{} names `{p}`, a prefix no xmlns declares here: Markup Compatibility (ECMA-376 Part 3) requires each prefix it names to be declared, and a file that breaks it is not conformant", a.local));
                 continue;
             };
             if a.local == "MustUnderstand" && !s.understood(u) {
-                self.issue(path, format!("mc:MustUnderstand names `{p}`, a namespace Office does not read: Office would refuse the file"));
+                self.issue(path, format!("mc:MustUnderstand names `{p}`, a namespace Office does not read: under Markup Compatibility a reader that does not understand it treats the file as an error"));
             }
             if a.local == "ProcessContent" && !scope.ignorable.contains(u) {
-                self.issue(path, format!("mc:ProcessContent names `{p}`, which mc:Ignorable does not list: Office refuses the file"));
+                self.issue(path, format!("mc:ProcessContent names `{p}`, which mc:Ignorable does not list here: Markup Compatibility (ECMA-376 Part 3) allows it for ignorable namespaces only, and a file that breaks it is not conformant"));
             }
         }
     }
@@ -274,7 +274,7 @@ impl V<'_, '_> {
                             }
                             for p in req.split_whitespace() {
                                 if !sc.prefixes.contains_key(p) {
-                                    self.issue(&apath, format!("mc:Choice Requires `{p}`, a prefix no xmlns declares here: Office refuses the file"));
+                                    self.issue(&apath, format!("mc:Choice Requires `{p}`, a prefix no xmlns declares here: Markup Compatibility (ECMA-376 Part 3) requires each prefix it names to be declared, and a file that breaks it is not conformant"));
                                 }
                             }
                             let ok = !req.trim().is_empty() && req.split_whitespace().all(|p| sc.prefixes.get(p).is_some_and(|u| s.understood(u)));
