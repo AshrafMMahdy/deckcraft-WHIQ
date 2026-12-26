@@ -102,8 +102,9 @@ Run it with: deckcraft-cli run --cmd 'shape.insert={…}'
         "format.size: Font Size, in Home ▸ Font.
 
 Parameters:
-  size  pt
+  size  pt (1-4000, PowerPoint's range)
 Acts on the selected text or shapes.
+Note: a selected chart: its axes', legend's and labels' text (the title keeps its own size)
 
 Run it with: deckcraft-cli run --cmd 'format.size={…}'
 "
@@ -128,8 +129,8 @@ fn describe_shows_alternative_sets_of_parameters() {
     dy, optional   pt (relative)
     ids, optional
   or:
-    x, optional    pt (absolute)
-    y, optional    pt (absolute)
+    x, optional    pt (absolute -1000000 to 1000000)
+    y, optional    pt (absolute -1000000 to 1000000)
     ids, optional
 "
     ));
@@ -137,7 +138,7 @@ fn describe_shows_alternative_sets_of_parameters() {
 
 #[test]
 fn commands_lists_one_line_per_command() {
-    assert_eq!(stdout(&cli(&["commands", "format.size"])), "format.size — Font Size: {size: pt}\n");
+    assert_eq!(stdout(&cli(&["commands", "format.size"])), "format.size — Font Size: {size: pt (1-4000, PowerPoint's range)} — a selected chart: its axes', legend's and labels' text (the title keeps its own size)\n");
     assert_eq!(stdout(&cli(&["commands", "slide.next"])), "slide.next — Next Slide\n");
     assert_eq!(stdout(&cli(&["commands", "shape.presets"])), "shape.presets — Shape Gallery → [{name, label, category}]\n");
 }

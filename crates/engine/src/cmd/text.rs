@@ -1263,6 +1263,8 @@ pub(crate) fn format_run(s: &mut Session, f: &(dyn Fn(&mut RunProps) + Send + Sy
         return Err(bad("format", SELECT_TEXT_OR_SHAPE));
     }
     edit_shapes(s, &json!({"ids": ids}), "format", |sh| {
+        let id = sh.id;
+        let (w, h) = sh.xfrm.as_ref().map_or((0.0, 0.0), |x| (x.w, x.h));
         match &mut sh.kind {
             ShapeKind::Table(t) => {
                 for row in &mut t.rows {
@@ -1270,6 +1272,38 @@ pub(crate) fn format_run(s: &mut Session, f: &(dyn Fn(&mut RunProps) + Send + Sy
                         ed::format_all(&mut c.text, f);
                     }
                 }
+            }
+            ShapeKind::Chart(c) => {
+                // PowerPoint's Home font commands on a selected chart reach all its text (axes, legend, labels); a title
+                // given its own size keeps it. A chart's text holds one colour and one size: other run formatting is refused.
+                // (the size the render draws when the chart sets none: Increase Font Size steps from what is seen)
+                let drawn = c.text_size.unwrap_or_else(|| deckcraft_model::Chart::fitted_text_size(w, h));
+                let before = RunProps { size: Some(drawn), fill: c.text_color.clone().map(deckcraft_model::Fill::solid), ..Default::default() };
+                let mut rp = before.clone();
+                f(&mut rp);
+                if rp == before {
+                    return Ok(());
+                }
+                let size = if rp.size == before.size { c.text_size } else { rp.size };
+                rp.size = None;
+                let fill = rp.fill.take();
+                let color = match fill {
+                    None => None,
+                    Some(deckcraft_model::Fill::Solid { color }) => Some(color),
+                    Some(_) => return Err(bad("format", format!("chart {}: a chart's text takes a solid colour (format.color), not a gradient or picture fill", id.0))),
+                };
+                if rp != RunProps::default() {
+                    return Err(bad(
+                        "format",
+                        format!(
+                            "chart {}: a chart's text takes a colour (format.color) and a size (format.size); bold, italic, underline and fonts on a chart's text have no command — leave the chart out of the selection to format the other shapes",
+                            id.0
+                        ),
+                    ));
+                }
+                c.text_size = size;
+                c.text_color = color;
+                c.raw = None;
             }
             _ => {
                 let body = sh.text.get_or_insert_with(TextBody::default);

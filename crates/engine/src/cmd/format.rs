@@ -38,10 +38,10 @@ pub fn specs() -> Vec<CommandSpec> {
         cmd!("format.superscript", "Superscript", ["Home", "Font"], Some("Cmd+Shift+="), "{on?: bool}", has_text_or_shapes, superscript),
         cmd!("format.subscript", "Subscript", ["Home", "Font"], Some("Cmd+="), "{on?: bool}", has_text_or_shapes, subscript),
         cmd!("format.font", "Font", ["Home", "Font"], None, "{family}", has_text_or_shapes, font),
-        cmd!("format.size", "Font Size", ["Home", "Font"], None, "{size: pt (1-4000, PowerPoint's range)}", has_text_or_shapes, size),
+        cmd!("format.size", "Font Size", ["Home", "Font"], None, "{size: pt (1-4000, PowerPoint's range)} — a selected chart: its axes', legend's and labels' text (the title keeps its own size)", has_text_or_shapes, size),
         cmd!("format.grow", "Increase Font Size", ["Home", "Font"], Some("Cmd+Shift+."), "{}", has_text_or_shapes, grow),
         cmd!("format.shrink", "Decrease Font Size", ["Home", "Font"], Some("Cmd+Shift+,"), "{}", has_text_or_shapes, shrink),
-        cmd!("format.color", "Font Color", ["Home", "Font"], None, "{color: #RRGGBB|accent1..6|tx1…|{scheme, lumMod…}}", has_text_or_shapes, color),
+        cmd!("format.color", "Font Color", ["Home", "Font"], None, "{color: #RRGGBB|accent1..6|tx1…|{scheme, lumMod…}} — a selected chart: all its text (title, axes, legend, labels)", has_text_or_shapes, color),
         cmd!(
             "format.textTransparency",
             "Text Transparency",

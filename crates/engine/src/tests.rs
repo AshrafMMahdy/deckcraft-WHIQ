@@ -4093,6 +4093,66 @@ fn a_chart_is_saved_with_the_formatting_its_render_draws() {
     assert_eq!((c.text_size, c.title_size), (made.text_size, made.title_size));
 }
 
+/// WHIQ (point 154 / 157): PowerPoint's Home font commands on a selected chart reach all its text — the colour (a chart on a dark
+/// slide is read only with light text) and the size, stepped from the size drawn; the title keeps its own size; other run
+/// formatting is refused in words (it was a silent no-op that put an unused text body on the chart's frame).
+#[test]
+fn home_font_colour_and_size_reach_a_selected_charts_text() {
+    let mut s = session();
+    s.execute("insert.chart", &json!({"type": "column", "title": "Cost", "rect": [60, 80, 440, 330]})).unwrap();
+    let chart = |s: &Session| {
+        s.doc().unwrap().doc.slides.iter().flat_map(|sl| sl.shapes.iter()).find_map(|sh| match &sh.kind {
+            deckcraft_model::ShapeKind::Chart(c) => Some(((**c).clone(), sh.text.is_some())),
+            _ => None,
+        })
+    };
+    let (made, _) = chart(&s).unwrap();
+    s.execute("format.color", &json!({"color": "#FFFFFF"})).unwrap();
+    let (c, frame_text) = chart(&s).unwrap();
+    assert_eq!(c.text_color, Some(deckcraft_model::ColorRef::rgb(deckcraft_color::Rgba::rgb(255, 255, 255))));
+    assert!(!frame_text, "no text body on the chart's frame");
+    assert_eq!((c.text_size, c.title_size), (made.text_size, made.title_size), "a colour leaves the sizes");
+    let bytes = deckcraft_pptx::export(&s.doc().unwrap().doc).unwrap();
+    let mut z = zip::ZipArchive::new(std::io::Cursor::new(bytes.clone())).unwrap();
+    let mut xml = String::new();
+    std::io::Read::read_to_string(&mut z.by_name("ppt/charts/chart1.xml").unwrap(), &mut xml).unwrap();
+    assert!(xml.contains("<a:srgbClr val=\"FFFFFF\"") && !xml.contains("<a:srgbClr val=\"595959\""), "saved white: {xml}");
+    let back = deckcraft_pptx::import(&bytes).unwrap();
+    let read = back.slides.iter().flat_map(|sl| sl.shapes.iter()).find_map(|sh| match &sh.kind {
+        deckcraft_model::ShapeKind::Chart(c) => Some(c.text_color.clone()),
+        _ => None,
+    });
+    assert_eq!(read.flatten(), c.text_color, "read back white");
+    // the size: the axes' and legend's text; the title keeps its own
+    s.execute("format.size", &json!({"size": 16})).unwrap();
+    let (c, _) = chart(&s).unwrap();
+    assert_eq!((c.text_size, c.title_size), (Some(16.0), made.title_size));
+    s.execute("format.grow", &json!({})).unwrap();
+    assert!(chart(&s).unwrap().0.text_size.is_some_and(|z| z > 16.0), "Increase Font Size steps from 16");
+    // a chart with no size of its own steps from the size its render draws
+    std::sync::Arc::make_mut(&mut s.doc_mut().unwrap().doc).slides.iter_mut().for_each(|sl| {
+        for sh in &mut std::sync::Arc::make_mut(sl).shapes {
+            if let deckcraft_model::ShapeKind::Chart(c) = &mut sh.kind {
+                c.text_size = None;
+            }
+        }
+    });
+    s.execute("format.grow", &json!({})).unwrap();
+    let fitted = deckcraft_model::Chart::fitted_text_size(440.0, 330.0);
+    assert!(chart(&s).unwrap().0.text_size.is_some_and(|z| z > fitted && z < fitted + 4.0), "from {fitted}");
+    // other run formatting: refused in words, nothing changed
+    let before = chart(&s).unwrap().0;
+    let e = s.execute("format.bold", &json!({})).unwrap_err().to_string();
+    assert!(e.contains("a chart's text takes a colour (format.color) and a size (format.size)") && e.contains("leave the chart out"), "{e}");
+    assert_eq!(chart(&s).unwrap().0.text_size, before.text_size);
+    // undo takes the colour back like any step
+    let mut s2 = session();
+    s2.execute("insert.chart", &json!({"type": "column", "rect": [60, 80, 440, 330]})).unwrap();
+    s2.execute("format.color", &json!({"color": "accent2"})).unwrap();
+    s2.execute("edit.undo", &json!({})).unwrap();
+    assert_eq!(chart(&s2).unwrap().0.text_color, None);
+}
+
 /// WHIQ (point 154, the owner 2026-12-26): a new deck's fonts are Calibri — the file names Calibri, which every PowerPoint has,
 /// and DeckCraft draws it with Carlito, of the same letter widths — so a table cell breaks in PowerPoint where the render shows.
 #[test]
