@@ -2605,3 +2605,22 @@ fn line_chart_value_labels_are_drawn_above_their_points() {
     let (off, on) = (red(&draw(ChartType::Area, false, false)), red(&draw(ChartType::Area, true, false)));
     assert_eq!(on, off, "area series keep no point labels");
 }
+
+#[test]
+fn a_preview_keeps_every_letter_of_a_ligature_that_ends_its_text() {
+    // "سلا" ends in lam-alef, one glyph in every Arabic font: its searchable text keeps both letters
+    // (it kept only the lam; on Windows "الأولى" lost its last letter the same way).
+    let p = deck_with(vec![text_shape(1, "سلا", 40.0, 40.0)]);
+    let svg = crate::slide_svg(&p, 0, 1.0).unwrap();
+    assert!(svg.contains(">سلا</text>"), "the preview's text: {:?}", svg.split("<text ").skip(1).map(|t| t.split_once('>').map_or("", |x| x.1)).collect::<Vec<_>>());
+    // A slide morph pairs the word by all its letters too.
+    let rctx = Ctx::for_slide(&p, &p.slides[0]).unwrap();
+    let s = &p.slides[0].shapes[0];
+    let l = deckcraft_text::layout(
+        &rctx,
+        s,
+        s.text.as_ref().unwrap(),
+        &Opts { rect: Rect::new(0.0, 0.0, 600.0, 120.0), fields: &deckcraft_text::NoFields, prompt_color: None, no_shrink: false },
+    );
+    assert_eq!(morph_text::token_keys(&l, false), ["سلا"]);
+}

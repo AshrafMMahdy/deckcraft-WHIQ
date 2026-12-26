@@ -725,16 +725,22 @@ impl SlideWriter<'_> {
                 }
             }
         }
-        // The run's characters in logical order, by their index in the paragraph.
-        let text: Vec<char> = if t.text.is_empty() {
+        // The run's characters in logical order; each glyph stands for its whole shaping cluster (a
+        // ligature for all its characters), the PDF's rule.
+        let text: String = if t.text.is_empty() {
             let mut heads = t.chars.clone();
             heads.sort_by_key(|h| h.0);
             heads.dedup_by_key(|h| h.0);
             heads.iter().map(|h| h.1).collect()
         } else {
-            t.text.chars().collect()
+            t.text.clone()
         };
-        let first = if t.text.is_empty() { t.chars.iter().map(|c| c.0).min().unwrap_or(0) } else { t.range.0 };
+        let range = if t.text.is_empty() {
+            (t.chars.iter().map(|c| c.0).min().unwrap_or(0), t.chars.iter().map(|c| c.0 + 1).max().unwrap_or(0))
+        } else {
+            t.range
+        };
+        let text_of = deckcraft_text::glyph_text_ranges(&text, range, &t.chars, t.glyphs.len());
         let mut glyphs = String::new();
         let mut hidden = String::new();
         let mut bbox: Option<Rect> = None;
@@ -755,7 +761,7 @@ impl SlideWriter<'_> {
             }
             let _ = write!(glyphs, "<g transform=\"{}\">", matrix(a0 * Affine::scale(k)));
             let (mut x_min, mut x_max) = (f64::INFINITY, f64::NEG_INFINITY);
-            let (mut c_min, mut c_max) = (usize::MAX, 0usize);
+            let (mut b_min, mut b_max) = (usize::MAX, 0usize);
             for g in i..j {
                 let Some((gid, at)) = t.glyphs.get(g) else { continue };
                 let rel = (inv * *at).as_coeffs();
@@ -763,9 +769,9 @@ impl SlideWriter<'_> {
                 let adv = t.face.advance(*gid) * k;
                 x_min = x_min.min(dx);
                 x_max = x_max.max(dx + adv);
-                if let Some((ci, _)) = t.chars.get(g) {
-                    c_min = c_min.min(*ci);
-                    c_max = c_max.max(*ci);
+                if let Some(r) = text_of.get(g).filter(|r| r.start < r.end) {
+                    b_min = b_min.min(r.start);
+                    b_max = b_max.max(r.end);
                 }
                 let Some((gref, gb)) = self.doc.glyph(&t.face, *gid) else { continue };
                 glyphs.push_str("<use href=\"#");
@@ -783,10 +789,8 @@ impl SlideWriter<'_> {
             }
             glyphs.push_str("</g>");
             // The characters of these glyphs, invisible, over them: search and copy find the text.
-            if c_min <= c_max && x_max > x_min && x_min.is_finite() {
-                let from = c_min.saturating_sub(first);
-                let to = (c_max.saturating_sub(first) + 1).min(text.len());
-                let s: String = text.get(from.min(to)..to).unwrap_or_default().iter().collect();
+            if b_min < b_max && x_max > x_min && x_min.is_finite() {
+                let s = text.get(b_min..b_max).unwrap_or_default();
                 if !s.trim().is_empty() {
                     let _ = write!(
                         hidden,

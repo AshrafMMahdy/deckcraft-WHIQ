@@ -71,6 +71,21 @@ pub struct GlyphRun {
 /// em box from 0.88 em above to 0.12 em below it).
 pub const UPRIGHT_CENTRE: f64 = 0.38;
 
+/// Byte range in `text` (the run's characters `chars`) of each of `n` glyphs, for the text a PDF
+/// (its ToUnicode map) or a preview (its hidden, searchable text) keeps over the glyphs.
+/// `cells` holds each glyph's shaping-cluster head (paragraph character index); a cluster runs to the
+/// next head in the run, so a ligature maps to all its characters and every glyph of a cluster shares
+/// its range (the text is written once).
+pub fn glyph_text_ranges(text: &str, chars: (usize, usize), cells: &[(usize, char)], n: usize) -> Vec<std::ops::Range<usize>> {
+    let starts: Vec<usize> = text.char_indices().map(|(b, _)| b).collect();
+    let byte = |ci: usize| ci.checked_sub(chars.0).and_then(|i| starts.get(i).copied()).unwrap_or(text.len());
+    let mut heads: Vec<usize> = cells.iter().map(|c| c.0).collect();
+    heads.sort_unstable();
+    heads.dedup();
+    let end = |ci: usize| heads.get(heads.partition_point(|&h| h <= ci)).copied().unwrap_or(chars.1);
+    (0..n).map(|gi| cells.get(gi).map_or(text.len()..text.len(), |&(ci, _)| byte(ci)..byte(end(ci)))).collect()
+}
+
 impl GlyphRun {
     /// The point an upright glyph at pen position (`x`, `y`) turns about: the centre of its em box,
     /// `advance` wide (`None` when the run is not upright).

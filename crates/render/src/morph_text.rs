@@ -36,40 +36,46 @@ struct Token {
 
 /// Words (or characters) of a layout in reading order, plus glyphs that belong to none (bullets).
 fn tokens(l: &TextLayout, chars: bool) -> (Vec<Token>, Vec<(usize, usize)>) {
-    let mut cells: Vec<(usize, usize, char, usize, usize)> = Vec::new();
+    // (paragraph, cluster head, cluster end, the cluster's characters, run, glyph): a ligature's glyph
+    // stands for all its characters, the rule of the PDF's and the preview's text.
+    let mut cells: Vec<(usize, usize, usize, String, usize, usize)> = Vec::new();
     let mut loose = Vec::new();
     for (ri, run) in l.runs.iter().enumerate() {
+        let text_of = deckcraft_text::glyph_text_ranges(&run.text, run.chars, &run.cells, run.glyphs.len());
         for gi in 0..run.glyphs.len() {
-            match run.cells.get(gi) {
-                Some((ci, ch)) => cells.push((run.para, *ci, *ch, ri, gi)),
-                None => loose.push((ri, gi)),
-            }
+            let Some(&(ci, ch)) = run.cells.get(gi) else {
+                loose.push((ri, gi));
+                continue;
+            };
+            // A run without its characters (none is made today) keys by the glyph's own character.
+            let s = text_of.get(gi).and_then(|r| run.text.get(r.clone())).filter(|s| !s.is_empty()).map_or_else(|| ch.to_string(), str::to_string);
+            cells.push((run.para, ci, ci + s.chars().count(), s, ri, gi));
         }
     }
-    cells.sort_by_key(|c| (c.0, c.1, c.3, c.4));
+    cells.sort_by_key(|c| (c.0, c.1, c.4, c.5));
     let mut out: Vec<Token> = Vec::new();
-    let mut last: Option<(usize, usize)> = None;
-    for (para, ci, ch, ri, gi) in cells {
-        if ch.is_whitespace() {
+    let mut last: Option<(usize, usize, usize)> = None;
+    for (para, ci, end, s, ri, gi) in cells {
+        if s.chars().all(char::is_whitespace) {
             last = None;
             continue;
         }
-        let same_char = last == Some((para, ci));
-        let next_char = last.is_some_and(|(p, c)| p == para && c.checked_add(1) == Some(ci));
+        let same_char = last.is_some_and(|(p, c, _)| p == para && c == ci);
+        let next_char = last.is_some_and(|(p, _, e)| p == para && e == ci);
         let extend = same_char || (!chars && next_char);
+        last = Some((para, ci, end));
         match out.last_mut() {
             Some(tok) if extend => {
                 if !same_char {
-                    tok.key.push(ch);
+                    tok.key.push_str(&s);
                 }
                 tok.glyphs.push((ri, gi));
             }
             _ => {
                 let origin = l.runs.get(ri).and_then(|r| r.glyphs.get(gi)).map(|g| Point::new(g.1, g.2)).unwrap_or(Point::ZERO);
-                out.push(Token { key: ch.to_string(), glyphs: vec![(ri, gi)], origin, run: ri });
+                out.push(Token { key: s, glyphs: vec![(ri, gi)], origin, run: ri });
             }
         }
-        last = Some((para, ci));
     }
     (out, loose)
 }

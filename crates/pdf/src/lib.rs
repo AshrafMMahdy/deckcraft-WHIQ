@@ -21,6 +21,7 @@ use deckcraft_fonts::FontDb;
 use deckcraft_model::Presentation;
 use deckcraft_model::text::{Action as ClickAction, safe_url};
 use deckcraft_render::{Canvas as _, PlacedText, RenderOpts};
+pub(crate) use deckcraft_text::glyph_text_ranges;
 use krilla::action::{Action, LinkAction};
 use krilla::annotation::{Annotation, LinkAnnotation, Target};
 use krilla::destination::XyzDestination;
@@ -685,20 +686,6 @@ impl Exporter<'_> {
         s.set_fill(None);
         Ok(())
     }
-}
-
-/// Byte range in `text` (the run's characters `chars`) of each of `n` glyphs, for the ToUnicode map.
-/// `cells` holds each glyph's shaping-cluster head (paragraph character index); a cluster runs to the
-/// next head in the run, so a ligature maps to all its characters and every glyph of a cluster shares
-/// its range (krilla then writes the text once).
-pub(crate) fn glyph_text_ranges(text: &str, chars: (usize, usize), cells: &[(usize, char)], n: usize) -> Vec<std::ops::Range<usize>> {
-    let starts: Vec<usize> = text.char_indices().map(|(b, _)| b).collect();
-    let byte = |ci: usize| ci.checked_sub(chars.0).and_then(|i| starts.get(i).copied()).unwrap_or(text.len());
-    let mut heads: Vec<usize> = cells.iter().map(|c| c.0).collect();
-    heads.sort_unstable();
-    heads.dedup();
-    let end = |ci: usize| heads.get(heads.partition_point(|&h| h <= ci)).copied().unwrap_or(chars.1);
-    (0..n).map(|gi| cells.get(gi).map_or(text.len()..text.len(), |&(ci, _)| byte(ci)..byte(end(ci)))).collect()
 }
 
 pub(crate) fn to_path(bp: &kurbo::BezPath) -> Option<krilla::geom::Path> {
