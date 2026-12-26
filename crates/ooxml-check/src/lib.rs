@@ -546,14 +546,33 @@ fn same_but(written: &dom::Node, saved: &dom::Node, path: &str, at: &[&str]) -> 
 pub fn differing(a: &Package, b: &Package, except: &[String]) -> Vec<String> {
     let mut out = vec![];
     for n in a.names.iter().chain(b.names.iter().filter(|n| !a.data.contains_key(*n))) {
-        if except.contains(n) || n == "docProps/core.xml" || n == "docProps/app.xml" {
+        if except.contains(n) {
             continue;
         }
         match (a.data.get(n), b.data.get(n)) {
             (Some(x), Some(y)) if x == y => {}
             (Some(x), Some(y)) => {
                 let same = match (dom::parse(&package::decode(x), &[]), dom::parse(&package::decode(y), &[])) {
-                    (Ok(p), Ok(q)) => equal(&p, &q),
+                    (Ok(mut p), Ok(mut q)) => {
+                        // what every save derives from the content, as Office does, is no change of the file's content: the
+                        // save time, and the statistics and titles of the extended properties (word and paragraph counts follow a
+                        // paragraph written or deleted)
+                        if n == "docProps/core.xml" {
+                            for r in [&mut p, &mut q] {
+                                r.children.retain(|c| !matches!(c, dom::Child::Elem(e) if e.uri == "http://purl.org/dc/terms/" && e.local == "modified"));
+                            }
+                        }
+                        if n == "docProps/app.xml" {
+                            const DERIVED: &[&str] = &[
+                                "TotalTime", "Pages", "Words", "Characters", "CharactersWithSpaces", "Lines", "Paragraphs", "Slides", "Notes",
+                                "HiddenSlides", "MMClips", "HeadingPairs", "TitlesOfParts",
+                            ];
+                            for r in [&mut p, &mut q] {
+                                r.children.retain(|c| !matches!(c, dom::Child::Elem(e) if DERIVED.contains(&e.local.as_str())));
+                            }
+                        }
+                        equal(&p, &q)
+                    }
                     _ => false,
                 };
                 if !same {

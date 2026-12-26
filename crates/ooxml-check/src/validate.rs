@@ -114,7 +114,7 @@ impl V<'_, '_> {
                 if let Some(r) = t.text
                     && let Err(why) = check(&s.rules[r], &text)
                 {
-                    self.issue(path, format!("the text of `{}` is \"{}\": it must be {why}", t.qname(), clip(&text)));
+                    self.issue(path, format!("the text of `{}` is \"{}\": it must be {why}", t.qname(), text));
                 }
             }
             Kind::Leaf => {
@@ -122,12 +122,12 @@ impl V<'_, '_> {
                     self.issue(&c.path, format!("`{}` takes no child element", t.qname()));
                 }
                 if !text.trim().is_empty() {
-                    self.issue(path, format!("`{}` takes no text (it has \"{}\")", t.qname(), clip(text.trim())));
+                    self.issue(path, format!("`{}` takes no text (it has \"{}\")", t.qname(), text.trim()));
                 }
             }
             Kind::Node => {
                 if !text.trim().is_empty() {
-                    self.issue(path, format!("`{}` takes elements, not text (it has \"{}\")", t.qname(), clip(text.trim())));
+                    self.issue(path, format!("`{}` takes elements, not text (it has \"{}\")", t.qname(), text.trim()));
                 }
                 let seen = self.unplaced(t, seen);
                 self.children(t, ty, path, &seen);
@@ -193,7 +193,7 @@ impl V<'_, '_> {
                 continue;
             };
             if let Err(why) = check(&s.rules[def.rule], &a.value) {
-                self.issue(path, format!("`{shown}` is \"{}\": it must be {why}", clip(&a.value)));
+                self.issue(path, format!("`{shown}` is \"{}\": it must be {why}", a.value));
             }
         }
         for d in t.attrs.iter().filter(|d| d.required) {
@@ -424,10 +424,6 @@ fn list(xs: &[String]) -> String {
     }
 }
 
-fn clip(s: &str) -> String {
-    let c: String = s.chars().take(60).collect();
-    if c.len() < s.len() { format!("{c}…") } else { c }
-}
 
 #[derive(Clone, Copy, Debug)]
 enum Hit {
@@ -706,11 +702,7 @@ pub fn describe(rule: &Value) -> String {
         "tfb" => "t, f, true, false or empty".to_string(),
         "e" => {
             let vs: Vec<&str> = rule["v"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
-            if vs.len() > 40 {
-                format!("one of {} names, such as {}", vs.len(), vs[..12].join(", "))
-            } else {
-                format!("one of: {}", vs.join(", "))
-            }
+            format!("one of: {}", vs.join(", "))
         }
         "i" => match (rule.get("lo").and_then(int_bound), rule.get("hi").and_then(int_bound)) {
             (Some(lo), Some(hi)) => format!("a whole number from {lo} to {hi}"),
