@@ -466,52 +466,79 @@ fn refused(r: &Refusal, o: &Options) -> String {
     format!("{} {}: {} — refused in an XML write: {why}{instead}", r.part, r.path, r.what)
 }
 
-/// After the engine read the written package and saved it again: does it keep everything that was written?
+/// After the engine read the written package and saved it again: does it keep everything that was written, and
+/// leave the rest of each written part as it was? (The engine may add to a written element what it always writes;
+/// anywhere else in the part, a difference is a change nobody asked for.)
 pub fn kept(applied: &Applied, saved: &Package) -> Result<(), Vec<String>> {
     let mut errs = vec![];
+    let mut by_part: Vec<(&str, Vec<&Landed>)> = vec![];
     for l in &applied.landed {
-        match l {
-            Landed::Part(part) => {
-                let (Some(w), Some(sv)) = (applied.package.text(part), saved.text(part)) else {
-                    errs.push(format!("{part}: the engine does not keep this part when it saves"));
-                    continue;
-                };
-                if let (Ok(wn), Ok(sn)) = (dom::parse(&w, &[]), dom::parse(&sv, &[]))
-                    && let Err(e) = kept::contains(&sn, &wn, &format!("/{}", wn.qname()))
-                {
-                    errs.push(format!("{part} {e}"));
-                }
+        let part = match l {
+            Landed::Part(p) | Landed::Element { part: p, .. } | Landed::Deleted { part: p, .. } => p.as_str(),
+        };
+        match by_part.iter_mut().find(|(p, _)| *p == part) {
+            Some((_, v)) => v.push(l),
+            None => by_part.push((part, vec![l])),
+        }
+    }
+    for (part, ls) in by_part {
+        let (Some(w), Some(sv)) = (applied.package.text(part), saved.text(part)) else {
+            errs.push(format!("{part}: the engine does not keep this part when it saves"));
+            continue;
+        };
+        let (Ok(wroot), Ok(sroot)) = (dom::parse(&w, &[]), dom::parse(&sv, &[])) else {
+            errs.push(format!("{part}: the engine saves it as XML that does not parse (platform_fault)"));
+            continue;
+        };
+        if ls.iter().any(|l| matches!(l, Landed::Part(_))) {
+            if let Err(e) = kept::contains(&sroot, &wroot, &format!("/{}", wroot.qname())) {
+                errs.push(format!("{part} {e}"));
             }
-            Landed::Element { part, path } => {
-                let (Some(w), Some(sv)) = (applied.package.text(part), saved.text(part)) else {
-                    errs.push(format!("{part}: the engine does not keep this part when it saves"));
-                    continue;
-                };
-                let (Ok(wroot), Ok(sroot)) = (dom::parse(&w, &[]), dom::parse(&sv, &[])) else { continue };
-                let Ok(wchain) = dom::find(&wroot, path, &prefixes()) else { continue };
-                let wn = wchain[wchain.len() - 1];
-                match dom::find(&sroot, path, &prefixes()) {
-                    Ok(sc) => {
-                        if let Err(e) = kept::contains(sc[sc.len() - 1], wn, path) {
-                            errs.push(format!("{part} {e}"));
-                        }
-                    }
-                    Err(_) => errs.push(format!("{part} {path}: the engine drops this element when it saves")),
-                }
-            }
-            Landed::Deleted { part, parent, uri, local, left } => {
-                let Some(sv) = saved.text(part) else { continue };
-                let Ok(sroot) = dom::parse(&sv, &[]) else { continue };
-                if let Ok(c) = dom::find(&sroot, parent, &prefixes()) {
-                    let now = c[c.len() - 1].elems().filter(|e| e.uri == *uri && e.local == *local).count();
-                    if now > *left {
-                        errs.push(format!("{part} {parent}: the engine writes the deleted `{}` back when it saves", prefix_of(uri) + ":" + local));
-                    }
-                }
-            }
+            continue;
+        }
+        let written: Vec<&str> = ls.iter().filter_map(|l| if let Landed::Element { path, .. } = l { Some(path.as_str()) } else { None }).collect();
+        if let Err(e) = same_but(&wroot, &sroot, &format!("/{}", step_of(&wroot, 1)), &written) {
+            errs.push(format!("{part} {e}"));
         }
     }
     if errs.is_empty() { Ok(()) } else { Err(errs) }
+}
+
+fn step_of(n: &dom::Node, index: usize) -> String {
+    let p = prefix_of(&n.uri);
+    let name = if p.is_empty() { n.local.clone() } else { format!("{p}:{}", n.local) };
+    if index > 1 { format!("{name}[{index}]") } else { name }
+}
+
+/// `saved` equals `written` (prefixes and attribute order aside), except at the written paths, where it must
+/// hold all that was written.
+fn same_but(written: &dom::Node, saved: &dom::Node, path: &str, at: &[&str]) -> Result<(), String> {
+    if at.contains(&path) {
+        return kept::contains(saved, written, path);
+    }
+    if written.uri != saved.uri || written.local != saved.local {
+        return Err(format!("{path}: reading the result back, the engine writes `{}` here (the write did not touch it)", saved.qname()));
+    }
+    let attrs_same = written.attrs.len() == saved.attrs.len() && written.attrs.iter().all(|a| saved.attr(&a.uri, &a.local) == Some(a.value.as_str()));
+    if !attrs_same || written.text().trim() != saved.text().trim() {
+        return Err(format!("{path}: reading the result back, the engine changes this element too (the write did not touch it)"));
+    }
+    let wc: Vec<&dom::Node> = written.elems().collect();
+    let sc: Vec<&dom::Node> = saved.elems().collect();
+    if wc.len() != sc.len() {
+        return Err(format!(
+            "{path}: reading the result back, the engine saves {} child elements here where {} were written",
+            sc.len(),
+            wc.len()
+        ));
+    }
+    let mut counts: HashMap<(&str, &str), usize> = HashMap::new();
+    for (w, s) in wc.iter().zip(sc.iter()) {
+        let k = counts.entry((w.uri.as_str(), w.local.as_str())).or_insert(0);
+        *k += 1;
+        same_but(w, s, &format!("{path}/{}", step_of(w, *k)), at)?;
+    }
+    Ok(())
 }
 
 /// The parts besides `except` that differ between two packages (by their XML, prefixes and attribute order

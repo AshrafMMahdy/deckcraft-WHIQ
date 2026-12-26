@@ -194,3 +194,20 @@ fn formulas_and_fields_that_fetch_are_refused() {
     let w = r#"<w:fldSimple xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" w:instr=" INCLUDEPICTURE &quot;http://x/a.png&quot; "/>"#;
     assert!(scan_of(w).iter().any(|r| r.kind == Kind::ExternalData));
 }
+
+#[test]
+fn a_change_the_engine_makes_elsewhere_in_the_written_part_is_named() {
+    let p = pkg(&slide(&format!("{}{}", shape(2, r#"<a:rPr lang="en-US"/>"#), shape(3, r#"<a:rPr lang="en-US"/>"#))), "");
+    let glow = r#"<a:rPr lang="en-US"><a:effectLst><a:glow rad="101600"><a:srgbClr val="FFC000"/></a:glow></a:effectLst></a:rPr>"#;
+    let done = rpr_write(&p, RPR, glow).unwrap();
+    // the engine keeps the glow and adds what it always writes: fine
+    let mut saved = done.package.clone();
+    let t = saved.text("ppt/slides/slide1.xml").unwrap().replacen(r#"<a:glow rad="101600">"#, r#"<a:glow rad="101600">"#, 1).replacen(r#"<a:rPr lang="en-US"><a:effectLst>"#, r#"<a:rPr lang="en-US" dirty="0"><a:effectLst>"#, 1);
+    saved.set_text("ppt/slides/slide1.xml", &t);
+    assert!(kept(&done, &saved).is_ok());
+    // but it changes the other shape's run: named, though the write did not touch it
+    let t = saved.text("ppt/slides/slide1.xml").unwrap().replace(r#"<a:rPr lang="en-US"/>"#, r#"<a:rPr lang="fr-FR"/>"#);
+    saved.set_text("ppt/slides/slide1.xml", &t);
+    let e = kept(&done, &saved).unwrap_err();
+    assert!(e[0].contains("p:sp[2]") && e[0].contains("the engine changes this element too"), "{e:?}");
+}
