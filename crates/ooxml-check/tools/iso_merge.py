@@ -218,9 +218,8 @@ def merge(types, prefix_uri, ext_uris, iso_dir, log):
                 attr_groups[(tns, c.get('name'))] = (c, pm, tns)
 
     # ---- the ISO order of a type's elements, and the names in an SDK particle ----
-    def iso_order(node, pm, tns, out, depth=0):
-        if depth > 30:
-            return
+    def iso_order(node, pm, tns, out, open_=()):
+        # a group or base type already being expanded on this path is a cycle: not expanded again
         for c in node:
             if c.tag == XS + 'element':
                 if c.get('ref'):
@@ -232,19 +231,19 @@ def merge(types, prefix_uri, ext_uris, iso_dir, log):
                     tq = res(c.get('type'), pm, tns) if c.get('type') else None
                 out.append((u, l, tq, c))
             elif c.tag in (XS + 'sequence', XS + 'choice', XS + 'all'):
-                iso_order(c, pm, tns, out, depth + 1)
+                iso_order(c, pm, tns, out, open_)
             elif c.tag == XS + 'group':
                 u, l = res(c.get('ref'), pm, tns)
                 g = iso.get(u, {}).get('grp', {}).get(l)
-                if g is not None:
-                    iso_order(g[0], g[1], g[2], out, depth + 1)
+                if g is not None and ('g', u, l) not in open_:
+                    iso_order(g[0], g[1], g[2], out, open_ + (('g', u, l),))
             elif c.tag in (XS + 'complexContent', XS + 'extension', XS + 'restriction'):
                 if c.get('base'):
                     u, l = res(c.get('base'), pm, tns)
                     b = iso.get(u, {}).get('ct', {}).get(l)
-                    if b is not None:
-                        iso_order(b[0], b[1], b[2], out, depth + 1)
-                iso_order(c, pm, tns, out, depth + 1)
+                    if b is not None and ('t', u, l) not in open_:
+                        iso_order(b[0], b[1], b[2], out, open_ + (('t', u, l),))
+                iso_order(c, pm, tns, out, open_)
 
     def elem_of(item):
         n = item['Name'].split('/', 1)[1]
@@ -268,13 +267,13 @@ def merge(types, prefix_uri, ext_uris, iso_dir, log):
         return None
 
     def part_holder(t):
-        seen = 0
-        while t is not None and seen < 10:
+        seen = set()
+        while t is not None and t['Name'] not in seen:
             if 'Particle' in t:
                 return t
+            seen.add(t['Name'])
             c = abstract.get(t['BaseClass'], [])
             t = c[0] if c else None
-            seen += 1
         return None
 
     added = switched = 0

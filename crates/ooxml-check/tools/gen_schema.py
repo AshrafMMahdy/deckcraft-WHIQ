@@ -278,7 +278,7 @@ parts = [x for x in parts if len(roots_of[x[0]]) == 1]
 
 doc = {'src': f'dotnet/Open-XML-SDK {commit} data/ (MIT), with ISO/IEC 29500-4:2016 Transitional', 'ns': ns_list, 'types': out_types, 'rules': rules, 'parts': parts}
 raw = json.dumps(doc, separators=(',', ':')).encode()
-with gzip.open(out, 'wb', 9) as fh:
+with gzip.GzipFile(out, 'wb', 9, mtime=0) as fh:  # the same tables give the same bytes
     fh.write(raw)
 print(f'ISO: {iso_added} elements placed, {iso_switched} content models in any order, {iso_made} types made')
 print(f'{len(out_types)} types, {len(rules)} value rules, {len(parts)} parts, {len(ns_list)} namespaces; '
