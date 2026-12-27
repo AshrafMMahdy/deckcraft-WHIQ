@@ -600,9 +600,55 @@ fn the_calls_that_only_read_are_declared() {
     let mut s = Server::new(Box::new(Headless::new()));
     let tools = call(&mut s, 2, "tools/list", json!({}));
     let def = |n: &str| tools["result"]["tools"].as_array().unwrap().iter().find(|t| t["name"] == n).cloned().unwrap();
-    assert_eq!(def("execute")["_meta"]["whiq/reads_when"], json!({"command": ["text.find", "xml.read"]}));
-    assert_eq!(def("batch")["_meta"]["whiq/reads_when"], json!({"commands[].command": ["text.find", "xml.read"]}));
+    let rc = json!(crate::commands::READ_COMMANDS);
+    assert_eq!(def("execute")["_meta"]["whiq/reads_when"], json!({"command": rc, "params.out": [null]}));
+    assert_eq!(def("batch")["_meta"]["whiq/reads_when"], json!({"commands[].command": rc, "commands[].params.out": [null]}));
     assert!(def("save")["_meta"].get("whiq/reads_when").is_none());
+    // (point 162) a close reads unless it discards
+    assert_eq!(def("close")["_meta"]["whiq/writes_when"], json!(["discard"]));
+    assert!(def("execute")["_meta"].get("whiq/writes_when").is_none());
+}
+
+/// (point 162) Every command declared as only reading, run as an agent runs it on a presentation holding a title slide, a text box,
+/// a table, a comment and notes, touches no presentation (documents_touched is how the server says it changed one) and leaves it
+/// unchanged; most run here (a media file, a freeform, SmartArt are not in it).
+#[test]
+fn every_declared_reading_command_changes_nothing() {
+    let mut s = Server::new(Box::new(Headless::new()));
+    call(&mut s, 1, "initialize", json!({"protocolVersion": "2025-06-18"}));
+    tool(&mut s, "new", json!({}));
+    let tb = tool(&mut s, "execute", json!({"command": "insert.textBox", "params": {"text": "Alpha beta gamma"}}));
+    let id = tb.to_string();
+    let id = id.split("\"id\":").nth(1).and_then(|r| r.split([',', '}']).next()).unwrap_or("1").trim_matches('"').to_string();
+    tool(&mut s, "execute", json!({"command": "insert.table", "params": {"rows": 2, "cols": 2}}));
+    tool(&mut s, "execute", json!({"command": "comment.add", "params": {"text": "a note"}}));
+    tool(&mut s, "execute", json!({"command": "slide.notes", "params": {"text": "speaker notes"}}));
+    tool(&mut s, "save", json!({"path": std::env::temp_dir().join("dc-reads-162.pptx").to_str().unwrap()}));
+    let params = |cmd: &str| -> Value {
+        match cmd {
+            "text.find" => json!({"text": "beta"}),
+            "shape.inspect" | "shape.sites" => json!({"id": id.parse::<u64>().map(Value::from).unwrap_or(json!(id))}),
+            "edit.select" => json!({"ids": [id.parse::<u64>().map(Value::from).unwrap_or(json!(id))]}),
+            "slide.go" => json!({"index": 0}),
+            "slide.colorAt" => json!({"x": 10, "y": 10}),
+            "review.thesaurus" => json!({"word": "big"}),
+            "table.selectCells" => json!({"from": [0, 0], "to": [1, 1]}),
+            _ => json!({}),
+        }
+    };
+    let mut failed = Vec::new();
+    for cmd in crate::commands::READ_COMMANDS {
+        let r = call(&mut s, 3, "tools/call", json!({"name": "execute", "arguments": {"command": cmd, "params": params(cmd)}}));
+        let v = &r["result"]["structuredContent"];
+        assert!(v.get("documents_touched").is_none(), "{cmd} changed the presentation: {v}");
+        if r["result"]["isError"] == true {
+            failed.push(format!("{cmd}: {}", r["result"]));
+        }
+    }
+    let info = tool(&mut s, "execute", json!({"command": "file.info", "params": {}}));
+    assert!(info.to_string().contains("\"dirty\":false"), "the presentation reads as changed: {info}");
+    assert!(failed.len() * 10 <= crate::commands::READ_COMMANDS.len() * 2, "{failed:#?}");
+    let _ = std::fs::remove_file(std::env::temp_dir().join("dc-reads-162.pptx"));
 }
 
 /// WHIQ (point 161 a): a param a command does not take is refused naming every param it takes, the ones this MCP adds

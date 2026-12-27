@@ -112,8 +112,11 @@ fn tool(name: &str, title: &str, desc: &str, schema: Value, read_only: bool) -> 
     // (item 29.8) `_meta["whiq/reads_when"]`: the values of an argument with which a call only reads (every value at the path one
     // of them); the platform lets a planning chat and its read-only advisor make such a call
     match name {
-        "execute" => def["_meta"]["whiq/reads_when"] = json!({"command": crate::commands::READ_COMMANDS}),
-        "batch" => def["_meta"]["whiq/reads_when"] = json!({"commands[].command": crate::commands::READ_COMMANDS}),
+        "execute" => def["_meta"]["whiq/reads_when"] = json!({"command": crate::commands::READ_COMMANDS, "params.out": [null]}),
+        "batch" => def["_meta"]["whiq/reads_when"] = json!({"commands[].command": crate::commands::READ_COMMANDS, "commands[].params.out": [null]}),
+        // (point 162) `_meta["whiq/writes_when"]`: a close without `discard` loses nothing (a presentation with unsaved changes is
+        // refused), as closing one in PowerPoint that was only read; `discard: true` drops the unsaved changes
+        "close" => def["_meta"]["whiq/writes_when"] = json!(["discard"]),
         _ => {}
     }
     // WHIQ (item 29.8): the platform's own tools (its preview pane, its supervisor's memory release) say so; a supervisor keeps them

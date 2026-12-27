@@ -174,14 +174,27 @@ pub fn run(b: &mut dyn Backend, id: &str, params: Value) -> Result<Value, String
 }
 
 /// Whether command `id` only reads, so its answer pages like a read tool's (calling it again changes nothing).
-pub fn reads_only(id: &str) -> bool {
-    READ_COMMANDS.iter().any(|c| c.eq_ignore_ascii_case(id))
+pub fn reads_only(id: &str, params: &Value) -> bool {
+    READ_COMMANDS.iter().any(|c| c.eq_ignore_ascii_case(id)) && params.get("out").is_none_or(Value::is_null)
 }
 
-/// (item 29.8) The commands that only read: the one the read-only tool it replaced ran (find_text). The engine's own flags (no
-/// journal, no undo) are not this: they are also on text.compose, which changes the text, and file.render, which writes a file.
-/// The platform lets a planning chat and its read-only advisor run these (`whiq/reads_when`).
-pub const READ_COMMANDS: &[&str] = &["text.find", "xml.read"];
+/// (item 29.8, point 162) The commands that only read: they change neither the presentation nor a file — the reads (text, finds,
+/// lists, inspections, checks) and the moves of the selection and between slides, as PowerPoint's own are. The engine's own flags
+/// (no journal, no undo) are not this: they are also on text.compose, which changes the text. `file.renderPreview` and
+/// `file.exportMarkdown` read only without `out` (the `params.out` rule). The platform lets a planning chat and its read-only
+/// advisor run these (`whiq/reads_when`).
+pub const READ_COMMANDS: &[&str] = &[
+    // reads
+    "text.find", "text.get", "xml.read", "file.info", "file.templates", "file.recovery.list", "file.renderPreview", "file.exportMarkdown",
+    "slide.colorAt", "document.inspect", "slide.inspect", "shape.inspect", "shape.sites", "shape.points", "smartArt.nodes", "font.used",
+    "format.state", "shape.presets", "guide.list", "picture.styles", "picture.recolors", "design.themes", "design.variants",
+    "design.ideas", "transition.list", "animation.list", "animation.get", "comment.list", "comment.next", "comment.prev",
+    "review.accessibility", "review.spelling", "review.dictionary", "review.thesaurus", "review.revisions", "commands.list",
+    "media.info",
+    // moves of the selection and between slides
+    "edit.select", "edit.selectAll", "edit.deselect", "slide.go", "slide.next", "slide.previous", "slide.first", "slide.last",
+    "slide.selectSlides", "text.select", "text.selectAll", "text.selectWord", "text.selectParagraph", "table.selectCells", "edit.copy",
+];
 
 /// The types the tools these commands replaced checked (their schemas), under the commands' own parameter names: a number sent as
 /// text, a flag as a word, an index below 0 are refused in words as the tools refused them (item 26, rule 1) — the command's own

@@ -1473,7 +1473,8 @@ impl Server {
         // (item 29.8) a command that only reads (text.find, slide.inspect…) pages like a reading tool: calling it again is safe
         let command = (name == "execute").then(|| args.get("command").and_then(Value::as_str)).flatten().unwrap_or_default();
         // (open, a reader since point 144, is answered as before: its answer is not paged by size — calling it again reopens)
-        let read_only = (crate::tools::read_only(name) && name != "open") || crate::commands::reads_only(command);
+        let read_only = (crate::tools::read_only(name) && name != "open")
+            || crate::commands::reads_only(command, args.get("params").unwrap_or(&Value::Null));
         let dir = self.shared.config.write_root.clone();
         match outcome {
             Ok(o) => {
