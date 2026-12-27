@@ -210,6 +210,13 @@ pub fn find_command(id: &str) -> Option<&'static CommandSpec> {
 /// it was a warning and the command ran without it), naming the ones the command takes, and a param the doc types (`bool`, `index`,
 /// a list of values `a|b|c`) sent as something else. A command not found, or whose doc cannot be read, is not checked here.
 pub fn check_params(id: &str, p: &serde_json::Value) -> std::result::Result<(), String> {
+    check_params_with(id, p, &[])
+}
+
+/// [`check_params`] for a route that reads `more` params beyond the command's own (the MCP's fill and line on shape.insert):
+/// the refusal of a param the command does not take names them with the rest (point 161: it named the command's own only, and
+/// an agent read that shape.insert takes no styling).
+pub fn check_params_with(id: &str, p: &serde_json::Value, more: &[&str]) -> std::result::Result<(), String> {
     let Some(spec) = find_command(id) else { return Ok(()) };
     let Ok(params) = parse_params(spec.params) else { return Ok(()) };
     let Some(obj) = p.as_object() else { return Ok(()) };
@@ -218,6 +225,7 @@ pub fn check_params(id: &str, p: &serde_json::Value) -> std::result::Result<(), 
         let k = if k == "id" && params.iter().all(|d| d.name != "id") && params.iter().any(|d| d.name == "ids") { "ids" } else { k.as_str() };
         let Some(d) = params.iter().find(|d| d.name == k) else {
             let mut names: Vec<&str> = params.iter().map(|d| d.name).collect();
+            names.extend(more.iter().copied());
             names.dedup();
             return Err(if names.is_empty() {
                 format!("{id}: `{k}` is not a param of this command (it takes none)")

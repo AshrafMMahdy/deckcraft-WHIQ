@@ -155,7 +155,7 @@ pub fn run(b: &mut dyn Backend, id: &str, params: Value) -> Result<Value, String
         check_ink(&params)?
     } else {
         let extra: &[&str] = EXTRAS.iter().find(|(c, _, _)| *c == id).map_or(&[], |(_, k, _)| k);
-        deckcraft_engine::cmd::check_params(id, &without(&params, extra))
+        deckcraft_engine::cmd::check_params_with(id, &without(&params, extra), extra)
             .map_err(|e| format!("{e} (nothing was done; list_commands has the command's params)"))?
     }
     let v = match id {

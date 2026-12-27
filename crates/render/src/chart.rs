@@ -242,7 +242,10 @@ fn draw_inner(ctx: &mut dyn Canvas, rctx: &Ctx, c: &Chart, m: Affine, w: f64, h:
     // The file's text sizes when it has them (PowerPoint draws chart text at them); otherwise a size
     // that suits the chart.
     let base = c.text_size.unwrap_or_else(|| Chart::fitted_text_size(w, h));
-    let title_size = c.title_size.unwrap_or(base * 1.4);
+    // A title with no size of its own: PowerPoint 16 draws it at 1.2 times the chart's text size (point 161: measured, a chart's
+    // text at 14 pt gives a title at 16.8 pt; 1.4 here drew it bigger than PowerPoint). A title written with its own size (every
+    // chart PowerPoint or insert.chart makes) is drawn at that size.
+    let title_size = c.title_size.unwrap_or(base * 1.2);
     let mut area = Rect::new(w * 0.04, h * 0.04, w * 0.96, h * 0.96);
     if let Some(t) = &c.title {
         label(ctx, rctx, m, t, Rect::new(0.0, area.y0, w, area.y0 + title_size * 1.3), title_size, Align::Center, Anchor::Top, text_col, false);

@@ -604,3 +604,19 @@ fn the_calls_that_only_read_are_declared() {
     assert_eq!(def("batch")["_meta"]["whiq/reads_when"], json!({"commands[].command": ["text.find", "xml.read"]}));
     assert!(def("save")["_meta"].get("whiq/reads_when").is_none());
 }
+
+/// WHIQ (point 161 a): a param a command does not take is refused naming every param it takes, the ones this MCP adds
+/// included (shape.insert's fill and line: the refusal named the engine's own only, and an agent read that shape.insert
+/// takes no styling).
+#[test]
+fn an_unknown_param_is_refused_naming_the_params_the_route_adds() {
+    let mut s = Server::new(Box::new(Headless::new()));
+    call(&mut s, 1, "initialize", json!({"protocolVersion": "2025-06-18"}));
+    tool(&mut s, "new", json!({}));
+    let r = call(&mut s, 2, "tools/call", json!({"name": "execute", "arguments": {"command": "shape.insert", "params": {"preset": "rect", "rect": [10, 10, 100, 50], "color": "#FF0000"}}}));
+    let text = r["result"].to_string();
+    assert!(text.contains("`color` is not a param") && text.contains("fill") && text.contains("line"), "{text}");
+    // and the styling it names works
+    let ok = tool(&mut s, "execute", json!({"command": "shape.insert", "params": {"preset": "rect", "rect": [10, 10, 100, 50], "fill": "#FF0000", "line": "none"}}));
+    assert!(ok.to_string().contains("id"), "{ok}");
+}
